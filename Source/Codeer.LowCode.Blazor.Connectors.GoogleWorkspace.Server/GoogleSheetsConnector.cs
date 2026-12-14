@@ -1,0 +1,332 @@
+using Codeer.LowCode.Blazor.DataIO.Connectors;
+using Codeer.LowCode.Blazor.DataIO.Db.Definition;
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
+{
+    /// <summary>
+    /// Google スプレッドシート 1 つ (データソース 1 つ) を受け持つコネクター。本体が渡す問い合わせを、Sheets API のタブの読み書きにする。
+    /// Sheets API には行を絞る条件が無いので、読み出しはタブを丸ごと読み、条件・並び・ページ・件数・結合・集計をメモリで処理する。
+    /// ホストは DbAccessor (Codeer.LowCode.Blazor.DbAccess) の Connectors に渡す: <c>new DbAccessor(dataSources) { Connectors = connections.Select(e => new GoogleSheetsConnector(e, metadataFile)).ToArray() }</c>。
+    /// 書き込みは接続文字列の AllowWrite=true のときだけ。トランザクションに入らない (1 件ごとに確定し、ロールバックで戻らない)。
+    /// 行は行番号で書くので、読んでから書くまでの間にほかの人が行を並べ替え・挿入・削除すると別の行に書くことがある (書く直前にキーを読み直して狭めているが、なくせない)。
+    /// </summary>
+    public class GoogleSheetsConnector : IDataSourceConnector
+    {
+        readonly GoogleSheetsConnection _connection;
+        readonly GoogleSheetsMetadataFile? _metadataFile;
+
+        /// <param name="connection">スプレッドシートへの接続 (<see cref="GoogleSheetsConnection.FromDataSources"/>)。</param>
+        /// <param name="metadataFile">
+        /// 表の定義の出所。指定すると表の定義をこのファイルから読み、スプレッドシートの見出しとセルから作らない (ファイルに無い表は無い)。
+        /// デザイナは <see cref="GoogleSheetsMetadataFile.FromProject"/>、Web アプリは <see cref="GoogleSheetsMetadataFile.FromDeployedDesign"/>。
+        /// null なら表ごとに最初の 1 回、スプレッドシートから作る。
+        /// </param>
+        public GoogleSheetsConnector(GoogleSheetsConnection connection, GoogleSheetsMetadataFile? metadataFile = null)
+        {
+            _connection = connection;
+            _metadataFile = metadataFile;
+        }
+
+        internal GoogleSheetsConnection Connection => _connection;
+
+        public string DataSourceName => _connection.Settings.Name;
+
+        // ---------------------------------------------------------------- 定義
+
+        //表の定義。ファイルから読むときも、タブの ID とキーの列は接続文字列の Sheets のものにする
+        internal Task<SheetsTableDefinition> GetDefinitionAsync(string table)
+        {
+            if (_metadataFile == null) return _connection.GetTableDefinitionAsync(table);
+            if (!_connection.Settings.Sheets.TryGetValue(table, out var binding)) throw _connection.TableNotInSheets(table);
+            var columns = _metadataFile.Load(DataSourceName).GetValueOrDefault(table) ?? throw _metadataFile.TableNotFound(DataSourceName, table);
+            return Task.FromResult(SheetsTableDefinition.Create(DataSourceName, table, binding, columns));
+        }
+
+        public async Task<List<DbTableDefinition>> GetTableDefinitionsAsync()
+        {
+            var list = new List<DbTableDefinition>();
+            //ファイルから読むときは、ファイルにあって接続文字列の Sheets にもある表
+            var names = _metadataFile == null
+                ? _connection.Settings.Sheets.Keys.ToList()
+                : _metadataFile.Load(DataSourceName).Keys.Where(_connection.Settings.Sheets.ContainsKey).ToList();
+            foreach (var name in names.OrderBy(e => e, StringComparer.Ordinal)) list.Add((await GetDefinitionAsync(name)).ToTableDefinition());
+            return list;
+        }
+
+        //表が無いときは、どこを直せばよいか (接続文字列の Sheets・メタ情報の更新) を入れた例外で伝える
+        public async Task<DbTableDefinition?> GetTableDefinitionAsync(string tableName)
+            => (await GetDefinitionAsync(tableName)).ToTableDefinition();
+
+        // ---------------------------------------------------------------- 読み出し
+
+        public async Task<ConnectorSelectResult> SelectAsync(ConnectorSelectQuery query)
+        {
+            var (rows, totalCount) = await QueryExecutor.ReadAsync(new ReadSession(_connection), await QueryPlanner.SelectAsync(query, GetDefinitionAsync));
+            return new ConnectorSelectResult { Rows = rows, TotalCount = totalCount };
+        }
+
+        public async Task<ConnectorAggregateResult> AggregateAsync(ConnectorAggregateQuery query)
+            => await QueryExecutor.AggregateAsync(new ReadSession(_connection), await QueryPlanner.AggregateAsync(query, GetDefinitionAsync));
+
+        // ---------------------------------------------------------------- 書き込み
+
+        string Owner => $"Google Sheets data source '{DataSourceName}'";
+
+        //書けるか (AllowWrite・キーの列のある表)
+        async Task<SheetsTableDefinition> GetWritableDefinitionAsync(string table)
+        {
+            var definition = await GetDefinitionAsync(table);
+            if (!_connection.Settings.AllowWrite)
+                throw new GoogleWorkspaceException($"{Owner} is read-only. Write AllowWrite=true in the connection string to add, update or delete rows.");
+            if (definition.IsReadOnlyTable)
+                throw new GoogleWorkspaceException($"Table '{table}' of {Owner} is read-only because no key column is written for it in Sheets of the connection string (TableName:SheetId:KeyColumnHeader).");
+            return definition;
+        }
+
+        GoogleWorkspaceException KeyNotBound(SheetsTableDefinition definition)
+            => new($"A row of table '{definition.Name}' can only be written by its key. Bind the Id field to the column '{definition.KeyColumn}'.");
+
+        /// <summary>
+        /// 行を足す。タブを読んでキーが重ならないことを確かめてから、見出しの全部の列の値を 1 行にして末尾に足す (values:append)。
+        /// キーが空なら、文字の列のときだけ GUID を採番する。読み取り専用の列 (数式) には値を書かない (空にする)。
+        /// </summary>
+        public async Task<ConnectorInsertResult> InsertAsync(ConnectorInsertCommand command)
+        {
+            var definition = await GetWritableDefinitionAsync(command.TableName);
+            if (command.KeyColumnNames.Count != 1 || command.KeyColumnNames[0] != definition.KeyColumn) throw KeyNotBound(definition);
+            var values = Values(definition, command.Values, true);
+            var key = definition.Key;
+            if (!values.TryGetValue(key.Name, out var keyValue) || keyValue == null)
+            {
+                if (key.Type != SheetsColumnType.String)
+                    throw new GoogleWorkspaceException($"The key column '{key.Name}' of table '{definition.Name}' is not text, so the connector cannot make a key. Enter the key.", GoogleWorkspaceErrorKind.InvalidRequest);
+                keyValue = Guid.NewGuid().ToString();
+                values[key.Name] = keyValue;
+            }
+            if (!SheetsValues.TryConvert(key.Type, keyValue, out var keyConverted))
+                throw new GoogleWorkspaceException($"The key '{SheetsValues.Shorten(Convert.ToString(keyValue, CultureInfo.InvariantCulture))}' cannot be written to the key column '{key.Name}' of table '{definition.Name}'.", GoogleWorkspaceErrorKind.InvalidRequest);
+
+            var row = new JsonArray();
+            foreach (var column in definition.SheetColumns)
+                row.Add(column.IsReadOnly ? JsonValue.Create(string.Empty) : SheetsValues.ToCell(definition.Name, column, values.GetValueOrDefault(column.Name)));
+
+            await _connection.WriteLock.WaitAsync();
+            try
+            {
+                var sheet = await _connection.ReadTableAsync(definition);
+                if (FindRow(definition, sheet, keyConverted) >= 0)
+                    throw new GoogleWorkspaceException($"Table '{definition.Name}' already has a row with the same key.", GoogleWorkspaceErrorKind.Conflict);
+                await _connection.AppendAsync(definition.Name, sheet.Title, row);
+            }
+            finally
+            {
+                _connection.WriteLock.Release();
+            }
+            //読み出しで返すキーの列の値と同じ型
+            return new ConnectorInsertResult { KeyValues = new[] { ToResultValue(key, keyConverted) } };
+        }
+
+        //比較用の値 → 読み出しで返す値の型 (日付は DateOnly)
+        static object ToResultValue(SheetsColumnDefinition column, object converted)
+            => column.Type == SheetsColumnType.Date ? DateOnly.FromDateTime((DateTime)converted) : converted;
+
+        /// <summary>
+        /// 行を書き換える。タブを読んでキーで行を決め (複数あればエラー)、版 (ExpectedVersion)・ほかの条件 (Where) に合うことを確かめ、
+        /// 行に一時の目印 (Developer Metadata) を付け、目印の行を数式のまま読んでキーが変わっていないこと・書くセルに数式が無いことを確かめてから、
+        /// 目印で行を指して書く列のセルだけを書く (values:batchUpdateByDataFilter・RAW)。目印は行と一緒に動くので、確かめてから書くまでの間に行が並べ替えられても別の行には書かない。
+        /// </summary>
+        public async Task<ConnectorUpdateResult> UpdateAsync(ConnectorUpdateCommand command)
+        {
+            var definition = await GetWritableDefinitionAsync(command.TableName);
+            var key = GetKey(definition, command.Key);
+            var values = Values(definition, command.Values, false);
+
+            await _connection.WriteLock.WaitAsync();
+            try
+            {
+                var session = new ReadSession(_connection);
+                var sheet = await session.ReadAsync(definition);
+                var index = FindRow(definition, sheet, key);
+                if (index < 0) return new ConnectorUpdateResult { IsUpdated = false };
+                var row = sheet.Rows[index];
+                if (command.ExpectedVersion is { } expectedVersion)
+                {
+                    if (definition.FindColumn(expectedVersion.ColumnName) == null) throw new GoogleWorkspaceException($"Table '{definition.Name}' has no column '{expectedVersion.ColumnName}'.");
+                    FilterNode version = expectedVersion.Value == null
+                        ? new PredicateNode(expectedVersion.ColumnName, PredicateOperator.IsNull, null)
+                        : new PredicateNode(expectedVersion.ColumnName, PredicateOperator.Equal, expectedVersion.Value);
+                    if (SheetsFilter.Evaluate(version, definition, row) != true) return new ConnectorUpdateResult { IsUpdated = false };
+                }
+                if (command.Where != null &&
+                    !await QueryExecutor.IsMatchAsync(session, definition, await QueryPlanner.FilterAsync(definition, command.Where, GetDefinitionAsync), row))
+                    return new ConnectorUpdateResult { IsUpdated = false };
+                if (values.Count == 0) return new ConnectorUpdateResult { IsUpdated = true };
+
+                //キーを変える更新は、ほかの行と重ならないこと
+                if (values.TryGetValue(definition.KeyColumn, out var newKey))
+                {
+                    if (newKey == null || !SheetsValues.TryConvert(definition.Key.Type, newKey, out var newKeyConverted))
+                        throw new GoogleWorkspaceException($"The key column '{definition.KeyColumn}' of table '{definition.Name}' cannot be made empty.", GoogleWorkspaceErrorKind.InvalidRequest);
+                    var other = FindRow(definition, sheet, newKeyConverted);
+                    if (0 <= other && other != index)
+                        throw new GoogleWorkspaceException($"Table '{definition.Name}' already has a row with the same key.", GoogleWorkspaceErrorKind.Conflict);
+                }
+
+                //A 列からの 1 行。書かない列は null (Sheets API は null のセルを書かない)。値を変換できなければ、目印を付ける前に断る
+                var cells = new JsonArray();
+                foreach (var column in definition.SheetColumns)
+                    cells.Add(values.TryGetValue(column.Name, out var value) ? SheetsValues.ToCell(definition.Name, column, value) : null);
+
+                var anchor = await _connection.CreateRowAnchorAsync(definition.Name, definition.SheetId, sheet.RowNumbers[index]);
+                try
+                {
+                    if (await CheckAnchoredRowAsync(definition, anchor, key, values.Keys) == null) return new ConnectorUpdateResult { IsUpdated = false };
+                    //書く前に行が消されていれば、どのセルも書かれない
+                    var updated = await _connection.UpdateAnchoredRowAsync(anchor, cells);
+                    return new ConnectorUpdateResult { IsUpdated = 0 < updated };
+                }
+                finally
+                {
+                    await DeleteAnchorAsync(anchor);
+                }
+            }
+            finally
+            {
+                _connection.WriteLock.Release();
+            }
+        }
+
+        /// <summary>
+        /// 行を消す。タブを読んでキーで行を決め、行に一時の目印を付けて目印の行のキーを確かめ、目印の今の行番号で消す (deleteDimension は行番号でしか行を指せない)。無い行は何もしない。
+        /// 目印の行番号を読んでから消すまで (続けて送る 2 つの要求の間) に行が動くと別の行を消すので、消した後に目印が残っていないか (行と一緒に消えたか) を確かめ、残っていれば例外で伝える。
+        /// </summary>
+        public async Task<ConnectorDeleteResult> DeleteAsync(ConnectorDeleteCommand command)
+        {
+            var definition = await GetWritableDefinitionAsync(command.TableName);
+            var key = GetKey(definition, command.Key);
+            await _connection.WriteLock.WaitAsync();
+            try
+            {
+                var sheet = await _connection.ReadTableAsync(definition);
+                var index = FindRow(definition, sheet, key);
+                if (index < 0) return new ConnectorDeleteResult();
+                var anchor = await _connection.CreateRowAnchorAsync(definition.Name, definition.SheetId, sheet.RowNumbers[index]);
+                var deleted = false;
+                try
+                {
+                    var rowNumber = await CheckAnchoredRowAsync(definition, anchor, key, Array.Empty<string>());
+                    if (rowNumber == null) return new ConnectorDeleteResult();
+                    await _connection.DeleteRowAsync(definition.SheetId, rowNumber.Value);
+                    deleted = true;
+                    if (await _connection.RowAnchorExistsAsync(anchor))
+                    {
+                        deleted = false;
+                        throw new GoogleWorkspaceException($"Table '{definition.Name}' of {Owner}: the rows were moved while deleting, so another row (row {rowNumber.Value.ToString(CultureInfo.InvariantCulture)} at that moment) was deleted " +
+                            "and the row asked for remains. Check the tab (File > Version history of the spreadsheet) and restore the row.", GoogleWorkspaceErrorKind.WriteResultUnknown);
+                    }
+                    return new ConnectorDeleteResult();
+                }
+                finally
+                {
+                    //正しく消せたら目印は行と一緒に消えている
+                    if (!deleted) await DeleteAnchorAsync(anchor);
+                }
+            }
+            finally
+            {
+                _connection.WriteLock.Release();
+            }
+        }
+
+        //目印を消す。消せなくても書き込みの結果は変えない (目印は値ではなく読み書きに影響しない。次の書き込みは新しい目印を使う)
+        async Task DeleteAnchorAsync(long anchor)
+        {
+            try
+            {
+                await _connection.DeleteRowAnchorAsync(anchor);
+            }
+            catch (GoogleWorkspaceException)
+            {
+            }
+            catch (HttpRequestException)
+            {
+            }
+        }
+
+        /// <summary>
+        /// 目印の行を数式のまま読み、キーが読んだときのままか (目印を付けるまでに行がずれていないか)・書くセルに数式が無いかを確かめ、目印の今の行番号を返す。
+        /// 目印の行が無ければ (行が消された) null。
+        /// </summary>
+        async Task<int?> CheckAnchoredRowAsync(SheetsTableDefinition definition, long anchor, object key, IEnumerable<string> writeColumns)
+        {
+            var read = await _connection.ReadAnchoredRowAsync(definition.Name, anchor);
+            if (read == null) return null;
+            var (rowNumber, cells) = read.Value;
+            var keyColumn = definition.Key;
+            object? current;
+            try
+            {
+                current = keyColumn.Index < cells.Count ? SheetsValues.FromValue(definition.Name, keyColumn, rowNumber, cells[keyColumn.Index]) : null;
+            }
+            catch (GoogleWorkspaceException)
+            {
+                current = null;
+            }
+            if (current == null || SheetsValues.Compare(current, key) != 0)
+                throw new GoogleWorkspaceException($"The rows of table '{definition.Name}' were moved while writing (the key of the row changed). " +
+                    "Nothing was written. Try again.", GoogleWorkspaceErrorKind.Conflict);
+            foreach (var name in writeColumns)
+            {
+                var column = definition.FindColumn(name)!;
+                if (column.Index < cells.Count && cells[column.Index].ValueKind == JsonValueKind.String && cells[column.Index].GetString()!.StartsWith('='))
+                    throw new GoogleWorkspaceException($"The cell of row {rowNumber.ToString(CultureInfo.InvariantCulture)}, column '{name}' of table '{definition.Name}' has a formula, so it is not overwritten. " +
+                        "Update the Google Sheets metadata (the column becomes read-only).", GoogleWorkspaceErrorKind.InvalidRequest);
+            }
+            return rowNumber;
+        }
+
+        //キーで行を探す (無ければ -1)。キーは読むときに重なりを確かめてある
+        static int FindRow(SheetsTableDefinition definition, SheetData sheet, object key)
+        {
+            var text = SheetsValues.KeyText(SheetsValues.ToComparable(key)!);
+            for (var i = 0; i < sheet.Rows.Count; i++)
+            {
+                if (sheet.Rows[i].GetValueOrDefault(definition.KeyColumn) is { } value && SheetsValues.KeyText(SheetsValues.ToComparable(value)!) == text) return i;
+            }
+            return -1;
+        }
+
+        object GetKey(SheetsTableDefinition definition, List<ConnectorColumnValue> key)
+        {
+            if (key.Count != 1 || key[0].ColumnName != definition.KeyColumn) throw KeyNotBound(definition);
+            var value = key[0].Value;
+            if (value != null && value is not DBNull && SheetsValues.TryConvert(definition.Key.Type, value, out var converted)) return converted;
+            throw new GoogleWorkspaceException($"The key of the row to write is missing or invalid (table '{definition.Name}').", GoogleWorkspaceErrorKind.InvalidRequest);
+        }
+
+        /// <summary>
+        /// 書く値 (列名 → 値)。読み取り専用の列 (数式の列) は、作成では値があっても書かず、更新の対象に入っていればエラー。
+        /// </summary>
+        Dictionary<string, object?> Values(SheetsTableDefinition definition, IEnumerable<ConnectorColumnValue> values, bool isInsert)
+        {
+            var result = new Dictionary<string, object?>(StringComparer.Ordinal);
+            foreach (var item in values)
+            {
+                var name = item.ColumnName;
+                var column = definition.FindColumn(name) ?? throw new GoogleWorkspaceException($"Table '{definition.Name}' has no column '{name}'.");
+                var value = item.Value is DBNull ? null : item.Value;
+                if (column.IsReadOnly)
+                {
+                    //作成では、数式の列を表示しているフィールドの値 (レコードのコピーで写る) は書かない
+                    if (isInsert) continue;
+                    throw new GoogleWorkspaceException($"Column '{name}' of table '{definition.Name}' has formulas and cannot be written.");
+                }
+                result[name] = value;
+            }
+            return result;
+        }
+    }
+}

@@ -1,0 +1,231 @@
+# Codeer.LowCode.Blazor.Connectors.GoogleWorkspace - Project Guide
+
+## プロジェクト概要
+
+製品名は Elaphos (旧称 Codeer.LowCode.Blazor。文中の CLB はその略)。パッケージ ID・名前空間・リポジトリ名は `Codeer.LowCode.Blazor` のまま。
+
+Elaphos を Google Workspace につなぐコネクター。2 つの機能を持つ (片方だけでも使える)。
+
+- **Google スプレッドシート**: CLB のモジュールをスプレッドシートのタブに結び付ける (本体の `IDataSourceConnector` の実装)
+- **Google Chat の通知**: 利用者 1 人の DM か許可したスペースに、定型文とリンクを投稿する部品 (`GoogleChatNotifier`)
+
+どちらも Google のサービスアカウントの鍵 (JWT・RS256) でトークンを取り、REST の API を HttpClient で呼ぶ (Google の SDK・認証ライブラリは使わない)。
+NuGet パッケージ `Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server` / `.Designer` (MIT) として配布する予定 (未公開)。
+
+**実物の Google には一度もつないでいない。** 確かめたのはモック (`Source/GoogleWorkspace.Mock`) と偽物の HTTP だけで、モックの応答の形は Google の公開資料の読み。
+
+- **ターゲット**: .NET 8.0 / C# (Nullable 有効, ImplicitUsings 有効)
+- **本体**: NuGet パッケージ `Codeer.LowCode.Blazor` 1.3.76 で参照する (本体のソースは参照用で、編集しない)。
+  コネクターの約束 (条件の形・空の値・日時・並び・書き込み) は、マニュアルの「データソースのコネクターを作る」
+  (https://github.com/Codeer-Software/Codeer.LowCode.Blazor.Manual/blob/main/JP/user_code/data_source_connector.md)。
+  読み出し・集計・書き込みの組み立てを変える前に読む。本体のソースが手元にあれば `DataIO/Connectors/` の doc コメントが正本
+- **作りの手本**: `Codeer.LowCode.Blazor.Connectors.M365` (同じ構成。`QueryPlanner.cs`・`QueryPlans.cs`・`QueryExecutor.cs` は M365 版の写しを、行を読む所 (`ReadSession`) だけ直したもの。共通化は先送り)
+- **現在地と次にやること**: `Docs/Handover.md` と `Docs/TODO.md`。このファイルの末尾の「確認済み・未確認・未実装」も
+- **調査資料**: `Docs/01-GoogleWorkspace-API.md` (API 調査)・`02-GoogleWorkspace-Design.md` (仕様案)・`03-GoogleWorkspace-Test.md` (実環境の準備と受入試験)。
+  外部の調査者の提案で、このリポの決定ではない (食い違うところは「決めてあること」が優先)。資料が触れている `contract/`・`examples/`・`testing/` はこのリポに無い
+  - `Docs/04-GoogleWorkspace-ResearchRequest.md`: 外部の調査者への追加調査の依頼書 (60 項目。実装で置いた前提を実物で確かめてもらう)。**このファイルは書き換えない**。
+    回答が来たら、前提と違う所を **コード (`.Server`)・モック (`GoogleWorkspace.Mock`)・文書 (`Docs/GoogleSheets.md`・`GoogleWorkspaceMock.md`・このファイル) の 3 か所で** 直す
+    (モックだけ・コードだけを直すと、テストが実物と違う前提のまま通り続ける)
+
+## リポジトリ構成
+
+```
+Source/
+├── Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.slnx
+├── Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server/   # サーバー側ライブラリ (依存は本体だけ。WPF・ASP.NET に依存しない)
+│   ├── GoogleServiceAccount.cs          # サービスアカウントの鍵 (PEM か JSON の鍵) と JWT。GoogleEndpoints (既定の URL と差し替えの検証)
+│   ├── GoogleClient.cs                  # 送信 (internal): トークンの取得と持ち回り・やり直し・エラーの分類。Sheets と Chat が共用
+│   ├── GoogleWorkspaceException.cs      # 失敗の例外と種類 (GoogleWorkspaceErrorKind)
+│   ├── GoogleSheetsConnectionSettings.cs # ConnectionString "Provider=GoogleSheets;..." の読み取りと検証 (GoogleSheetBinding)
+│   ├── GoogleSheetsConnection.cs        # 接続 1 つ (スプレッドシート 1 つ): タブの情報・型の推定・行の読み出し・書き込みの要求
+│   ├── GoogleSheetsConnector.cs         # IDataSourceConnector の実装 (公開の入口)。書き込みの組み立て
+│   ├── GoogleSheetsMetadataFile.cs      # 表の定義のファイル (デザインのプロジェクトのサーバー専用ファイル)
+│   ├── SheetsTableDefinition.cs         # 表と列の定義 (SheetsColumnType・見出しの検査・A1 記法)
+│   ├── SheetsValues.cs                  # 値の変換 (セルの JSON ⇔ .NET・シリアル値・比較)
+│   ├── QueryPlanner.cs / QueryPlans.cs  # 本体の部品 → 読み出し・集計の計画 (M365 の写し)
+│   ├── SheetsFilter.cs                  # 条件の構文木のメモリでの評価 (3 値)
+│   ├── QueryExecutor.cs / ReadSession.cs # 計画の実行 (絞り込み・並び・ページ・集計・結合・exists)。ReadSession は 1 つの要求の中でタブを持ち回る
+│   └── GoogleChatNotifier.cs + GoogleChatSettings / GoogleChatNotification (宛先・結果・理由コード)   # Chat の通知 (公開)
+├── Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Designer/ # デザイナ用 (WPF)
+│   ├── GoogleWorkspaceDesignerInitializer.cs # Initialize(env) / Setup(env) / CreateConnectors(dataSources)。M365 版と同じ形
+│   └── SpecDocs/GoogleSheets.md         # AI がスプレッドシートのモジュールを設計するための仕様 (デザイン側のことだけ。Chat は書かない)
+├── Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test/    # NUnit
+│   ├── Harness/                         # MockHarness (TestServer のモック + コネクター + ModuleDataIO)・FakeHandler (偽物の HTTP)・TestKeys (実行ごとに作る RSA の鍵)
+│   └── Live/                            # 実物の Google を相手にするテスト (環境変数が無ければ Ignore。**書いたが一度も実物で流していない**)
+├── Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest/ # Example のサーバー + モックをテストの中で起動してブラウザで操作 (.NET 10)
+├── Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.DesignerTest/ # Example のデザイナを起動して Friendly で操作 (WPF・.NET 8。モックはテストのプロセスの中に Kestrel で立てる)
+├── Example/                             # サンプルアプリ (Web アプリ・デザイナ・デザイン・UpdateMetadata)。Docs/Example.md
+└── GoogleWorkspace.Mock/                # トークン・Sheets v4・Chat v1 のモック (ASP.NET Core。パッケージにしない)。Docs/GoogleWorkspaceMock.md
+```
+
+## ビルド・テスト
+
+```bash
+cd Source
+MSBUILDDISABLENODEREUSE=1 dotnet build Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test -m:1
+dotnet test Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test --no-build
+dotnet build-server shutdown
+```
+
+- `.Designer` は WPF なので VS の MSBuild でビルドする
+  (`"C:/Program Files/Microsoft Visual Studio/<版>/<エディション>/MSBuild/Current/Bin/MSBuild.exe" <csproj> -restore -m:1 -v:m -p:UseSharedCompilation=false -nodeReuse:false`)
+- dotnet CLI は `MSBUILDDISABLENODEREUSE=1` と `-m:1`。終わったら `dotnet build-server shutdown`
+- ソース (`.cs`・`.csproj`・`.md`・`.json`) は CRLF・UTF-8
+- `.Test` は 128 件・2 秒ほど (ほかに Live の 4 件は環境変数が無ければ Ignore)
+  - `SettingsTest`: 接続文字列の読み取りと誤り・鍵が文言に出ないこと
+  - `ConnectionTest`: 偽物の HTTP (`FakeHandler`) で、JWT の形と署名・トークンの持ち回り・401 / 429 / 5xx・書き込みを送り直さないこと・リダイレクト
+  - `DefinitionTest`: 型の推定・見出しの誤り・メタ情報のファイル (書き出し・KeepType・読めないファイル)
+  - `ReadTest` / `WriteTest`: モック + 本物のコネクター + 本体の `ModuleDataIO` (`MockHarness`)。データはモックの `mock-data.json` (テストごとに作り直す)
+  - `GoogleChatNotifierTest`: モックの Chat API
+  - `Live/`: 実物の Google (環境変数 `ConnectionStrings__GoogleSheetsLive`、書き込みは `GoogleWorkspaceTest__AllowWrite=1`、Chat は `GoogleWorkspaceTest__ChatKeyFile`・`ChatSpace`・`AllowSend=1`)。足す行のキーは `clb-live-` で始め、最後に消す
+- SeleniumTest (12 件・45 秒ほど。Chrome が要る): `MSBUILDDISABLENODEREUSE=1 dotnet build Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest -m:1` → `dotnet test ... --no-build`。
+  Example のサーバー (`LowCodeApp.Server` のビルド出力) を別プロセスで起動し、DB と App.zip は一時フォルダに作る。モックは同じテストのプロセスの中 (Kestrel)
+- DesignerTest (5 件・30 秒ほど): VS の MSBuild で `Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.DesignerTest` をビルド (Example のデザイナも一緒にビルドされる) → `dotnet test ... --no-build`。デザイナが画面に出る。
+  1 回の起動に上限 (120 秒) があり、超えたら起動したプロセスだけを止める
+- モックは TestServer で立てる (ポートを開かない)。接続が切れたときの例外は `AbortAsHttpRequestExceptionHandler` で実物と同じ `HttpRequestException` にしている
+- 製品のアセンブリへの InternalsVisibleTo は出さない (`.Server` の internal を見せるのはテストだけ)
+
+## 設計: Google スプレッドシート
+
+### 設定 (`GoogleSheetsConnectionSettings`)
+
+- `Provider=GoogleSheets;SpreadsheetId=...;Sheets=表名:タブの ID[:キーの列の見出し],...;ServiceAccountKeyFile=...` (または `ServiceAccountEmail` + `PrivateKey`)
+  `;AllowWrite=false;HeaderRow=1;MaxRows=5000;TimeoutSeconds=100;ApiUrl=...;TokenUrl=...`
+- 知らないキー・値の誤りは例外 (黙って既定値にしない)。`Sheets` の誤りは「何番目か」だけを言う (値を出さない)。鍵の誤りの文言に鍵を出さない (内側の例外も付けない)
+- URL の差し替えは https だけ (http はループバックだけ)。利用者名・クエリ・フラグメントは不可
+- `FromDataSources` は同じ設定 (メール・鍵の SHA-256・URL など) に同じ接続を返す (トークンを持ち回る)
+
+### 表と列
+
+- タブは sheetId で選び、読むたびに今のタイトルを引いて A1 記法にする (`'` は重ねて引用符で囲む)
+- 列は見出しの行。見出しの検査は `SheetsTableDefinition.GetHeaderProblem`
+- 型はメタ情報の更新のときに推定する (`GoogleSheetsConnection.InferColumnsAsync`。グリッド (`ReadGridAsync`) の `effectiveValue`・`numberFormat.type`・`formulaValue`)。DATE → Date、DATE_TIME → DateTime、ほかの数値 → Number、真偽 → Bool、混在・空 → String。数式の列は ReadOnly
+- `DbColumnDefinition`: `RawDbTypeName` は `sheets_text`・`sheets_number`・`sheets_date`・`sheets_datetime`・`sheets_bool`・`sheets_row`。どの列も IsNullable。`IsUtcInstant` は立てない
+- キーの列を書いた表はその列がキー。書いていない表は `__row` (行番号・decimal) をキーにした読み取り専用の表 (`__row` はメタ情報のファイルに書かず、実行時に足す)
+
+### 読み出し
+
+- `spreadsheets.get` (タイトルと行数) → グリッド (`spreadsheets.get?ranges='タイトル'!見出しの行:行数&fields=sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(effectiveValue))))`)。
+  応答の sheetId・startRow (見出しの行 - 1)・startColumn (0) を確かめる (`GridRows`)
+- 見出しがメタ情報と違えば例外 (メタ情報の更新を案内)。末尾の省略された空のセルは補う。全部空の行は飛ばす (打ち切らない)。空と `""` は null
+- MaxRows を超えたら例外 (切り捨てない)。キーの空・重なりは例外
+- セルのエラー (`effectiveValue.errorValue`。`SheetsValues.FromCell`) と型に合わない値は、行と列を示して例外。エラーの文字を入力したセルは `stringValue` なので文字のまま
+- 条件・並び・ページ・件数・結合・exists・集計は全部メモリ (`QueryExecutor`)。読んだ行にいつも条件の全体を当てる。並びの最後にキーを足す
+- 同じ要求の中では同じタブを 1 回だけ読む (`ReadSession`)。要求をまたいでは持たない
+
+### 書き込み (`GoogleSheetsConnector`)
+
+- `AllowWrite=true` で、キーのある表だけ。ほかは例外
+- 追加: タブを読んでキーの重なりを確かめ (`Conflict`)、`values:append` (`RAW`・`INSERT_ROWS`・見出しの全部の列。数式の列は空)。キーが空なら文字の列だけ GUID を採番。応答の `updatedRows` が 1 でなければ結果不明
+- 更新 (`WriteLock` の中): タブを読んでキーで行を探す (無ければ IsUpdated=false)。ExpectedVersion と Where をメモリで確かめる。値を変換する (目印を付ける前に断る)。
+  1. 目印を付ける: `createDeveloperMetadata` (key `codeer.lowcode.row`・value は GUID・`PROJECT`・位置は行の `dimensionRange`)。結果不明は「何も書いていない」`ServiceUnavailable` に変える
+  2. 目印の行を `values:batchGetByDataFilter` (`FORMULA`) で読み、キーが同じこと (違えば `Conflict`「moved」)・書くセルが数式でないことを確かめる
+  3. `values:batchUpdateByDataFilter` (`RAW`・A 列からの 1 行・書かない列は null) で目印の行に書く。書いたセルが 0 (目印の行が消された) なら IsUpdated=false
+  4. `deleteDeveloperMetadata` で目印を外す (失敗は無視。目印が残るだけ)
+- 削除: 目印を付ける → 確かめる → 目印の今の行番号で `deleteDimension` → `GET developerMetadata/{id}` で目印が残っていないかを見る。残っていれば別の行を消したので `WriteResultUnknown` (版の履歴から戻すよう伝える)
+- 同じプロセスの書き込みは `WriteLock` で 1 つずつ
+- **制限**: 削除は行番号でしか指せないので、目印の位置を読んでから `deleteDimension` までの間 (続けて送る 2 つの要求の間) に行が動くと別の行を消す (消した後に気づいて伝える)。楽観ロックに使える版は無い
+
+### 接続 (`GoogleClient`)
+
+- トークン: JWT (iss・scope・aud = トークンの URL・iat・exp = 1 時間) を jwt-bearer で送る。期限の 5 分前まで持ち回る。スコープは Sheets が `spreadsheets.readonly` (AllowWrite=false) / `spreadsheets`、Chat が `chat.bot`
+- 401 は 1 回だけトークンを取り直す。読み出しは 429・500 / 502 / 503 / 504・通信の失敗をやり直す (4 回まで。`Retry-After` が 60 秒を超えたら待たない)。書き込みは 429 だけ
+- 書き込みの 5xx・3xx と、つながった後の通信の失敗は `WriteResultUnknown` (送り直さない)。つながる前の失敗 (名前解決・接続・TLS) は `ServiceUnavailable`
+- リダイレクトに従わない。Cookie を使わない。本文の無い POST を作らない (`{}` を付ける)
+- エラーの文言は Google の `error.message` (500 字まで)・HTTP の状態・`error.status`。秘密・ホスト名を入れない
+
+### メタ情報のファイル (`GoogleSheetsMetadataFile`)
+
+- `ServerFiles/googlesheets.<データソース名>.metadata.json`。`{Tables: [{Name, SheetId, Title, Key, Columns: [{Name, Type, ReadOnly, KeepType}]}]}`。Type は文字 (整数は不可)
+- `FromProject` (デザイナ)・`FromDeployedDesign` (Web アプリ。App.zip の日時と大きさで差し替えを知る)・`UpdateAsync` (前のファイルの KeepType を残し、書く内容を読み直して確かめてから書く。同じファイルの更新は直列)
+- 型・名前・重なりの誤りは飛ばさずに例外。SheetId・Title・Key は手がかりで、実行には接続文字列の `Sheets` を使う
+
+## 設計: Google Chat の通知 (`GoogleChatNotifier`)
+
+- 宛先は `ChatDirect` (`users/数字` だけ → `GET v1/spaces:findDirectMessage?name=users/...` で DM を引く。無ければ `Failed`・`DirectMessageNotFound`。共有スペースへ回さない) と `ChatSpace` (`AllowedSpaces` にあるものだけ。メンションは `<users/...>`)
+- 投稿は `POST v1/{space}/messages?requestId=<UUID>&messageId=client-...` に `{text}`。本文は Topic + 改行 + リンク (`AllowedLinkOrigins` の https だけ)。Topic に制御文字 (改行以外) と `< >` は不可。32,000 バイトを超えたら送らない
+- `SendAsync` は例外を投げず `Sent` / `Failed` / `Unknown` で返す (作るときの設定の誤りだけ例外)。やり直すのは 429 だけ。応答なし・5xx・409 は `GET v1/{space}/messages/client-...` で確かめ、あれば `Sent`、無い / 確かめられなければ `Unknown` (`NotConfirmed`)
+- **Extras のメンションへの結線はしていない。** Connectors.M365 の Teams の通知と同じ状況 (M365 の CLAUDE.md の「設計: Teams の通知」と `Docs/ExtrasNotifierRequest.md`)。Extras の届け方の口 (`IPersonalNotifier` など。ブランチ `feature/mention`・未公開) が公開されたら、別のパッケージに届け方を作る (`Docs/TODO.md` の 3)
+
+## Designer
+
+| 呼ぶもの | 呼ぶ所 | 内容 |
+|---|---|---|
+| `Initialize(DesignerEnvironment)` | `OnStartup` の `base.OnStartup(e)` より前 | `SpecDocs/*.md` を `SpecDocCatalog` に登録 (ai-refresh が `_specs/GoogleSheets.md` に書き出す) |
+| `Setup(DesignerEnvironment)` | `base.OnStartup(e)` の後 | メニュー Tools > Google スプレッドシートのメタ情報を更新・デザインチェックの案内 (メタ情報が無い・接続文字列の誤り) |
+| `CreateConnectors(dataSources)` | `IDbAccessorFactory` の実装 | 接続ごとの `new GoogleSheetsConnector(connection, GoogleSheetsMetadataFile.FromProject(プロジェクトのフォルダ))` |
+
+- 接続文字列が誤っているデータソースは `CreateConnectors` が飛ばす (例外にするとプロジェクトを開いた時点でデザイナが止まる)
+- プロジェクトを開いていない (`CurrentFileDirectory` の NullReferenceException) ときは、メタ情報のファイルを使わない
+- 文言は UI の言語が日本語なら日本語
+- `SpecDocs/GoogleSheets.md` には**ライブラリの仕様だけ**を書く (ホストの挙動は書かない)
+
+## Example (`Source/Example`)
+
+- M365 の Example の写しを Google 用に直したもの (Starter の Cookie 認証のホスト・.NET 10 + デザイナ (.NET 8) + デザイン)。動かし方は `Docs/Example.md`
+- データソース名は `GoogleSheets`。接続文字列は appsettings に書かず、環境変数 `ConnectionStrings__GoogleSheets` で渡す (`Data/start-example.ps1`。`-Mock` でモック用の使い捨ての鍵を作る)
+- 結線: サーバー `LowCodeApp.Server/Infrastructure/DataService.cs` (`GoogleSheetsMetadataFile.FromDeployedDesign`)、デザイナ `App.xaml.cs`・`DbAccessorFactory.cs`
+- 保存の失敗の文言は `Infrastructure/ExceptionHandlerUtils.cs` (Google が断った `InvalidRequest`・キーの重なりと行のずれ `Conflict`・結果不明 `WriteResultUnknown` を文言の先頭に付ける)
+- `Design/ServerFiles/googlesheets.GoogleSheets.metadata.json` はモックの初期データから作ったもの (タブの ID 101・102)。SeleniumTest の `ExampleMetadataTest` がモックから取り直したものと同じことを確かめる。デザインを変えたら取り直す
+- デザイン: 案件 `Project` (Id = ProjectId を手入力・依頼の一覧)・依頼 `Request` (Id = OperationId・案件へのリンク)・案件ごとの依頼の金額 `RequestSummary` (クロス集計)・ユーザー
+- `Design/designer.settings.Development.json`・`Design/.ide/` はリポジトリに入れない (`.gitignore`)
+
+## 決めてあること (2026-12-14。理由つき)
+
+- データソース 1 つ = スプレッドシート 1 つ。表名は `Sheets` の別名で、タブは sheetId で選ぶ (タブの名前は利用者が変えるので、名前で結ぶと壊れる)
+- 資料 (02) の Profiles / CredentialRef / AllowedOperations は採らない (ほかのコネクターと同じ「接続文字列 1 本」にそろえる。書き込みの可否は `AllowWrite` 1 つ)
+- 認証はサービスアカウントだけ。本人 OAuth とドメイン全体の委任は作っていない (本人 OAuth はホストのログインとの結線が要る。委任は権限が強すぎる)
+- `TimeZone` は持たない (日時は壁時計の時刻のまま返し、`IsUtcInstant` を立てないので、換算に使う所が無い。書くと知らないキーのエラー)
+- 列の型はメタ情報の更新のときに推定し、ファイルに残す (読み出しのたびに推定すると、行によって型が揺れる)。直した型は `KeepType` で残す
+- 書き方の誤り・読めない値は例外 (黙って既定値・別の値にしない。違う値で動くより止まる方が直せる)
+- MaxRows を超えたら例外 (切り捨てると件数・集計が黙って違う)
+- 書き込みは既定で不可 (`AllowWrite=false` ではトークンも読み取りのスコープで取る)
+- 更新は `values.update` でなく `values:batchUpdate` で書く列だけ (書かない列・数式を上書きしない)
+- 行は一時の目印 (Developer Metadata) で指して書く (行番号で書くと、確かめた後に行が動いたとき別の行に書く)。目印は書くたびに付けて外す (行ごとに常に付けておくと、利用者が画面で足した行・複製した行の扱いと数の上限の問題が出る)
+- 書き込みは送り直さない (行の追加・投稿が重なる)。結果不明は例外 / `Unknown` で伝える
+- 追加の前にタブを読んでキーの重なりを断る (append は重なりを確かめない)
+- 読み出しはグリッドの `effectiveValue` で行う (`values.get` の `UNFORMATTED_VALUE` にはエラーの印が無く、エラーの文字を入力したセルと見分けられないため)
+- 時刻の書式の数値は Number (TimeOnly の型をデザインに持ち込まない。必要になったら足す)
+- Chat は DM が無ければ失敗にする (共有スペースへ回すと、ほかの人に見える)
+
+## 守ること
+
+- 公開リポジトリ。実物のスプレッドシートの ID・鍵・サービスアカウントのメール・利用者の ID・ホスト名・人名を、コード・テスト・文書・ログ出力に書かない (例は作り物。テストの鍵はテストの中で作る)
+- 実物で確かめていないことを「確認済み」と書かない
+- 本体・Extras・ほかのコネクターのリポはここから編集しない。本体の口が足りなければ回り込まずに「未対応」にして書き、相談する
+- ホストに置くべきもの (Controller・DI の要求) をライブラリに持ち込まない
+- 文書 (README・Docs・CLAUDE.md・コメント) は日本語。会社名の表記は Codeer
+- コミット・push・ブランチの作成・NuGet の公開はユーザーがする
+
+## 確認済み・未確認・未実装 (2026-12-14 時点)
+
+### 確かめたこと (モックと偽物の HTTP だけ)
+
+- 接続文字列の読み取りと誤り、鍵 (PEM・JSON の鍵) と文言に鍵が出ないこと
+- JWT の形と署名 (テストで作った鍵の公開鍵で検証)、トークンの持ち回りと期限前の取り直し、401 の取り直し、429 の `Retry-After`、読み出しの 5xx・通信の失敗のやり直し、書き込みの 5xx・応答なしを送り直さないこと、リダイレクトに従わないこと
+- 型の推定 (数値・日付・日時・真偽・混在・空)・見出しの誤り・キーの列の誤り・メタ情報のファイル (書き出し・KeepType・読めないファイル・表が無い)
+- 本体の `ModuleDataIO` を通して: 一覧 (先頭ゼロ・0 円・日本語・日付)、条件 (一致・大小・部分一致・空・and / or・否定)、並び・2 ページ目・総件数、Id での 1 件、リンクの結合とリンク越しの条件・並び、一覧の項目での条件 (exists)、集計 (合計 23,000・U01 かつ進行中 2 件・軸)
+- 追加 (RAW・INSERT_ROWS・シリアル値)・GUID の採番・キーの重なり・更新 (書く列だけ)・削除・AllowWrite=false・キーの無い表・数式の列・行のずれの検出・倍精度で表せない数
+- キーの重複 / 空・見出しの変更・MaxRows 超え・セルのエラー・型に合わない値の例外、タブの名前を変えても読めること、途中の空行
+- Chat: DM・DM なし・スペース (許可 / 不許可)・宛先 / リンク / 題 / messageId の誤り・大きすぎる本文・429・応答なしからの確かめ (Sent / Unknown)・送り直しで重ならないこと
+- 行の目印: 目印を付ける前・確かめた後の行の挿入・並べ替え・削除 (モックの目印は行と一緒に動く前提)。削除の後の目印の残りで別の行を消したことに気づくこと
+- セルのエラー (`errorValue`) とエラーの文字を入力したセルの区別
+- Designer: Example のデザイナで、メタ情報が無いときの案内・あるときは案内なし・接続文字列の誤り (開ける・案内・更新のエラー)・メニューの更新がモック相手に成功すること (DesignerTest)
+- Example: モックにつないで、一覧 (先頭ゼロ・0 円・日本語)・検索・並び・詳細・追加 / 更新 / 削除がモックに反映されること・AllowWrite=false・5xx の文言・行のずれの文言 (SeleniumTest)。起動のスクリプト (`-Mock`) で一覧と集計を画面で
+
+### 未確認 (実物の Google で見ていない。`Docs/TODO.md` の 1)
+
+- 全部。特に: sheetId 0・グリッドの startRow / startColumn の省略、`errorValue` の形、append の位置と `updatedRows`、`numberFormat.type` の値、エラーの応答の形、
+  Developer Metadata (行と一緒に動くか・行の削除で消えるか・`batchUpdateByDataFilter` の部分の列と null・0 件の応答・`batchGetByDataFilter` の `range` の形)、
+  Chat の `requestId`・`messageId`・`findDirectMessage` の動き、`HttpRequestError` による「つながる前の失敗」の分類 (調査の依頼書 04 と `Docs/TODO.md` の 1)
+- Live テスト (`Test/Live/`) は書いたが、一度も実物で流していない
+
+### 未実装
+
+- 本人 OAuth (ログインした本人の権限で読み書き): 作っていない。ホストのログインとトークンの受け渡しが要る
+- ドメイン全体の委任: 作っていない (権限が強すぎるので、要望が出るまで作らない)
+- Google Drive (ファイルの添付): 作っていない
+- Google Calendar: 作っていない
+- Gmail: 作っていない
+- Extras のメンションからの結線: Extras の口の公開待ち (`Docs/TODO.md` の 3)
+- NuGet の公開: していない (`Docs/TODO.md` の 2)

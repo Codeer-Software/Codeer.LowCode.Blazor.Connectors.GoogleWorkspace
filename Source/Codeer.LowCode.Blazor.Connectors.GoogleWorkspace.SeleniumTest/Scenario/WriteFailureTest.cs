@@ -1,0 +1,111 @@
+﻿using Codeer.LowCode.Blazor.SeleniumDrivers;
+using Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest.Harness;
+using Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest.PageObject;
+using GoogleWorkspace.Mock;
+using OpenQA.Selenium;
+
+namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest.Scenario;
+
+/// <summary>
+/// 保存の失敗が利用者に分かる文言で出ること: 書き込みの 5xx (書けたか分からない)・保存の途中の行のずれ・AllowWrite=false (読むだけ) の Web アプリ。
+/// </summary>
+public class WriteFailureTest
+{
+    IWebDriver _driver = default!;
+
+    [SetUp]
+    public void SetUp() => _driver = WebDriverManager.Driver;
+
+    [TearDown]
+    public void TearDown()
+    {
+        WebDriverManager.Mock.Mock.ClearFaults();
+        WebDriverManager.Mock.Mock.BeforeHandle = null;
+        WebDriverManager.FailedCleanup();
+    }
+
+    [Test]
+    public void 書き込みの5xxは書けたか分からないことを伝える()
+    {
+        var mock = WebDriverManager.Mock;
+        var detail = OpenDetail(_driver, "000033");
+        mock.Mock.AddFault(new MockFault { Method = "POST", PathContains = "batchUpdateByDataFilter", Status = 503 });
+
+        detail.Amount.Input.Edit("9999");
+        var message = _driver.WaitErrorMessage(() => detail.SubmitButton.Submit.Click());
+        message.Contains("書き込みの結果を確認できませんでした").IsTrue();
+        _driver.CloseErrorToasts();
+        //モックは 503 を返して書いていない
+        mock.FindRow(MockServer.ProjectsSheet, "000033")![4].Is(8000m);
+    }
+
+    [Test]
+    public void 保存の途中で行がずれたら何も書かずにやり直しを促す()
+    {
+        var mock = WebDriverManager.Mock;
+        var detail = OpenDetail(_driver, "000033");
+        //行に目印を付ける要求の前に、ほかの人が上に行を挿し込んだ形
+        var done = false;
+        mock.Mock.BeforeHandle = (request, m) =>
+        {
+            if (done || !request.Body.Contains("createDeveloperMetadata", StringComparison.Ordinal)) return;
+            done = true;
+            m.EditSheet(MockServer.SpreadsheetId, MockServer.ProjectsSheet, s => s.Rows.Insert(1, new() { new MockCell { Value = "000030" }, new MockCell { Value = "割り込み" } }));
+        };
+
+        detail.Amount.Input.Edit("9999");
+        var message = _driver.WaitErrorMessage(() => detail.SubmitButton.Submit.Click());
+        message.Contains("ほかの人が行を動かしました").IsTrue();
+        _driver.CloseErrorToasts();
+        mock.FindRow(MockServer.ProjectsSheet, "000033")![4].Is(8000m);
+        mock.Mock.DeveloperMetadataCount(MockServer.SpreadsheetId).Is(0);
+
+        //挿し込んだ行を消して元に戻す
+        mock.Mock.EditSheet(MockServer.SpreadsheetId, MockServer.ProjectsSheet, s => s.Rows.RemoveAt(1));
+    }
+
+    [Test]
+    public async Task AllowWriteがfalseなら保存はエラーになりタブは変わらない()
+    {
+        var mock = WebDriverManager.Mock;
+        using var server = await AppServer.StartAsync(mock.ConnectionString(allowWrite: false));
+        var driver = WebDriverManager.CreateChrome();
+        try
+        {
+            driver.Url = server.BaseUrl;
+            driver.AttachLoginForm().Login("admin", "admin");
+            driver.WaitUntil(() => !driver.Url.Contains("login.html", StringComparison.OrdinalIgnoreCase));
+            var before = mock.Rows(MockServer.ProjectsSheet).Select(e => string.Join("|", e)).ToList();
+
+            WebDriverManager.Navigate(driver, server.BaseUrl, "/Main/Project");
+            var page = driver.AttachProjectListPage();
+            driver.WaitUntil(() => page.List.Items.Count == 3);
+            page.List.Items.GetItem(0).NavigateToDetail.Click();
+            var detail = driver.AttachProjectDetailPage().Detail;
+            driver.WaitUntil(() => detail.Id.Input.Text == "000031");
+            detail.Amount.Input.Edit("1");
+
+            var message = driver.WaitErrorMessage(() => detail.SubmitButton.Submit.Click());
+            message.Contains("read-only").IsTrue();
+            mock.Rows(MockServer.ProjectsSheet).Select(e => string.Join("|", e)).Is(before);
+        }
+        finally
+        {
+            WebDriverManager.FailedCleanup(driver, server);
+            driver.Quit();
+            driver.Dispose();
+        }
+    }
+
+    static ProjectDetailLayout OpenDetail(IWebDriver driver, string id)
+    {
+        WebDriverManager.Navigate("/Main/Project");
+        var page = driver.AttachProjectListPage();
+        driver.WaitUntil(() => page.List.Items.Count >= 3);
+        var items = page.List.Items;
+        Enumerable.Range(0, items.Count).Select(i => items.GetItem(i)).First(e => e.Id.Element.Text == id).NavigateToDetail.Click();
+        var detail = driver.AttachProjectDetailPage().Detail;
+        driver.WaitUntil(() => detail.Id.Input.Text == id);
+        return detail;
+    }
+}

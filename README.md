@@ -1,1 +1,82 @@
 # Codeer.LowCode.Blazor.Connectors.GoogleWorkspace
+
+Elaphos (Codeer.LowCode.Blazor) を Google Workspace につなぐコネクターです。2 つの機能を持ちます (片方だけでも使えます)。
+
+- **Google スプレッドシート**: モジュールを Google スプレッドシートのタブ (シート) に結び付けます。DB のテーブルのモジュールと同じ作りで、一覧・検索・集計・リンク・追加・更新・削除ができます
+- **Google Chat の通知**: Google Chat の利用者 1 人の DM か、許可したスペースに、定型文とアプリへのリンクを投稿する部品です (`GoogleChatNotifier`)
+
+どちらも Google のサービスアカウントの鍵で Google の API を呼びます。Google の SDK は使いません。
+
+> **まだ実物の Google には一度もつないでいません。** 確かめたのは、このリポジトリのモック (`Source/GoogleWorkspace.Mock`) と、テストの中の偽物の HTTP だけです。モックの応答の形は Google の公開資料を読んで作ったものです。実物での確かめ方は `Docs/TODO.md` にあります。
+
+## 使い方
+
+| パッケージ | 入れる所 |
+|---|---|
+| `Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server` | Web アプリのサーバー (ホスト) |
+| `Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Designer` | デザイナのアプリ |
+
+(NuGet にはまだ公開していません。)
+
+### Google スプレッドシート
+
+データソースの設定 (`appsettings.json` と、デザイナの設定):
+
+```json
+{
+  "Name": "Ledger",
+  "DataSourceType": "Connector",
+  "ConnectionString": "Provider=GoogleSheets;SpreadsheetId=<スプレッドシートの ID>;Sheets=Projects:101:ProjectId,Requests:102:OperationId;ServiceAccountKeyFile=C:\\secrets\\sa.json;AllowWrite=false"
+}
+```
+
+ホスト (サーバー):
+
+```csharp
+var connectors = GoogleSheetsConnection.FromDataSources(dataSources)
+    .Select(e => (IDataSourceConnector)new GoogleSheetsConnector(e, GoogleSheetsMetadataFile.FromDeployedDesign(designFileDirectory)))
+    .ToArray();
+var dbAccessor = new DbAccessor(dataSources) { Connectors = connectors };
+```
+
+デザイナ:
+
+```csharp
+//OnStartup
+GoogleWorkspaceDesignerInitializer.Initialize(environment);   //base.OnStartup(e) の前
+base.OnStartup(e);
+GoogleWorkspaceDesignerInitializer.Setup(environment);        //base.OnStartup(e) の後
+
+//IDbAccessorFactory の実装
+new DbAccessor(dataSources) { Connectors = GoogleWorkspaceDesignerInitializer.CreateConnectors(dataSources) };
+```
+
+表の定義は、デザイナのメニュー **Tools > Google スプレッドシートのメタ情報を更新** でデザインのプロジェクトに保存し、デザインと一緒に配ります。
+
+詳しくは [Docs/GoogleSheets.md](Docs/GoogleSheets.md)。
+
+### Google Chat の通知
+
+```csharp
+var notifier = new GoogleChatNotifier(new GoogleChatSettings
+{
+    ServiceAccountKeyFile = @"C:\secrets\chat-sa.json",
+    AllowedLinkOrigins = ["https://app.example.com"],
+});
+var result = await notifier.SendAsync(new GoogleChatNotification(
+    new ChatDirect("users/123456789012345678901"), "点検記録でメンションされました",
+    new Uri("https://app.example.com/Main/Project/000031"), Guid.NewGuid(), "client-mention-0001"));
+//result.Status は Sent / Failed / Unknown (例外は投げません)
+```
+
+詳しくは [Docs/GoogleChat.md](Docs/GoogleChat.md)。
+
+## サンプルアプリとテスト
+
+- `Source/Example`: コネクターを組み込んだ Web アプリ・デザイナ・サンプルのデザイン (案件と依頼の台帳)。Google のアカウントが無くても、モックにつないで動かせます。手順は [Docs/Example.md](Docs/Example.md)
+- `Source/GoogleWorkspace.Mock`: Google の API のモック ([Docs/GoogleWorkspaceMock.md](Docs/GoogleWorkspaceMock.md))
+- テスト: 単体 (`.Test`。実物の Google を相手にする `Live/` は環境変数が無ければ飛ばします)・ブラウザ (`.SeleniumTest`)・デザイナ (`.DesignerTest`)
+
+## ライセンス
+
+MIT ([LICENSE](LICENSE))。

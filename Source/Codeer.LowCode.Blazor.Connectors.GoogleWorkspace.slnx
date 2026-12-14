@@ -1,0 +1,14 @@
+<Solution>
+  <Folder Name="/Example/">
+    <Project Path="Example/LowCodeApp.Client.Shared/LowCodeApp.Client.Shared.csproj" />
+    <Project Path="Example/LowCodeApp.Client/LowCodeApp.Client.csproj" />
+    <Project Path="Example/LowCodeApp.Designer/LowCodeApp.Designer.csproj" />
+    <Project Path="Example/LowCodeApp.Server/LowCodeApp.Server.csproj" />
+  </Folder>
+  <Project Path="Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Designer/Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Designer.csproj" />
+  <Project Path="Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.DesignerTest/Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.DesignerTest.csproj" />
+  <Project Path="Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest/Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest.csproj" />
+  <Project Path="Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server/Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server.csproj" />
+  <Project Path="Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test/Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test.csproj" />
+  <Project Path="GoogleWorkspace.Mock/GoogleWorkspace.Mock.csproj" />
+</Solution>

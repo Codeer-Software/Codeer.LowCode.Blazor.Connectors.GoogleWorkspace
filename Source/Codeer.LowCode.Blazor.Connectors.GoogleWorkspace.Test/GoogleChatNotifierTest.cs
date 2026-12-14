@@ -1,0 +1,256 @@
+using Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server;
+using Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test.Harness;
+using GoogleWorkspace.Mock;
+
+namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
+{
+    /// <summary>モックの Chat API を相手に、通知の送り方・断り方・応答が届かないときの確かめ方を確かめる。</summary>
+    public class GoogleChatNotifierTest
+    {
+        const string User1 = "users/100000000000000000001";
+        const string NoDmUser = "users/100000000000000000009";
+        const string Team = "spaces/mock-team-0001";
+
+        MockHarness _h = null!;
+        GoogleChatNotifier _notifier = null!;
+
+        [SetUp]
+        public async Task SetUp()
+        {
+            _h = await MockHarness.StartAsync();
+            _notifier = _h.CreateNotifier();
+        }
+
+        [TearDown]
+        public async Task TearDown() => await _h.DisposeAsync();
+
+        static GoogleChatNotification Notification(ChatDestination destination, string topic = "点検記録でメンションされました", string link = "https://app.example.com/Main/Project/000031",
+            string messageId = "client-mention-0001", Guid? requestId = null)
+            => new(destination, topic, new Uri(link), requestId ?? Guid.Parse("11111111-2222-3333-4444-555555555555"), messageId);
+
+        List<MockRequest> ChatRequests => _h.Mock.Requests.Where(e => e.Path.StartsWith("/v1/", StringComparison.Ordinal)).ToList();
+
+        [Test]
+        public async Task DMは既存のDMを引いて投稿する()
+        {
+            var result = await _notifier.SendAsync(Notification(new ChatDirect(User1)));
+
+            Assert.That(result.Status, Is.EqualTo(GoogleChatNotificationStatus.Sent));
+            Assert.That(result.MessageName, Does.StartWith("spaces/mock-dm-0001/messages/"));
+            var message = _h.Mock.Messages.Single();
+            Assert.That(message.Space, Is.EqualTo("spaces/mock-dm-0001"));
+            Assert.That(message.Text, Is.EqualTo("点検記録でメンションされました\nhttps://app.example.com/Main/Project/000031"));
+            var find = ChatRequests[0];
+            Assert.That(find.Path, Is.EqualTo("/v1/spaces:findDirectMessage"));
+            Assert.That(find.Query["name"], Is.EqualTo(User1));
+            var post = ChatRequests[1];
+            Assert.That(post.Method, Is.EqualTo("POST"));
+            Assert.That(post.Query["requestId"], Is.EqualTo("11111111-2222-3333-4444-555555555555"));
+            Assert.That(post.Query["messageId"], Is.EqualTo("client-mention-0001"));
+            //トークンは Chat アプリのスコープで取る
+            Assert.That(_h.Mock.Requests.Single(e => e.Path == "/token").Body, Does.Contain("assertion="));
+        }
+
+        [Test]
+        public async Task DMが無ければ送らずにFailed()
+        {
+            var result = await _notifier.SendAsync(Notification(new ChatDirect(NoDmUser)));
+
+            Assert.That(result.Status, Is.EqualTo(GoogleChatNotificationStatus.Failed));
+            Assert.That(result.ReasonCode, Is.EqualTo(GoogleChatReasonCodes.DirectMessageNotFound));
+            Assert.That(result.Retryable, Is.False);
+            Assert.That(ChatRequests.Where(e => e.Method == "POST"), Is.Empty);
+            Assert.That(_h.Mock.Messages, Is.Empty);
+        }
+
+        [Test]
+        public async Task 許可したスペースにはメンションを付けて投稿する()
+        {
+            var result = await _notifier.SendAsync(Notification(new ChatSpace(Team, User1)));
+
+            Assert.That(result.Status, Is.EqualTo(GoogleChatNotificationStatus.Sent));
+            Assert.That(_h.Mock.Messages.Single().Text, Does.StartWith("<" + User1 + "> 点検記録"));
+        }
+
+        [Test]
+        public async Task 許可していないスペースには送らない()
+        {
+            var result = await _notifier.SendAsync(Notification(new ChatSpace("spaces/mock-team-0002")));
+
+            Assert.That(result.Status, Is.EqualTo(GoogleChatNotificationStatus.Failed));
+            Assert.That(result.ReasonCode, Is.EqualTo(GoogleChatReasonCodes.SpaceNotAllowed));
+            Assert.That(_h.Mock.Requests, Is.Empty);
+        }
+
+        [TestCase("user@example.com")]
+        [TestCase("users/abc")]
+        [TestCase("spaces/mock-dm-0001")]
+        [TestCase("")]
+        public async Task usersの形でない宛先は送らない(string user)
+        {
+            var result = await _notifier.SendAsync(Notification(new ChatDirect(user)));
+
+            Assert.That(result.ReasonCode, Is.EqualTo(GoogleChatReasonCodes.InvalidDestination));
+            Assert.That(_h.Mock.Requests, Is.Empty);
+        }
+
+        [TestCase("http://app.example.com/Main/Project/1")]
+        [TestCase("https://evil.example.net/Main/Project/1")]
+        [TestCase("https://app.example.com:8443/Main/Project/1")]
+        [TestCase("https://user@app.example.com/Main/Project/1")]
+        public async Task 許可していないリンクは送らない(string link)
+        {
+            var result = await _notifier.SendAsync(Notification(new ChatDirect(User1), link: link));
+
+            Assert.That(result.ReasonCode, Is.EqualTo(GoogleChatReasonCodes.LinkNotAllowed));
+            Assert.That(_h.Mock.Requests, Is.Empty);
+        }
+
+        [TestCase("<users/all> 全員")]
+        [TestCase("")]
+        [TestCase("タブ\tを含む")]
+        public async Task 使えない文字の題は送らない(string topic)
+        {
+            var result = await _notifier.SendAsync(Notification(new ChatDirect(User1), topic: topic));
+
+            Assert.That(result.ReasonCode, Is.EqualTo(GoogleChatReasonCodes.InvalidTopic));
+            Assert.That(_h.Mock.Requests, Is.Empty);
+        }
+
+        [TestCase("mention-0001")]
+        [TestCase("client-Upper")]
+        [TestCase("client-")]
+        public async Task 形の違うmessageIdは送らない(string messageId)
+        {
+            var result = await _notifier.SendAsync(Notification(new ChatDirect(User1), messageId: messageId));
+
+            Assert.That(result.ReasonCode, Is.EqualTo(GoogleChatReasonCodes.InvalidMessageId));
+            Assert.That(_h.Mock.Requests, Is.Empty);
+        }
+
+        [Test]
+        public async Task 大きすぎる本文は送らない()
+        {
+            var result = await _notifier.SendAsync(Notification(new ChatDirect(User1), topic: new string('あ', 11000)));
+
+            Assert.That(result.ReasonCode, Is.EqualTo(GoogleChatReasonCodes.MessageTooLarge));
+            Assert.That(_h.Mock.Requests, Is.Empty);
+        }
+
+        [Test]
+        public async Task 投稿の429は待って送り直す()
+        {
+            _h.Mock.AddFault(new MockFault { Method = "POST", PathContains = "/messages", Status = 429, RetryAfterSeconds = 3 });
+
+            var result = await _notifier.SendAsync(Notification(new ChatDirect(User1)));
+
+            Assert.That(result.Status, Is.EqualTo(GoogleChatNotificationStatus.Sent));
+            Assert.That(ChatRequests.Count(e => e.Method == "POST"), Is.EqualTo(2));
+            Assert.That(_h.Delays, Does.Contain(TimeSpan.FromSeconds(3)));
+            Assert.That(_h.Mock.Messages, Has.Count.EqualTo(1));
+        }
+
+        [Test]
+        public async Task 投稿の429が続けばFailedで送り直せる()
+        {
+            _h.Mock.AddFault(new MockFault { Method = "POST", PathContains = "/messages", Status = 429, Count = 10 });
+
+            var result = await _notifier.SendAsync(Notification(new ChatDirect(User1)));
+
+            Assert.That(result.Status, Is.EqualTo(GoogleChatNotificationStatus.Failed));
+            Assert.That(result.ReasonCode, Is.EqualTo(GoogleChatReasonCodes.Throttled));
+            Assert.That(result.Retryable, Is.True);
+            Assert.That(_h.Mock.Messages, Is.Empty);
+        }
+
+        [Test]
+        public async Task 応答が届かなくても投稿があればSent()
+        {
+            _h.Mock.AddFault(new MockFault { Method = "POST", PathContains = "/messages", Mode = "DropAfter" });
+
+            var result = await _notifier.SendAsync(Notification(new ChatDirect(User1)));
+
+            Assert.That(result.Status, Is.EqualTo(GoogleChatNotificationStatus.Sent));
+            Assert.That(result.MessageName, Does.StartWith("spaces/mock-dm-0001/messages/"));
+            //送り直さずに、messageId で読んで確かめる
+            Assert.That(ChatRequests.Count(e => e.Method == "POST"), Is.EqualTo(1));
+            Assert.That(ChatRequests.Last().Path, Is.EqualTo("/v1/spaces/mock-dm-0001/messages/client-mention-0001"));
+            Assert.That(_h.Mock.Messages, Has.Count.EqualTo(1));
+        }
+
+        [Test]
+        public async Task 応答が届かず投稿も無ければUnknownで同じIDで送り直せる()
+        {
+            _h.Mock.AddFault(new MockFault { Method = "POST", PathContains = "/messages", Mode = "DropBefore" });
+
+            var first = await _notifier.SendAsync(Notification(new ChatDirect(User1)));
+            Assert.That(first.Status, Is.EqualTo(GoogleChatNotificationStatus.Unknown));
+            Assert.That(first.ReasonCode, Is.EqualTo(GoogleChatReasonCodes.NotConfirmed));
+            Assert.That(first.Retryable, Is.True);
+            Assert.That(_h.Mock.Messages, Is.Empty);
+
+            var second = await _notifier.SendAsync(Notification(new ChatDirect(User1)));
+            Assert.That(second.Status, Is.EqualTo(GoogleChatNotificationStatus.Sent));
+            Assert.That(_h.Mock.Messages, Has.Count.EqualTo(1));
+        }
+
+        [Test]
+        public async Task 応答が届かず確かめられなければUnknown()
+        {
+            _h.Mock.AddFault(new MockFault { Method = "POST", PathContains = "/messages", Mode = "DropAfter" });
+            _h.Mock.AddFault(new MockFault { Method = "GET", PathContains = "/messages/client-", Status = 503, Count = 10 });
+
+            var result = await _notifier.SendAsync(Notification(new ChatDirect(User1)));
+
+            Assert.That(result.Status, Is.EqualTo(GoogleChatNotificationStatus.Unknown));
+            Assert.That(result.ReasonCode, Is.EqualTo(GoogleChatReasonCodes.NotConfirmed));
+        }
+
+        [Test]
+        public async Task 同じ通知を送り直しても投稿は1つ()
+        {
+            var first = await _notifier.SendAsync(Notification(new ChatDirect(User1)));
+            var second = await _notifier.SendAsync(Notification(new ChatDirect(User1)));
+
+            Assert.That(second.Status, Is.EqualTo(GoogleChatNotificationStatus.Sent));
+            Assert.That(second.MessageName, Is.EqualTo(first.MessageName));
+            Assert.That(_h.Mock.Messages, Has.Count.EqualTo(1));
+        }
+
+        [Test]
+        public async Task 同じmessageIdで別の要求なら投稿を確かめてSent()
+        {
+            await _notifier.SendAsync(Notification(new ChatDirect(User1)));
+            var result = await _notifier.SendAsync(Notification(new ChatDirect(User1), requestId: Guid.NewGuid()));
+
+            Assert.That(result.Status, Is.EqualTo(GoogleChatNotificationStatus.Sent));
+            Assert.That(_h.Mock.Messages, Has.Count.EqualTo(1));
+        }
+
+        [Test]
+        public async Task 権限が無ければFailed()
+        {
+            _h.Mock.AddFault(new MockFault { Method = "GET", PathContains = "findDirectMessage", Status = 403 });
+
+            var result = await _notifier.SendAsync(Notification(new ChatDirect(User1)));
+
+            Assert.That(result.Status, Is.EqualTo(GoogleChatNotificationStatus.Failed));
+            Assert.That(result.ReasonCode, Is.EqualTo(GoogleChatReasonCodes.Forbidden));
+        }
+
+        [Test]
+        public void 設定の誤りはnewで例外にして鍵を文言に入れない()
+        {
+            GoogleWorkspaceException Create(Action<GoogleChatSettings> edit) => Assert.Throws<GoogleWorkspaceException>(() => _h.CreateNotifier(edit))!;
+
+            Assert.That(Create(e => e.AllowedLinkOrigins = []).Message, Does.Contain("AllowedLinkOrigins"));
+            Assert.That(Create(e => e.AllowedLinkOrigins = ["http://app.example.com"]).Message, Does.Contain("AllowedLinkOrigins"));
+            Assert.That(Create(e => e.AllowedLinkOrigins = ["https://app.example.com/path"]).Message, Does.Contain("AllowedLinkOrigins"));
+            Assert.That(Create(e => e.AllowedSpaces = ["team-0001"]).Message, Does.Contain("AllowedSpaces"));
+            Assert.That(Create(e => e.ApiUrl = "http://chat.example.com/").Message, Does.Contain("ApiUrl").And.Not.Contain("chat.example.com"));
+            var broken = Create(e => e.PrivateKey = TestKeys.PrivateKeyPem.Replace(TestKeys.KeyFragment, TestKeys.KeyFragment[..10]));
+            Assert.That(broken.Message, Does.Not.Contain(TestKeys.KeyFragment[..10]));
+            Assert.That(broken.InnerException, Is.Null);
+        }
+    }
+}

@@ -1,0 +1,37 @@
+{
+  "spreadsheets": [
+    {
+      "spreadsheetId": "mock-spreadsheet-0001",
+      "sheets": [
+        {
+          "sheetId": 101,
+          "title": "Projects",
+          "rowCount": 1000,
+          "rows": [
+            [ "ProjectId", "Name", "Owner", "Status", "Amount", "DueDate" ],
+            [ "000031", "本社ビル空調点検", "U01", "進行中", 15000, { "value": 46376, "format": "DATE" } ],
+            [ "000032", "倉庫照明交換", "U01", "進行中", 0, { "value": 46397, "format": "DATE" } ],
+            [ "000033", "支店防火設備点検", "U02", "完了", 8000, { "value": 46356, "format": "DATE" } ]
+          ]
+        },
+        {
+          "sheetId": 102,
+          "title": "Requests",
+          "rowCount": 1000,
+          "rows": [
+            [ "OperationId", "ProjectId", "Title", "Status", "Amount", "RequestDate" ],
+            [ "demo-op-0001", "000031", "見積依頼", "新規", 5000, { "value": 46357, "format": "DATE" } ],
+            [ "demo-op-0002", "000033", "報告書提出", "完了", 3000, { "value": 46361, "format": "DATE" } ]
+          ]
+        }
+      ]
+    }
+  ],
+  "chat": {
+    "directMessages": {
+      "users/100000000000000000001": "spaces/mock-dm-0001",
+      "users/100000000000000000002": "spaces/mock-dm-0002"
+    },
+    "spaces": [ "spaces/mock-team-0001", "spaces/mock-team-0002" ]
+  }
+}

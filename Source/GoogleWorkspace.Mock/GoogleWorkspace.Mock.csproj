@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+    <!-- Google Workspace (トークン・Sheets v4・Chat v1) の偽物のサーバー。テストからは TestServer で同じエンドポイントを立てる。パッケージにしない -->
+    <PropertyGroup>
+        <TargetFramework>net8.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+        <IsPackable>false</IsPackable>
+        <RootNamespace>GoogleWorkspace.Mock</RootNamespace>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <Content Update="mock-data.json" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+
+</Project>

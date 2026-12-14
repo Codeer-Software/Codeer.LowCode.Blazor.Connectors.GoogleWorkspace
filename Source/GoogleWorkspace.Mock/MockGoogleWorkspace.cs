@@ -1,0 +1,821 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace GoogleWorkspace.Mock
+{
+    /// <summary>モックの応答 (状態・本文・Retry-After)。</summary>
+    public sealed record MockResponse(int Status, JsonNode? Body, int? RetryAfterSeconds = null);
+
+    /// <summary>
+    /// Google Workspace (OAuth 2.0 のトークン・Sheets API v4・Chat API v1) の偽物の状態と処理。応答の形は公開資料から作ったもので、実物で確かめていない。
+    /// データはこのプロセスの中だけにあり、<see cref="Reset"/> で初期データに戻る。スレッド安全 (全部の処理を 1 つのロックで行う)。
+    /// </summary>
+    public sealed class MockGoogleWorkspace
+    {
+        public const string ReadOnlyScope = "https://www.googleapis.com/auth/spreadsheets.readonly";
+        public const string ReadWriteScope = "https://www.googleapis.com/auth/spreadsheets";
+        public const string ChatBotScope = "https://www.googleapis.com/auth/chat.bot";
+
+        readonly object _sync = new();
+        readonly JsonObject _initial;
+        List<MockSpreadsheet> _spreadsheets = new();
+        Dictionary<string, string> _directMessages = new(StringComparer.Ordinal);
+        HashSet<string> _spaces = new(StringComparer.Ordinal);
+        readonly List<MockChatMessage> _messages = new();
+        readonly Dictionary<string, HashSet<string>> _tokens = new(StringComparer.Ordinal);
+        readonly List<MockRequest> _requests = new();
+        readonly List<(MockFault Fault, int Seen)> _faults = new();
+        int _tokenNumber;
+        int _messageNumber;
+        long _metadataNumber;
+
+        /// <summary>
+        /// サービス アカウントの公開鍵 (メールアドレス → 鍵)。登録したアカウントは JWT の署名を確かめる (登録の無いアカウントは署名を見ずに受け付ける)。
+        /// </summary>
+        public Dictionary<string, RSA> ServiceAccountKeys { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>
+        /// 要求を処理する前に呼ぶ (ロックの中。タブを直接変えてよい)。読んでから書くまでの間のほかの人の変更を作るテスト用。
+        /// </summary>
+        public Action<MockRequest, MockGoogleWorkspace>? BeforeHandle { get; set; }
+
+        /// <summary>トークンの有効期限 (秒)。</summary>
+        public int TokenLifetimeSeconds { get; set; } = 3599;
+
+        public MockGoogleWorkspace(JsonObject data)
+        {
+            _initial = (JsonObject)data.DeepClone();
+            Reset();
+        }
+
+        public static MockGoogleWorkspace FromFile(string path)
+        {
+            var node = JsonNode.Parse(File.ReadAllText(path)) as JsonObject ?? throw new InvalidDataException("The mock data is not a JSON object.");
+            return new MockGoogleWorkspace(node);
+        }
+
+        /// <summary>初期データに戻す (投稿・トークン・要求の記録・失敗の仕込みも消す)。</summary>
+        public void Reset()
+        {
+            lock (_sync)
+            {
+                _spreadsheets = new();
+                foreach (var s in _initial["spreadsheets"] as JsonArray ?? new())
+                {
+                    var spreadsheet = new MockSpreadsheet { SpreadsheetId = s!["spreadsheetId"]!.GetValue<string>() };
+                    foreach (var t in s["sheets"] as JsonArray ?? new())
+                    {
+                        var sheet = new MockSheet
+                        {
+                            SheetId = t!["sheetId"]?.GetValue<int>() ?? 0,
+                            Title = t["title"]!.GetValue<string>(),
+                            RowCount = t["rowCount"]?.GetValue<int>() ?? 1000,
+                        };
+                        foreach (var row in t["rows"] as JsonArray ?? new())
+                            sheet.Rows.Add((row as JsonArray ?? new()).Select(MockCell.FromJson).ToList());
+                        if (sheet.RowCount < sheet.Rows.Count) sheet.RowCount = sheet.Rows.Count;
+                        spreadsheet.Sheets.Add(sheet);
+                    }
+                    _spreadsheets.Add(spreadsheet);
+                }
+                var chat = _initial["chat"] as JsonObject;
+                _directMessages = new(StringComparer.Ordinal);
+                foreach (var (user, space) in chat?["directMessages"] as JsonObject ?? new()) _directMessages[user] = space!.GetValue<string>();
+                _spaces = new HashSet<string>((chat?["spaces"] as JsonArray ?? new()).Select(e => e!.GetValue<string>()), StringComparer.Ordinal);
+                foreach (var dm in _directMessages.Values) _spaces.Add(dm);
+                _messages.Clear();
+                _tokens.Clear();
+                _requests.Clear();
+                _faults.Clear();
+            }
+        }
+
+        // ---------------------------------------------------------------- 確かめる道具
+
+        /// <summary>受けた要求 (古い順)。</summary>
+        public List<MockRequest> Requests
+        {
+            get { lock (_sync) return _requests.ToList(); }
+        }
+
+        public void ClearRequests()
+        {
+            lock (_sync) _requests.Clear();
+        }
+
+        /// <summary>Chat の投稿 (古い順)。</summary>
+        public List<MockChatMessage> Messages
+        {
+            get { lock (_sync) return _messages.ToList(); }
+        }
+
+        public void AddFault(MockFault fault)
+        {
+            lock (_sync) _faults.Add((fault, 0));
+        }
+
+        public void ClearFaults()
+        {
+            lock (_sync) _faults.Clear();
+        }
+
+        /// <summary>出したトークンを全部無効にする (次の API の要求は 401。トークンの期限切れ・取り消しの代わり)。</summary>
+        public void RevokeTokens()
+        {
+            lock (_sync) _tokens.Clear();
+        }
+
+        /// <summary>タブを変える (テストの準備)。変えたあとのタブの写しではなく、モックが持つタブそのものを渡す。</summary>
+        public void EditSheet(string spreadsheetId, int sheetId, Action<MockSheet> edit)
+        {
+            lock (_sync) edit(FindSpreadsheet(spreadsheetId)!.Sheets.First(e => e.SheetId == sheetId));
+        }
+
+        /// <summary>タブの写し。</summary>
+        public MockSheet GetSheet(string spreadsheetId, int sheetId)
+        {
+            lock (_sync) return FindSpreadsheet(spreadsheetId)!.Sheets.First(e => e.SheetId == sheetId).Clone();
+        }
+
+        /// <summary>タブを足す (テストの準備)。</summary>
+        public void AddSheet(string spreadsheetId, MockSheet sheet)
+        {
+            lock (_sync) FindSpreadsheet(spreadsheetId)!.Sheets.Add(sheet);
+        }
+
+        /// <summary>ブックに残っている Developer Metadata の数 (消えた行の Metadata は数えない)。</summary>
+        public int DeveloperMetadataCount(string spreadsheetId)
+        {
+            lock (_sync)
+            {
+                var spreadsheet = FindSpreadsheet(spreadsheetId)!;
+                PruneMetadata(spreadsheet);
+                return spreadsheet.DeveloperMetadata.Count;
+            }
+        }
+
+        //行が消えた Metadata を消す
+        static void PruneMetadata(MockSpreadsheet spreadsheet) => spreadsheet.DeveloperMetadata.RemoveAll(e => e.RowNumber == null || !spreadsheet.Sheets.Contains(e.Sheet));
+
+        MockSpreadsheet? FindSpreadsheet(string id) => _spreadsheets.FirstOrDefault(e => e.SpreadsheetId == id);
+
+        // ---------------------------------------------------------------- 入口
+
+        /// <summary>要求 1 つを処理する。fault は仕込んだ失敗のうち、この要求に当たったもの (処理の前に決まる。DropAfter のときは処理した結果も返す)。</summary>
+        public (MockResponse Response, MockFault? Fault) Handle(string method, string rawPath, string path, Dictionary<string, string> query, List<string> ranges, string body, string? authorization)
+        {
+            lock (_sync)
+            {
+                var request = new MockRequest(method, path, query, body);
+                _requests.Add(request);
+                BeforeHandle?.Invoke(request, this);
+                MockFault? fault = null;
+                for (var i = 0; i < _faults.Count; i++)
+                {
+                    var (f, seen) = _faults[i];
+                    if (f.Method != null && !string.Equals(f.Method, method, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (f.PathContains != null && !path.Contains(f.PathContains, StringComparison.Ordinal)) continue;
+                    _faults[i] = (f, seen + 1);
+                    if (seen < f.Skip) continue;
+                    if (f.Skip + f.Count <= seen) continue;
+                    fault = f;
+                    break;
+                }
+                if (fault is { Mode: "Status" }) return (Error(fault.Status, fault.Message ?? "Injected fault", StatusName(fault.Status), fault.RetryAfterSeconds), fault);
+                if (fault is { Mode: "DropBefore" }) return (Error(500, "dropped", "INTERNAL"), fault);
+                try
+                {
+                    return (Dispatch(method, rawPath, path, query, ranges, body, authorization), fault);
+                }
+                catch (MockError e)
+                {
+                    return (Error(e.Status, e.Message, StatusName(e.Status)), fault);
+                }
+            }
+        }
+
+        sealed class MockError(int status, string message) : Exception(message)
+        {
+            public int Status { get; } = status;
+        }
+
+        static string StatusName(int status) => status switch
+        {
+            400 => "INVALID_ARGUMENT",
+            401 => "UNAUTHENTICATED",
+            403 => "PERMISSION_DENIED",
+            404 => "NOT_FOUND",
+            409 => "ALREADY_EXISTS",
+            429 => "RESOURCE_EXHAUSTED",
+            503 => "UNAVAILABLE",
+            _ => "INTERNAL",
+        };
+
+        static MockResponse Error(int status, string message, string statusName, int? retryAfter = null)
+            => new(status, new JsonObject { ["error"] = new JsonObject { ["code"] = status, ["message"] = message, ["status"] = statusName } }, retryAfter);
+
+        MockResponse Dispatch(string method, string rawPath, string path, Dictionary<string, string> query, List<string> ranges, string body, string? authorization)
+        {
+            if (path == "/token")
+            {
+                if (method != "POST") throw new MockError(405, "Method not allowed.");
+                return Token(body);
+            }
+            if (path.StartsWith("/v4/spreadsheets/", StringComparison.Ordinal))
+            {
+                var scopes = Authorize(authorization);
+                return Sheets(method, rawPath, query, ranges, body, scopes);
+            }
+            if (path.StartsWith("/v1/spaces", StringComparison.Ordinal))
+            {
+                var scopes = Authorize(authorization);
+                if (!scopes.Contains(ChatBotScope)) throw new MockError(403, "Request had insufficient authentication scopes.");
+                return Chat(method, path, query, body);
+            }
+            throw new MockError(404, "Not found.");
+        }
+
+        HashSet<string> Authorize(string? authorization)
+        {
+            if (authorization == null || !authorization.StartsWith("Bearer ", StringComparison.Ordinal) || !_tokens.TryGetValue(authorization[7..], out var scopes))
+                throw new MockError(401, "Request had invalid authentication credentials.");
+            return scopes;
+        }
+
+        // ---------------------------------------------------------------- トークン
+
+        static byte[] FromBase64Url(string text)
+        {
+            var s = text.Replace('-', '+').Replace('_', '/');
+            return Convert.FromBase64String(s + new string('=', (4 - s.Length % 4) % 4));
+        }
+
+        //サービス アカウントの JWT (RS256) を確かめてトークンを出す
+        MockResponse Token(string body)
+        {
+            var form = body.Split('&', StringSplitOptions.RemoveEmptyEntries)
+                .Select(e => e.Split('=', 2))
+                .ToDictionary(e => Uri.UnescapeDataString(e[0].Replace('+', ' ')), e => e.Length == 2 ? Uri.UnescapeDataString(e[1].Replace('+', ' ')) : string.Empty);
+            MockResponse Fail(string error, string description) => new(400, new JsonObject { ["error"] = error, ["error_description"] = description });
+            if (form.GetValueOrDefault("grant_type") != "urn:ietf:params:oauth:grant-type:jwt-bearer") return Fail("unsupported_grant_type", "Invalid grant_type.");
+            var parts = form.GetValueOrDefault("assertion", string.Empty).Split('.');
+            if (parts.Length != 3) return Fail("invalid_grant", "Invalid JWT.");
+            JsonObject header, payload;
+            try
+            {
+                header = JsonNode.Parse(FromBase64Url(parts[0])) as JsonObject ?? throw new FormatException();
+                payload = JsonNode.Parse(FromBase64Url(parts[1])) as JsonObject ?? throw new FormatException();
+            }
+            catch (Exception e) when (e is FormatException or JsonException)
+            {
+                return Fail("invalid_grant", "Invalid JWT.");
+            }
+            if (header["alg"]?.GetValue<string>() != "RS256") return Fail("invalid_grant", "Invalid JWT signature algorithm.");
+            var iss = payload["iss"]?.GetValue<string>() ?? string.Empty;
+            var scope = payload["scope"]?.GetValue<string>() ?? string.Empty;
+            var aud = payload["aud"]?.GetValue<string>() ?? string.Empty;
+            var iat = payload["iat"]?.GetValue<long>() ?? 0;
+            var exp = payload["exp"]?.GetValue<long>() ?? 0;
+            if (iss.Length == 0 || scope.Length == 0 || !aud.EndsWith("/token", StringComparison.Ordinal) || exp <= iat || 3600 < exp - iat)
+                return Fail("invalid_grant", "Invalid JWT claims.");
+            if (ServiceAccountKeys.TryGetValue(iss, out var key))
+            {
+                var signature = FromBase64Url(parts[2]);
+                if (!key.VerifyData(Encoding.ASCII.GetBytes(parts[0] + "." + parts[1]), signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))
+                    return Fail("invalid_grant", "Invalid JWT Signature.");
+            }
+            else if (ServiceAccountKeys.Count != 0)
+            {
+                return Fail("invalid_grant", "Invalid JWT Signature.");
+            }
+            var token = "mock-access-token-" + (++_tokenNumber).ToString(CultureInfo.InvariantCulture);
+            _tokens[token] = new HashSet<string>(scope.Split(' ', StringSplitOptions.RemoveEmptyEntries), StringComparer.Ordinal);
+            return new MockResponse(200, new JsonObject { ["access_token"] = token, ["expires_in"] = TokenLifetimeSeconds, ["token_type"] = "Bearer" });
+        }
+
+        // ---------------------------------------------------------------- Sheets
+
+        static readonly Regex CellPattern = new("^([A-Z]+)([0-9]+)$", RegexOptions.CultureInvariant);
+        static readonly Regex RowsPattern = new("^([0-9]+)$", RegexOptions.CultureInvariant);
+
+        //A1 記法 → タブと範囲 (行・列は 1 始まり。列の最後は null なら右端まで)
+        (MockSheet Sheet, int FirstRow, int LastRow, int FirstColumn, int? LastColumn) ParseRange(MockSpreadsheet spreadsheet, string range)
+        {
+            var separator = range.LastIndexOf('!');
+            var title = separator < 0 ? range : range[..separator];
+            var cells = separator < 0 ? string.Empty : range[(separator + 1)..];
+            if (2 <= title.Length && title[0] == '\'' && title[^1] == '\'') title = title[1..^1].Replace("''", "'");
+            var sheet = spreadsheet.Sheets.FirstOrDefault(e => e.Title == title) ?? throw new MockError(400, "Unable to parse range: " + range);
+            if (cells.Length == 0) return (sheet, 1, sheet.RowCount, 1, null);
+            var ends = cells.Split(':');
+            if (ends.Length != 2) throw new MockError(400, "Unable to parse range: " + range);
+            if (RowsPattern.IsMatch(ends[0]) && RowsPattern.IsMatch(ends[1]))
+                return (sheet, int.Parse(ends[0], CultureInfo.InvariantCulture), int.Parse(ends[1], CultureInfo.InvariantCulture), 1, null);
+            var a = CellPattern.Match(ends[0]);
+            var b = CellPattern.Match(ends[1]);
+            if (!a.Success || !b.Success) throw new MockError(400, "Unable to parse range: " + range);
+            return (sheet, int.Parse(a.Groups[2].Value, CultureInfo.InvariantCulture), int.Parse(b.Groups[2].Value, CultureInfo.InvariantCulture), ColumnNumber(a.Groups[1].Value), ColumnNumber(b.Groups[1].Value));
+        }
+
+        static int ColumnNumber(string letters) => letters.Aggregate(0, (n, c) => n * 26 + (c - 'A' + 1));
+
+        static string ColumnLetter(int number)
+        {
+            var text = string.Empty;
+            for (var n = number; 0 < n; n = (n - 1) / 26) text = (char)('A' + (n - 1) % 26) + text;
+            return text;
+        }
+
+        //Sheets API と同じく、英数字と _ だけのタイトルは引用符を付けない
+        static string RangeTitle(string title) => Regex.IsMatch(title, "^[A-Za-z0-9_]+$") ? title : "'" + title.Replace("'", "''") + "'";
+
+        static int LastColumn(MockSheet sheet) => Math.Max(1, sheet.Rows.Select(r => r.Count).DefaultIfEmpty(0).Max());
+
+        MockResponse Sheets(string method, string rawPath, Dictionary<string, string> query, List<string> ranges, string body, HashSet<string> scopes)
+        {
+            //rawPath = /v4/spreadsheets/{id}[...]。範囲は %エンコードのまま来るので、区切り (/・:append など) は復号の前に見る
+            var rest = rawPath["/v4/spreadsheets/".Length..];
+            var slash = rest.IndexOf('/');
+            var idPart = slash < 0 ? rest : rest[..slash];
+            var after = slash < 0 ? string.Empty : rest[(slash + 1)..];
+            var isBatchUpdate = idPart.EndsWith(":batchUpdate", StringComparison.Ordinal);
+            if (isBatchUpdate) idPart = idPart[..^":batchUpdate".Length];
+            var spreadsheet = FindSpreadsheet(Uri.UnescapeDataString(idPart)) ?? throw new MockError(404, "Requested entity was not found.");
+            var canRead = scopes.Contains(ReadOnlyScope) || scopes.Contains(ReadWriteScope);
+            var canWrite = scopes.Contains(ReadWriteScope);
+            if (!canRead) throw new MockError(403, "Request had insufficient authentication scopes.");
+
+            if (isBatchUpdate && after.Length == 0 && method == "POST")
+            {
+                if (!canWrite) throw new MockError(403, "Request had insufficient authentication scopes.");
+                return BatchUpdate(spreadsheet, body);
+            }
+            if (after.Length == 0 && method == "GET") return GetSpreadsheet(spreadsheet, query, ranges);
+            PruneMetadata(spreadsheet);
+            if (after.StartsWith("developerMetadata/", StringComparison.Ordinal) && method == "GET")
+            {
+                var id = long.TryParse(Uri.UnescapeDataString(after["developerMetadata/".Length..]), NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : -1;
+                var metadata = spreadsheet.DeveloperMetadata.FirstOrDefault(e => e.MetadataId == id) ?? throw new MockError(404, "No developer metadata with ID: " + id.ToString(CultureInfo.InvariantCulture));
+                return new MockResponse(200, MetadataJson(metadata));
+            }
+            if (after == "values:batchGetByDataFilter" && method == "POST") return BatchGetByDataFilter(spreadsheet, body);
+            if (after == "values:batchUpdateByDataFilter" && method == "POST")
+            {
+                if (!canWrite) throw new MockError(403, "Request had insufficient authentication scopes.");
+                return BatchUpdateByDataFilter(spreadsheet, body);
+            }
+            if (after == "values:batchUpdate" && method == "POST")
+            {
+                if (!canWrite) throw new MockError(403, "Request had insufficient authentication scopes.");
+                return ValuesBatchUpdate(spreadsheet, body);
+            }
+            if (after.StartsWith("values/", StringComparison.Ordinal))
+            {
+                var rangePart = after["values/".Length..];
+                if (rangePart.EndsWith(":append", StringComparison.Ordinal) && method == "POST")
+                {
+                    if (!canWrite) throw new MockError(403, "Request had insufficient authentication scopes.");
+                    return Append(spreadsheet, Uri.UnescapeDataString(rangePart[..^":append".Length]), query, body);
+                }
+                if (method == "GET") return GetValues(spreadsheet, Uri.UnescapeDataString(rangePart), query);
+            }
+            throw new MockError(404, "Not found.");
+        }
+
+        MockResponse GetSpreadsheet(MockSpreadsheet spreadsheet, Dictionary<string, string> query, List<string> ranges)
+        {
+            var fields = query.GetValueOrDefault("fields") ?? string.Empty;
+            var withData = fields.Contains("data", StringComparison.Ordinal) || query.GetValueOrDefault("includeGridData") == "true";
+            var sheets = new JsonArray();
+            if (!withData)
+            {
+                foreach (var sheet in spreadsheet.Sheets)
+                {
+                    var properties = new JsonObject
+                    {
+                        ["title"] = sheet.Title,
+                        ["sheetType"] = "GRID",
+                        ["gridProperties"] = new JsonObject { ["rowCount"] = sheet.RowCount, ["columnCount"] = Math.Max(26, LastColumn(sheet)) },
+                    };
+                    //既定値の 0 は JSON に入れない (proto3 の JSON の書き方)
+                    if (sheet.SheetId != 0) properties["sheetId"] = sheet.SheetId;
+                    sheets.Add(new JsonObject { ["properties"] = properties });
+                }
+                return new MockResponse(200, new JsonObject { ["spreadsheetId"] = spreadsheet.SpreadsheetId, ["sheets"] = sheets });
+            }
+
+            foreach (var range in ranges)
+            {
+                var (sheet, firstRow, lastRow, firstColumn, lastColumn) = ParseRange(spreadsheet, range);
+                var rowData = new JsonArray();
+                var last = Math.Min(lastRow, sheet.Rows.Count);
+                for (var r = firstRow; r <= last; r++)
+                {
+                    var values = new JsonArray();
+                    var cells = sheet.Rows[r - 1];
+                    var end = Math.Min(lastColumn ?? cells.Count, cells.Count);
+                    for (var c = firstColumn; c <= end; c++) values.Add(GridCell(cells[c - 1]));
+                    //末尾の空のセルは省く・空の行は {}
+                    while (values.Count != 0 && values[^1] is JsonObject o && o.Count == 0) values.RemoveAt(values.Count - 1);
+                    rowData.Add(values.Count == 0 ? new JsonObject() : new JsonObject { ["values"] = values });
+                }
+                var properties = new JsonObject { ["title"] = sheet.Title };
+                if (sheet.SheetId != 0) properties["sheetId"] = sheet.SheetId;
+                sheets.Add(new JsonObject
+                {
+                    ["properties"] = properties,
+                    ["data"] = new JsonArray(new JsonObject { ["startRow"] = firstRow - 1, ["rowData"] = rowData }),
+                });
+            }
+            return new MockResponse(200, new JsonObject { ["spreadsheetId"] = spreadsheet.SpreadsheetId, ["sheets"] = sheets });
+        }
+
+        //画面のエラーの文字 → ErrorValue.type
+        static string ErrorType(string text) => text switch
+        {
+            "#NULL!" => "NULL_VALUE",
+            "#DIV/0!" => "DIVIDE_BY_ZERO",
+            "#VALUE!" => "VALUE",
+            "#REF!" => "REF",
+            "#NAME?" => "NAME",
+            "#NUM!" => "NUM",
+            "#N/A" => "N_A",
+            _ => "ERROR",
+        };
+
+        //CellData (effectiveValue・userEnteredValue・effectiveFormat.numberFormat.type)
+        static JsonObject GridCell(MockCell? cell)
+        {
+            var o = new JsonObject();
+            if (cell == null || cell.IsEmpty) return o;
+            JsonObject Extended(object value) => value switch
+            {
+                string s => new JsonObject { ["stringValue"] = s },
+                bool b => new JsonObject { ["boolValue"] = b },
+                decimal d => new JsonObject { ["numberValue"] = d },
+                _ => new JsonObject(),
+            };
+            if (cell.Error != null)
+                o["effectiveValue"] = new JsonObject { ["errorValue"] = new JsonObject { ["type"] = ErrorType(cell.Error), ["message"] = "error" } };
+            else if (cell.Value != null)
+                o["effectiveValue"] = Extended(cell.Value);
+            if (cell.Formula != null) o["userEnteredValue"] = new JsonObject { ["formulaValue"] = cell.Formula };
+            else if (cell.Value != null) o["userEnteredValue"] = Extended(cell.Value);
+            if (cell.Format != null) o["effectiveFormat"] = new JsonObject { ["numberFormat"] = new JsonObject { ["type"] = cell.Format } };
+            return o;
+        }
+
+        //values.get。UNFORMATTED_VALUE は値 (エラーはエラーの文字)・FORMULA は数式の文字。末尾の空のセルと空の行は省く
+        MockResponse GetValues(MockSpreadsheet spreadsheet, string range, Dictionary<string, string> query)
+        {
+            var render = query.GetValueOrDefault("valueRenderOption") ?? "FORMATTED_VALUE";
+            if (render is not ("UNFORMATTED_VALUE" or "FORMULA")) throw new MockError(400, "The mock supports only UNFORMATTED_VALUE and FORMULA.");
+            if (render == "UNFORMATTED_VALUE" && query.GetValueOrDefault("dateTimeRenderOption") != "SERIAL_NUMBER")
+                throw new MockError(400, "The mock supports only dateTimeRenderOption=SERIAL_NUMBER.");
+            var (sheet, firstRow, lastRow, firstColumn, lastColumn) = ParseRange(spreadsheet, range);
+            var lastColumnNumber = lastColumn ?? Math.Max(26, LastColumn(sheet));
+            var rows = new JsonArray();
+            var pending = 0;
+            for (var r = firstRow; r <= Math.Min(lastRow, sheet.Rows.Count); r++)
+            {
+                var cells = sheet.Rows[r - 1];
+                var values = new List<JsonNode?>();
+                for (var c = firstColumn; c <= Math.Min(lastColumnNumber, cells.Count); c++)
+                {
+                    var cell = cells[c - 1];
+                    JsonNode? value = cell == null || cell.IsEmpty ? JsonValue.Create(string.Empty)
+                        : render == "FORMULA" && cell.Formula != null ? JsonValue.Create(cell.Formula)
+                        : cell.Error != null ? JsonValue.Create(cell.Error)
+                        : cell.Value switch
+                        {
+                            string s => JsonValue.Create(s),
+                            bool b => JsonValue.Create(b),
+                            decimal d => JsonValue.Create(d),
+                            _ => JsonValue.Create(string.Empty),
+                        };
+                    values.Add(value);
+                }
+                while (values.Count != 0 && values[^1] is JsonValue v && v.TryGetValue<string>(out var s) && s.Length == 0) values.RemoveAt(values.Count - 1);
+                if (values.Count == 0)
+                {
+                    pending++;
+                    continue;
+                }
+                for (; 0 < pending; pending--) rows.Add(new JsonArray());
+                rows.Add(new JsonArray(values.ToArray()));
+            }
+            var result = new JsonObject
+            {
+                ["range"] = RangeTitle(sheet.Title) + "!" + ColumnLetter(firstColumn) + firstRow.ToString(CultureInfo.InvariantCulture) + ":" +
+                    ColumnLetter(lastColumnNumber) + lastRow.ToString(CultureInfo.InvariantCulture),
+                ["majorDimension"] = "ROWS",
+            };
+            if (rows.Count != 0) result["values"] = rows;
+            return new MockResponse(200, result);
+        }
+
+        static MockCell? RawCell(JsonNode? node)
+        {
+            var value = MockCell.ToValue(node);
+            return value == null ? null : new MockCell { Value = value };
+        }
+
+        //values.append (RAW・INSERT_ROWS)。範囲の始まりの行から下で、最後の空でない行の次に行を挿し込む
+        MockResponse Append(MockSpreadsheet spreadsheet, string range, Dictionary<string, string> query, string body)
+        {
+            if (query.GetValueOrDefault("valueInputOption") != "RAW") throw new MockError(400, "The mock supports only valueInputOption=RAW.");
+            if (query.GetValueOrDefault("insertDataOption") != "INSERT_ROWS") throw new MockError(400, "The mock supports only insertDataOption=INSERT_ROWS.");
+            var (sheet, firstRow, _, firstColumn, _) = ParseRange(spreadsheet, range);
+            var values = (JsonNode.Parse(body)?["values"] as JsonArray) ?? throw new MockError(400, "values is required.");
+            var lastData = firstRow - 1;
+            for (var r = Math.Max(firstRow, 1); r <= sheet.Rows.Count; r++) if (!sheet.IsEmptyRow(r)) lastData = r;
+            var at = lastData + 1;
+            var count = 0;
+            var width = 0;
+            foreach (var row in values)
+            {
+                var cells = (row as JsonArray ?? new()).ToList();
+                var newRow = new List<MockCell?>();
+                for (var c = 1; c < firstColumn; c++) newRow.Add(null);
+                newRow.AddRange(cells.Select(RawCell));
+                while (sheet.Rows.Count < at - 1) sheet.Rows.Add(new());
+                sheet.Rows.Insert(at - 1 + count, newRow);
+                sheet.RowCount++;
+                width = Math.Max(width, cells.Count);
+                count++;
+            }
+            var updated = RangeTitle(sheet.Title) + "!" + ColumnLetter(firstColumn) + at.ToString(CultureInfo.InvariantCulture) + ":" +
+                ColumnLetter(firstColumn + width - 1) + (at + count - 1).ToString(CultureInfo.InvariantCulture);
+            return new MockResponse(200, new JsonObject
+            {
+                ["spreadsheetId"] = spreadsheet.SpreadsheetId,
+                ["updates"] = new JsonObject
+                {
+                    ["spreadsheetId"] = spreadsheet.SpreadsheetId,
+                    ["updatedRange"] = updated,
+                    ["updatedRows"] = count,
+                    ["updatedColumns"] = width,
+                    ["updatedCells"] = count * width,
+                },
+            });
+        }
+
+        //values.batchUpdate (RAW)
+        MockResponse ValuesBatchUpdate(MockSpreadsheet spreadsheet, string body)
+        {
+            var request = JsonNode.Parse(body) as JsonObject ?? throw new MockError(400, "Invalid body.");
+            if (request["valueInputOption"]?.GetValue<string>() != "RAW") throw new MockError(400, "The mock supports only valueInputOption=RAW.");
+            var cellsUpdated = 0;
+            foreach (var data in request["data"] as JsonArray ?? new())
+            {
+                var (sheet, firstRow, _, firstColumn, _) = ParseRange(spreadsheet, data!["range"]!.GetValue<string>());
+                var r = firstRow;
+                foreach (var row in data["values"] as JsonArray ?? new())
+                {
+                    var c = firstColumn;
+                    foreach (var value in row as JsonArray ?? new())
+                    {
+                        sheet.SetCell(r, c - 1, RawCell(value));
+                        c++;
+                        cellsUpdated++;
+                    }
+                    r++;
+                }
+            }
+            return new MockResponse(200, new JsonObject { ["spreadsheetId"] = spreadsheet.SpreadsheetId, ["totalUpdatedCells"] = cellsUpdated });
+        }
+
+        //spreadsheets.batchUpdate (deleteDimension の行・updateSheetProperties の title だけ)
+        MockResponse BatchUpdate(MockSpreadsheet spreadsheet, string body)
+        {
+            var request = JsonNode.Parse(body) as JsonObject ?? throw new MockError(400, "Invalid body.");
+            var replies = new JsonArray();
+            foreach (var item in request["requests"] as JsonArray ?? new())
+            {
+                if (item?["deleteDimension"]?["range"] is JsonObject range)
+                {
+                    var sheetId = range["sheetId"]?.GetValue<int>() ?? 0;
+                    var sheet = spreadsheet.Sheets.FirstOrDefault(e => e.SheetId == sheetId) ?? throw new MockError(400, "No grid with id: " + sheetId.ToString(CultureInfo.InvariantCulture));
+                    if (range["dimension"]?.GetValue<string>() != "ROWS") throw new MockError(400, "The mock supports only ROWS.");
+                    var start = range["startIndex"]!.GetValue<int>();
+                    var end = range["endIndex"]!.GetValue<int>();
+                    if (start < 0 || end <= start || sheet.RowCount < end) throw new MockError(400, "Invalid range.");
+                    for (var i = end - 1; start <= i; i--) if (i < sheet.Rows.Count) sheet.Rows.RemoveAt(i);
+                    sheet.RowCount -= end - start;
+                    replies.Add(new JsonObject());
+                }
+                else if (item?["createDeveloperMetadata"]?["developerMetadata"] is JsonObject create)
+                {
+                    var location = create["location"]?["dimensionRange"] as JsonObject ?? throw new MockError(400, "The mock supports only location.dimensionRange.");
+                    var sheetId = location["sheetId"]?.GetValue<int>() ?? 0;
+                    var sheet = spreadsheet.Sheets.FirstOrDefault(e => e.SheetId == sheetId) ?? throw new MockError(400, "No grid with id: " + sheetId.ToString(CultureInfo.InvariantCulture));
+                    if (location["dimension"]?.GetValue<string>() != "ROWS") throw new MockError(400, "The mock supports only ROWS.");
+                    var start = location["startIndex"]!.GetValue<int>();
+                    var end = location["endIndex"]!.GetValue<int>();
+                    if (end != start + 1) throw new MockError(400, "The mock supports only one row.");
+                    if (start < 0 || sheet.RowCount <= start) throw new MockError(400, "Invalid range.");
+                    while (sheet.Rows.Count <= start) sheet.Rows.Add(new());
+                    var visibility = create["visibility"]?.GetValue<string>() ?? throw new MockError(400, "visibility is required.");
+                    var metadata = new MockDeveloperMetadata
+                    {
+                        MetadataId = create["metadataId"]?.GetValue<long>() ?? ++_metadataNumber + 1000,
+                        Key = create["metadataKey"]?.GetValue<string>() ?? string.Empty,
+                        Value = create["metadataValue"]?.GetValue<string>() ?? string.Empty,
+                        Visibility = visibility,
+                        Sheet = sheet,
+                        Row = sheet.Rows[start],
+                    };
+                    if (spreadsheet.DeveloperMetadata.Any(e => e.MetadataId == metadata.MetadataId)) throw new MockError(400, "Duplicate metadataId.");
+                    spreadsheet.DeveloperMetadata.Add(metadata);
+                    replies.Add(new JsonObject { ["createDeveloperMetadata"] = new JsonObject { ["developerMetadata"] = MetadataJson(metadata) } });
+                }
+                else if (item?["deleteDeveloperMetadata"]?["dataFilter"] is JsonObject filter)
+                {
+                    PruneMetadata(spreadsheet);
+                    var matched = MatchMetadata(spreadsheet, filter);
+                    foreach (var m in matched) spreadsheet.DeveloperMetadata.Remove(m);
+                    replies.Add(new JsonObject { ["deleteDeveloperMetadata"] = new JsonObject { ["deletedDeveloperMetadata"] = new JsonArray(matched.Select(e => (JsonNode)MetadataJson(e)).ToArray()) } });
+                }
+                else if (item?["updateSheetProperties"]?["properties"] is JsonObject properties)
+                {
+                    var sheetId = properties["sheetId"]?.GetValue<int>() ?? 0;
+                    var sheet = spreadsheet.Sheets.FirstOrDefault(e => e.SheetId == sheetId) ?? throw new MockError(400, "No grid with id.");
+                    if (properties["title"]?.GetValue<string>() is { } title) sheet.Title = title;
+                    replies.Add(new JsonObject());
+                }
+                else
+                {
+                    throw new MockError(400, "The mock does not support this request.");
+                }
+            }
+            return new MockResponse(200, new JsonObject { ["spreadsheetId"] = spreadsheet.SpreadsheetId, ["replies"] = replies });
+        }
+
+        static JsonObject MetadataJson(MockDeveloperMetadata metadata)
+        {
+            var row = metadata.RowNumber ?? 0;
+            var range = new JsonObject { ["dimension"] = "ROWS", ["startIndex"] = row - 1, ["endIndex"] = row };
+            if (metadata.Sheet.SheetId != 0) range["sheetId"] = metadata.Sheet.SheetId;
+            return new JsonObject
+            {
+                ["metadataId"] = metadata.MetadataId,
+                ["metadataKey"] = metadata.Key,
+                ["metadataValue"] = metadata.Value,
+                ["location"] = new JsonObject { ["locationType"] = "ROW", ["dimensionRange"] = range },
+                ["visibility"] = metadata.Visibility,
+            };
+        }
+
+        //DataFilter の developerMetadataLookup (metadataId か metadataKey + metadataValue) に合う Metadata
+        static List<MockDeveloperMetadata> MatchMetadata(MockSpreadsheet spreadsheet, JsonObject filter)
+        {
+            var lookup = filter["developerMetadataLookup"] as JsonObject ?? throw new MockError(400, "The mock supports only developerMetadataLookup.");
+            var id = lookup["metadataId"]?.GetValue<long>();
+            var key = lookup["metadataKey"]?.GetValue<string>();
+            var value = lookup["metadataValue"]?.GetValue<string>();
+            if (id == null && key == null) throw new MockError(400, "metadataId or metadataKey is required.");
+            return spreadsheet.DeveloperMetadata
+                .Where(e => (id == null || e.MetadataId == id) && (key == null || e.Key == key) && (value == null || e.Value == value)).ToList();
+        }
+
+        //行の A 列からのセルを、values API の形 (末尾の空のセルを省く) にする
+        static JsonArray RowValues(List<MockCell?> cells, string render)
+        {
+            var values = new List<JsonNode?>();
+            foreach (var cell in cells)
+            {
+                values.Add(cell == null || cell.IsEmpty ? JsonValue.Create(string.Empty)
+                    : render == "FORMULA" && cell.Formula != null ? JsonValue.Create(cell.Formula)
+                    : cell.Error != null ? JsonValue.Create(cell.Error)
+                    : cell.Value switch
+                    {
+                        string s => JsonValue.Create(s),
+                        bool b => JsonValue.Create(b),
+                        decimal d => JsonValue.Create(d),
+                        _ => JsonValue.Create(string.Empty),
+                    });
+            }
+            while (values.Count != 0 && values[^1] is JsonValue v && v.TryGetValue<string>(out var s) && s.Length == 0) values.RemoveAt(values.Count - 1);
+            return new JsonArray(values.ToArray());
+        }
+
+        //values:batchGetByDataFilter (Metadata の行だけ・ROWS)。合う Metadata ごとに valueRange を 1 つ返す
+        MockResponse BatchGetByDataFilter(MockSpreadsheet spreadsheet, string body)
+        {
+            var request = JsonNode.Parse(body) as JsonObject ?? throw new MockError(400, "Invalid body.");
+            var render = request["valueRenderOption"]?.GetValue<string>() ?? "FORMATTED_VALUE";
+            if (render is not ("UNFORMATTED_VALUE" or "FORMULA")) throw new MockError(400, "The mock supports only UNFORMATTED_VALUE and FORMULA.");
+            if ((request["majorDimension"]?.GetValue<string>() ?? "ROWS") != "ROWS") throw new MockError(400, "The mock supports only ROWS.");
+            var ranges = new JsonArray();
+            foreach (var filter in request["dataFilters"] as JsonArray ?? new())
+            {
+                foreach (var metadata in MatchMetadata(spreadsheet, filter as JsonObject ?? new()))
+                {
+                    var row = metadata.RowNumber!.Value;
+                    var rowText = row.ToString(CultureInfo.InvariantCulture);
+                    var valueRange = new JsonObject
+                    {
+                        ["range"] = RangeTitle(metadata.Sheet.Title) + "!A" + rowText + ":" + ColumnLetter(Math.Max(26, LastColumn(metadata.Sheet))) + rowText,
+                        ["majorDimension"] = "ROWS",
+                    };
+                    var values = RowValues(metadata.Row, render);
+                    if (values.Count != 0) valueRange["values"] = new JsonArray(values);
+                    ranges.Add(new JsonObject { ["valueRange"] = valueRange, ["dataFilters"] = new JsonArray(filter!.DeepClone()) });
+                }
+            }
+            var result = new JsonObject { ["spreadsheetId"] = spreadsheet.SpreadsheetId };
+            if (ranges.Count != 0) result["valueRanges"] = ranges;
+            return new MockResponse(200, result);
+        }
+
+        //values:batchUpdateByDataFilter (RAW・ROWS・Metadata の行の A 列から)。null のセルは書かない。合う行が無ければ何も書かず 0 件
+        MockResponse BatchUpdateByDataFilter(MockSpreadsheet spreadsheet, string body)
+        {
+            var request = JsonNode.Parse(body) as JsonObject ?? throw new MockError(400, "Invalid body.");
+            if (request["valueInputOption"]?.GetValue<string>() != "RAW") throw new MockError(400, "The mock supports only valueInputOption=RAW.");
+            var cellsUpdated = 0;
+            var rowsUpdated = 0;
+            foreach (var data in request["data"] as JsonArray ?? new())
+            {
+                if ((data?["majorDimension"]?.GetValue<string>() ?? "ROWS") != "ROWS") throw new MockError(400, "The mock supports only ROWS.");
+                var matched = MatchMetadata(spreadsheet, data!["dataFilter"] as JsonObject ?? throw new MockError(400, "dataFilter is required."));
+                var values = data["values"] as JsonArray ?? new();
+                if (1 < values.Count) throw new MockError(400, "The mock supports only one row.");
+                foreach (var metadata in matched)
+                {
+                    var row = metadata.RowNumber!.Value;
+                    var c = 0;
+                    var any = false;
+                    foreach (var value in values.Count == 0 ? new JsonArray() : values[0] as JsonArray ?? new())
+                    {
+                        if (value != null)
+                        {
+                            metadata.Sheet.SetCell(row, c, RawCell(value));
+                            cellsUpdated++;
+                            any = true;
+                        }
+                        c++;
+                    }
+                    if (any) rowsUpdated++;
+                }
+            }
+            return new MockResponse(200, new JsonObject { ["spreadsheetId"] = spreadsheet.SpreadsheetId, ["totalUpdatedRows"] = rowsUpdated, ["totalUpdatedCells"] = cellsUpdated });
+        }
+
+        // ---------------------------------------------------------------- Chat
+
+        static readonly Regex ClientIdPattern = new("^client-[a-z0-9-]{1,56}$", RegexOptions.CultureInvariant);
+
+        MockResponse Chat(string method, string path, Dictionary<string, string> query, string body)
+        {
+            if (path == "/v1/spaces:findDirectMessage" && method == "GET")
+            {
+                var user = query.GetValueOrDefault("name") ?? string.Empty;
+                if (!_directMessages.TryGetValue(user, out var space)) throw new MockError(404, "Direct message space not found.");
+                return new MockResponse(200, new JsonObject { ["name"] = space, ["spaceType"] = "DIRECT_MESSAGE" });
+            }
+            //spaces/{space}/messages[/{message}]
+            var parts = path["/v1/".Length..].Split('/');
+            if (parts.Length < 3 || parts[0] != "spaces" || parts[2] != "messages") throw new MockError(404, "Not found.");
+            var spaceName = "spaces/" + parts[1];
+            if (!_spaces.Contains(spaceName)) throw new MockError(404, "Space not found.");
+            if (parts.Length == 3 && method == "POST")
+            {
+                var requestId = query.GetValueOrDefault("requestId");
+                var clientId = query.GetValueOrDefault("messageId");
+                var existing = requestId == null ? null : _messages.FirstOrDefault(e => e.Space == spaceName && e.RequestId == requestId);
+                if (existing != null) return new MockResponse(200, existing.ToJson());
+                if (clientId != null)
+                {
+                    if (!ClientIdPattern.IsMatch(clientId)) throw new MockError(400, "Invalid messageId.");
+                    if (_messages.Any(e => e.Space == spaceName && e.ClientId == clientId)) throw new MockError(409, "Message with the same messageId already exists.");
+                }
+                var text = (JsonNode.Parse(body) as JsonObject)?["text"]?.GetValue<string>() ?? string.Empty;
+                if (text.Length == 0) throw new MockError(400, "Message is empty.");
+                if (32000 < Encoding.UTF8.GetByteCount(text)) throw new MockError(400, "Message text is too long.");
+                var message = new MockChatMessage
+                {
+                    Name = spaceName + "/messages/mock-message-" + (++_messageNumber).ToString(CultureInfo.InvariantCulture),
+                    Space = spaceName,
+                    ClientId = clientId,
+                    RequestId = requestId,
+                    Text = text,
+                };
+                _messages.Add(message);
+                return new MockResponse(200, message.ToJson());
+            }
+            if (parts.Length == 4 && method == "GET")
+            {
+                var id = parts[3];
+                var message = _messages.FirstOrDefault(e => e.Space == spaceName && (e.Name == spaceName + "/messages/" + id || e.ClientId == id))
+                    ?? throw new MockError(404, "Message not found.");
+                return new MockResponse(200, message.ToJson());
+            }
+            throw new MockError(404, "Not found.");
+        }
+    }
+}

@@ -1,0 +1,211 @@
+using Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server;
+using Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test.Harness;
+using Codeer.LowCode.Blazor.DataIO.Db.Definition;
+using Codeer.LowCode.Blazor.Repository.Match;
+using System.Text;
+using System.Text.Json.Nodes;
+using static Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test.Harness.TestUtil;
+
+namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
+{
+    /// <summary>見出しとセルからの表の定義 (列の型の推定) と、メタ情報のファイル (書き出し・手で直した型を残す・読み込み)。</summary>
+    public class DefinitionTest
+    {
+        MockHarness _h = null!;
+        string _project = null!;
+
+        [SetUp]
+        public async Task SetUp()
+        {
+            _h = await MockHarness.StartAsync();
+            _project = Path.Combine(Path.GetTempPath(), "clb-gs-project-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(_project);
+        }
+
+        [TearDown]
+        public async Task TearDown()
+        {
+            await _h.DisposeAsync();
+            Directory.Delete(_project, true);
+        }
+
+        static Dictionary<string, (string Type, string Raw)> Columns(DbTableDefinition table)
+            => table.Columns.ToDictionary(e => e.Name, e => (e.NetTypeFullName, e.RawDbTypeName));
+
+        string MetadataPath => Path.Combine(_project, "ServerFiles", "googlesheets.GS.metadata.json");
+
+        [Test]
+        public async Task 見出しが列名で型はセルの値と書式から推定する()
+        {
+            var table = (await _h.Connector.GetTableDefinitionAsync("Projects"))!;
+
+            Assert.That(table.Name, Is.EqualTo("Projects"));
+            Assert.That(table.Columns.Select(e => e.Name), Is.EqualTo(new[] { "ProjectId", "Name", "Owner", "Status", "Amount", "DueDate" }));
+            var columns = Columns(table);
+            Assert.That(columns["ProjectId"], Is.EqualTo(("System.String", "sheets_text")));
+            Assert.That(columns["Amount"], Is.EqualTo(("System.Decimal", "sheets_number")));
+            Assert.That(columns["DueDate"], Is.EqualTo(("System.DateOnly", "sheets_date")));
+            Assert.That(table.Columns.All(e => e.IsNullable && !e.IsUtcInstant), Is.True);
+        }
+
+        [Test]
+        public async Task 日時と真偽と混在と空の列()
+        {
+            _h.EditSheet(MockHarness.ProjectsSheet, s =>
+            {
+                s.SetCell(1, 6, MockHarness.Cell("At"));
+                s.SetCell(1, 7, MockHarness.Cell("Done"));
+                s.SetCell(1, 8, MockHarness.Cell("Mixed"));
+                s.SetCell(1, 9, MockHarness.Cell("Blank"));
+                s.SetCell(2, 6, MockHarness.Cell(new JsonObject { ["value"] = 46376.5, ["format"] = "DATE_TIME" }));
+                s.SetCell(2, 7, MockHarness.Cell(true));
+                s.SetCell(2, 8, MockHarness.Cell(1));
+                s.SetCell(3, 8, MockHarness.Cell("a"));
+            });
+
+            var columns = Columns((await _h.Connector.GetTableDefinitionAsync("Projects"))!);
+
+            Assert.That(columns["At"].Type, Is.EqualTo("System.DateTime"));
+            Assert.That(columns["Done"].Type, Is.EqualTo("System.Boolean"));
+            Assert.That(columns["Mixed"].Type, Is.EqualTo("System.String"));
+            Assert.That(columns["Blank"].Type, Is.EqualTo("System.String"));
+
+        }
+
+        [Test]
+        public async Task キーの無い表は行番号の列を足す()
+        {
+            var (connector, _) = _h.CreateIO(MockHarness.ConnectionString(sheets: "Requests:102"));
+
+            var table = (await connector.GetTableDefinitionAsync("Requests"))!;
+            Assert.That(table.Columns.Last().Name, Is.EqualTo("__row"));
+            Assert.That(Columns(table)["__row"], Is.EqualTo(("System.Decimal", "sheets_row")));
+        }
+
+        [TestCase("", "is empty")]
+        [TestCase("A/B", "/")]
+        [TestCase(" Name", "spaces")]
+        [TestCase("__row", "__row")]
+        public void 使えない見出しはエラーで理由を言う(string header, string reason)
+        {
+            _h.EditSheet(MockHarness.ProjectsSheet, s =>
+            {
+                s.SetCell(1, 1, MockHarness.Cell(header));
+                //空の見出しは右に見出しがあるときだけ問題になる (Name は 2 列目)
+            });
+
+            var e = FindException(Assert.CatchAsync(() => _h.Connector.GetTableDefinitionAsync("Projects")))!;
+            Assert.That(e.Message, Does.Contain("column B").And.Contain(reason));
+        }
+
+        [Test]
+        public void 重なる見出しはエラー()
+        {
+            _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(1, 2, MockHarness.Cell("Name")));
+
+            var e = FindException(Assert.CatchAsync(() => _h.Connector.GetTableDefinitionAsync("Projects")))!;
+            Assert.That(e.Message, Does.Contain("'Name' appears more than once"));
+        }
+
+        [Test]
+        public void キーの列が見出しに無ければエラー()
+        {
+            var (connector, _) = _h.CreateIO(MockHarness.ConnectionString(sheets: "Projects:101:Code"));
+
+            var e = FindException(Assert.CatchAsync(() => connector.GetTableDefinitionAsync("Projects")))!;
+            Assert.That(e.Message, Does.Contain("'Code'"));
+        }
+
+        [Test]
+        public void 数式の列はキーにできない()
+        {
+            _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(2, 0, MockHarness.Cell(new JsonObject { ["formula"] = "=\"000031\"", ["value"] = "000031" })));
+
+            var e = FindException(Assert.CatchAsync(() => _h.Connector.GetTableDefinitionAsync("Projects")))!;
+            Assert.That(e.Message, Does.Contain("formula"));
+        }
+
+        [Test]
+        public async Task メタ情報のファイルを書き出して読む()
+        {
+            await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project);
+
+            var json = JsonNode.Parse(File.ReadAllText(MetadataPath, Encoding.UTF8))!;
+            var tables = json["Tables"]!.AsArray();
+            Assert.That(tables.Select(e => e!["Name"]!.GetValue<string>()), Is.EqualTo(new[] { "Projects", "Requests" }));
+            var projects = tables[0]!;
+            Assert.That(projects["SheetId"]!.GetValue<int>(), Is.EqualTo(101));
+            Assert.That(projects["Title"]!.GetValue<string>(), Is.EqualTo("Projects"));
+            Assert.That(projects["Key"]!.GetValue<string>(), Is.EqualTo("ProjectId"));
+            Assert.That(projects["Columns"]!.AsArray().Select(e => e!["Type"]!.GetValue<string>()), Is.EqualTo(new[] { "String", "String", "String", "String", "Number", "Date" }));
+            //行番号の列はファイルに書かない
+            Assert.That(File.ReadAllText(MetadataPath), Does.Not.Contain("__row"));
+
+            //ファイルを使うコネクターは、表の定義のためにスプレッドシートを読まない
+            var (connector, io) = _h.CreateIO(MockHarness.ConnectionString(), GoogleSheetsMetadataFile.FromProject(_project));
+            _h.Mock.ClearRequests();
+            var table = (await connector.GetTableDefinitionAsync("Projects"))!;
+            Assert.That(Columns(table)["DueDate"].Type, Is.EqualTo("System.DateOnly"));
+            Assert.That(_h.Mock.Requests, Is.Empty);
+            Assert.That(await MockHarness.ListAsync(io, "Project", null), Has.Count.EqualTo(3));
+        }
+
+        [Test]
+        public async Task 手で直した型はKeepTypeで残る()
+        {
+            await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project);
+            var json = JsonNode.Parse(File.ReadAllText(MetadataPath))!;
+            var amount = json["Tables"]![0]!["Columns"]!.AsArray().Single(e => e!["Name"]!.GetValue<string>() == "Amount")!;
+            amount["Type"] = "String";
+            amount["KeepType"] = true;
+            var due = json["Tables"]![0]!["Columns"]!.AsArray().Single(e => e!["Name"]!.GetValue<string>() == "DueDate")!;
+            due["Type"] = "String";
+            File.WriteAllText(MetadataPath, json.ToJsonString());
+
+            await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project);
+
+            var updated = JsonNode.Parse(File.ReadAllText(MetadataPath))!["Tables"]![0]!["Columns"]!.AsArray();
+            Assert.That(updated.Single(e => e!["Name"]!.GetValue<string>() == "Amount")!["Type"]!.GetValue<string>(), Is.EqualTo("String"));
+            Assert.That(updated.Single(e => e!["Name"]!.GetValue<string>() == "Amount")!["KeepType"]!.GetValue<bool>(), Is.True);
+            //KeepType の無い列は推定し直す
+            Assert.That(updated.Single(e => e!["Name"]!.GetValue<string>() == "DueDate")!["Type"]!.GetValue<string>(), Is.EqualTo("Date"));
+
+            //文字にした列の定義は文字
+            var (connector, _) = _h.CreateIO(MockHarness.ConnectionString(), GoogleSheetsMetadataFile.FromProject(_project));
+            Assert.That(Columns((await connector.GetTableDefinitionAsync("Projects"))!)["Amount"].Type, Is.EqualTo("System.String"));
+        }
+
+        [Test]
+        public async Task 読めないメタ情報のファイルはエラー()
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(MetadataPath)!);
+            var (connector, _) = _h.CreateIO(MockHarness.ConnectionString(), GoogleSheetsMetadataFile.FromProject(_project));
+
+            File.WriteAllText(MetadataPath, "{\"Tables\":[{\"Name\":\"Projects\",\"Columns\":[{\"Name\":\"ProjectId\",\"Type\":\"Text\"}]}]}");
+            Assert.That(FindException(Assert.CatchAsync(() => connector.GetTableDefinitionAsync("Projects")))!.Message, Does.Contain("Type must be one of"));
+
+            File.WriteAllText(MetadataPath, "{\"Tables\":[{\"Name\":\"Projects\",\"Columns\":[{\"Name\":\"ProjectId\",\"Type\":0}]}]}");
+            Assert.That(FindException(Assert.CatchAsync(() => connector.GetTableDefinitionAsync("Projects")))!.Message, Does.Contain("cannot be read"));
+
+            File.WriteAllText(MetadataPath, "{\"Tables\":[{\"Name\":\"Projects\",\"Columns\":[{\"Name\":\"ProjectId\",\"Type\":\"String\"},{\"Name\":\"ProjectId\",\"Type\":\"String\"}]}]}");
+            Assert.That(FindException(Assert.CatchAsync(() => connector.GetTableDefinitionAsync("Projects")))!.Message, Does.Contain("invalid column"));
+
+            //ファイルに無い表は、デザイナでの更新を案内する
+            File.WriteAllText(MetadataPath, "{\"Tables\":[]}");
+            var missing = FindException(Assert.CatchAsync(() => connector.GetTableDefinitionAsync("Projects")))!;
+            Assert.That(missing.Message, Does.Contain("Update the Google Sheets metadata"));
+            await Task.CompletedTask;
+        }
+
+        [Test]
+        public async Task 見出しが変わったらメタ情報の更新を案内する()
+        {
+            await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project);
+            var (_, io) = _h.CreateIO(MockHarness.ConnectionString(), GoogleSheetsMetadataFile.FromProject(_project));
+            _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(1, 3, MockHarness.Cell("State")));
+
+            var e = FindException(Assert.CatchAsync(() => MockHarness.ListAsync(io, "Project", null)))!;
+            Assert.That(e.Message, Does.Contain("Update the Google Sheets metadata"));
+        }
+    }
+}

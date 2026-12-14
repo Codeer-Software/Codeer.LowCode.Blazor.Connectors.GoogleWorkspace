@@ -1,0 +1,257 @@
+using Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server;
+using Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test.Harness;
+using Codeer.LowCode.Blazor.SystemSettings;
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+
+namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
+{
+    /// <summary>偽物の HTTP で、トークン (JWT) の作り方と持ち回り・やり直し・エラーの分類と文言を確かめる。</summary>
+    public class ConnectionTest
+    {
+        const string Host = "sheets.example.test";
+        const string TokenHost = "oauth.example.test";
+        const string SheetsJson = "{\"sheets\":[{\"properties\":{\"sheetId\":101,\"title\":\"Projects\",\"gridProperties\":{\"rowCount\":10}}}]}";
+
+        List<TimeSpan> _delays = null!;
+        DateTimeOffset _now;
+
+        [SetUp]
+        public void SetUp()
+        {
+            _delays = new();
+            _now = new DateTimeOffset(2026, 12, 14, 0, 0, 0, TimeSpan.Zero);
+        }
+
+        GoogleSheetsConnection Create(FakeHandler fake, bool allowWrite = false)
+        {
+            var connectionString = TestKeys.ConnectionString(
+                ("Provider", "GoogleSheets"), ("SpreadsheetId", "sheet-1"), ("Sheets", "Projects:101:ProjectId"),
+                ("ServiceAccountEmail", TestKeys.Email), ("PrivateKey", TestKeys.PrivateKeyEscaped), ("AllowWrite", allowWrite ? "true" : "false"),
+                ("ApiUrl", "https://" + Host + "/"), ("TokenUrl", "https://" + TokenHost + "/token"));
+            var settings = GoogleSheetsConnectionSettings.FromDataSource(new DataSource { Name = "GS", ConnectionString = connectionString })!;
+            return new GoogleSheetsConnection(settings, fake)
+            {
+                Delay = e =>
+                {
+                    _delays.Add(e);
+                    return Task.CompletedTask;
+                },
+                Now = () => _now,
+            };
+        }
+
+        static bool IsToken(FakeRequest request) => request.Uri.Host == TokenHost;
+
+        static FakeHandler Fake(Func<FakeRequest, int, HttpResponseMessage> api)
+        {
+            var apiIndex = 0;
+            return new FakeHandler((request, _) => IsToken(request) ? FakeHandler.Token() : api(request, apiIndex++));
+        }
+
+        static void AssertNoSecret(Exception e)
+        {
+            for (Exception? x = e; x != null; x = x.InnerException)
+            {
+                Assert.That(x.Message, Does.Not.Contain(TestKeys.KeyFragment[..16]));
+                Assert.That(x.Message, Does.Not.Contain(Host).And.Not.Contain(TokenHost));
+                Assert.That(x.Message, Does.Not.Contain("fake-token"));
+            }
+        }
+
+        static JsonObject DecodePart(string part)
+        {
+            var s = part.Replace('-', '+').Replace('_', '/');
+            return JsonNode.Parse(Convert.FromBase64String(s + new string('=', (4 - s.Length % 4) % 4)))!.AsObject();
+        }
+
+        [TestCase(false, "https://www.googleapis.com/auth/spreadsheets.readonly")]
+        [TestCase(true, "https://www.googleapis.com/auth/spreadsheets")]
+        public async Task トークンはサービスアカウントのJWTで取る(bool allowWrite, string scope)
+        {
+            var fake = Fake((_, _) => FakeHandler.Json(HttpStatusCode.OK, SheetsJson));
+            await Create(fake, allowWrite).GetSheetsAsync();
+
+            var token = fake.Requests[0];
+            Assert.That(token.Method, Is.EqualTo(HttpMethod.Post));
+            Assert.That(token.Uri.ToString(), Is.EqualTo("https://" + TokenHost + "/token"));
+            Assert.That(token.ContentType, Is.EqualTo("application/x-www-form-urlencoded"));
+            var form = token.Body.Split('&').Select(e => e.Split('=')).ToDictionary(e => e[0], e => Uri.UnescapeDataString(e[1]));
+            Assert.That(form["grant_type"], Is.EqualTo("urn:ietf:params:oauth:grant-type:jwt-bearer"));
+            var parts = form["assertion"].Split('.');
+            Assert.That(DecodePart(parts[0]).ToJsonString(), Is.EqualTo("{\"alg\":\"RS256\",\"typ\":\"JWT\"}"));
+            var payload = DecodePart(parts[1]);
+            Assert.That(payload["iss"]!.GetValue<string>(), Is.EqualTo(TestKeys.Email));
+            Assert.That(payload["scope"]!.GetValue<string>(), Is.EqualTo(scope));
+            Assert.That(payload["aud"]!.GetValue<string>(), Is.EqualTo("https://" + TokenHost + "/token"));
+            Assert.That(payload["iat"]!.GetValue<long>(), Is.EqualTo(_now.ToUnixTimeSeconds()));
+            Assert.That(payload["exp"]!.GetValue<long>(), Is.EqualTo(_now.ToUnixTimeSeconds() + 3600));
+            var signature = Convert.FromBase64String(parts[2].Replace('-', '+').Replace('_', '/') + new string('=', (4 - parts[2].Length % 4) % 4));
+            Assert.That(TestKeys.PublicKey.VerifyData(Encoding.ASCII.GetBytes(parts[0] + "." + parts[1]), signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1), Is.True);
+
+            var api = fake.Requests[1];
+            Assert.That(api.Authorization, Is.EqualTo("Bearer fake-token"));
+            Assert.That(api.Uri.GetLeftPart(UriPartial.Path), Is.EqualTo("https://" + Host + "/v4/spreadsheets/sheet-1"));
+        }
+
+        [Test]
+        public async Task トークンは期限の5分前まで持ち回る()
+        {
+            var fake = Fake((_, _) => FakeHandler.Json(HttpStatusCode.OK, SheetsJson));
+            var connection = Create(fake);
+
+            await connection.GetSheetsAsync();
+            _now = _now.AddMinutes(54);
+            await connection.GetSheetsAsync();
+            Assert.That(connection.TokenRequestCount, Is.EqualTo(1));
+
+            _now = _now.AddMinutes(2);
+            await connection.GetSheetsAsync();
+            Assert.That(connection.TokenRequestCount, Is.EqualTo(2));
+        }
+
+        [Test]
+        public async Task 認証の401はトークンを取り直して1回だけ送り直す()
+        {
+            var fake = Fake((_, i) => i == 0 ? FakeHandler.Error(HttpStatusCode.Unauthorized, "expired", "UNAUTHENTICATED") : FakeHandler.Json(HttpStatusCode.OK, SheetsJson));
+            var connection = Create(fake);
+
+            Assert.That(await connection.GetSheetsAsync(), Has.Count.EqualTo(1));
+            Assert.That(connection.TokenRequestCount, Is.EqualTo(2));
+
+            var always = Fake((_, _) => FakeHandler.Error(HttpStatusCode.Unauthorized, "expired", "UNAUTHENTICATED"));
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(always).GetSheetsAsync())!;
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.Authentication));
+            Assert.That(always.Requests.Count(r => !IsToken(r)), Is.EqualTo(2));
+        }
+
+        [Test]
+        public async Task 読み出しの429はRetryAfterを待って送り直す()
+        {
+            var fake = Fake((_, i) => i == 0 ? FakeHandler.Error((HttpStatusCode)429, "quota", "RESOURCE_EXHAUSTED", 7) : FakeHandler.Json(HttpStatusCode.OK, SheetsJson));
+
+            await Create(fake).GetSheetsAsync();
+
+            Assert.That(_delays, Is.EqualTo(new[] { TimeSpan.FromSeconds(7) }));
+        }
+
+        [Test]
+        public void RetryAfterが長すぎれば待たずにエラー()
+        {
+            var fake = Fake((_, _) => FakeHandler.Error((HttpStatusCode)429, "quota", "RESOURCE_EXHAUSTED", 120));
+
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(fake).GetSheetsAsync())!;
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.ServiceUnavailable));
+            Assert.That(_delays, Is.Empty);
+        }
+
+        [Test]
+        public void 読み出しの5xxは4回まで送ってエラー()
+        {
+            var fake = Fake((_, _) => FakeHandler.Error(HttpStatusCode.ServiceUnavailable, "down", "UNAVAILABLE"));
+
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(fake).GetSheetsAsync())!;
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.ServiceUnavailable));
+            Assert.That(fake.Requests.Count(r => !IsToken(r)), Is.EqualTo(4));
+            AssertNoSecret(e);
+        }
+
+        [Test]
+        public void 読み出しの通信の失敗は送り直す()
+        {
+            var fake = Fake((_, i) => i < 2 ? throw new HttpRequestException("reset") : FakeHandler.Json(HttpStatusCode.OK, SheetsJson));
+
+            Assert.DoesNotThrowAsync(() => Create(fake).GetSheetsAsync());
+            Assert.That(fake.Requests.Count(r => !IsToken(r)), Is.EqualTo(3));
+        }
+
+        [Test]
+        public void 書き込みの5xxは結果不明で送り直さない()
+        {
+            var fake = Fake((_, _) => FakeHandler.Error(HttpStatusCode.ServiceUnavailable, "down", "UNAVAILABLE"));
+
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(fake, true).DeleteRowAsync(101, 2))!;
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.WriteResultUnknown));
+            Assert.That(fake.Requests.Count(r => !IsToken(r)), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void 書き込みの応答が届かなければ結果不明で送り直さない()
+        {
+            var fake = Fake((_, _) => throw new HttpRequestException("reset"));
+
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(fake, true).DeleteRowAsync(101, 2))!;
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.WriteResultUnknown));
+            Assert.That(fake.Requests.Count(r => !IsToken(r)), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void 書き込みでもつながる前の失敗は結果不明にしない()
+        {
+            var fake = Fake((_, _) => throw new HttpRequestException(HttpRequestError.ConnectionError, "refused"));
+
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(fake, true).DeleteRowAsync(101, 2))!;
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.ServiceUnavailable));
+        }
+
+        [Test]
+        public async Task 書き込みの429は送り直す()
+        {
+            var fake = Fake((_, i) => i == 0 ? FakeHandler.Error((HttpStatusCode)429, "quota", "RESOURCE_EXHAUSTED") : FakeHandler.Json(HttpStatusCode.OK, "{}"));
+
+            await Create(fake, true).DeleteRowAsync(101, 2);
+
+            var writes = fake.Requests.Where(r => !IsToken(r)).ToList();
+            Assert.That(writes, Has.Count.EqualTo(2));
+            Assert.That(writes[0].Body, Is.EqualTo(writes[1].Body));
+            Assert.That(writes[0].Uri.AbsolutePath, Is.EqualTo("/v4/spreadsheets/sheet-1:batchUpdate"));
+            Assert.That(writes[0].ContentType, Is.EqualTo("application/json"));
+        }
+
+        [Test]
+        public void リダイレクトには従わない()
+        {
+            var fake = Fake((_, _) =>
+            {
+                var response = new HttpResponseMessage(HttpStatusCode.Found);
+                response.Headers.Location = new Uri("https://elsewhere.example.test/");
+                return response;
+            });
+
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(fake).GetSheetsAsync())!;
+            Assert.That(e.Message, Does.Contain("Redirects are not followed"));
+            Assert.That(fake.Requests.Count(r => !IsToken(r)), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void トークンの取得の失敗は認証のエラーで鍵を文言に出さない()
+        {
+            var fake = new FakeHandler((request, _) => IsToken(request)
+                ? FakeHandler.Json(HttpStatusCode.BadRequest, "{\"error\":\"invalid_grant\",\"error_description\":\"Invalid JWT Signature.\"}")
+                : FakeHandler.Json(HttpStatusCode.OK, SheetsJson));
+
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(fake).GetSheetsAsync())!;
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.Authentication));
+            Assert.That(e.Message, Does.Contain("Invalid JWT Signature").And.Contain("invalid_grant"));
+            Assert.That(e.ErrorStatus, Is.EqualTo("invalid_grant"));
+            Assert.That(fake.Requests.Where(r => !IsToken(r)), Is.Empty);
+            AssertNoSecret(e);
+        }
+
+        [Test]
+        public void 権限と無い対象のエラーの分類()
+        {
+            var forbidden = Fake((_, _) => FakeHandler.Error(HttpStatusCode.Forbidden, "The caller does not have permission", "PERMISSION_DENIED"));
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(forbidden).GetSheetsAsync())!;
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.Forbidden));
+            Assert.That(e.ErrorStatus, Is.EqualTo("PERMISSION_DENIED"));
+            Assert.That(e.Message, Does.Contain("The caller does not have permission"));
+            AssertNoSecret(e);
+
+            var notFound = Fake((_, _) => FakeHandler.Error(HttpStatusCode.NotFound, "Requested entity was not found.", "NOT_FOUND"));
+            Assert.That(Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(notFound).GetSheetsAsync())!.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.NotFound));
+        }
+    }
+}

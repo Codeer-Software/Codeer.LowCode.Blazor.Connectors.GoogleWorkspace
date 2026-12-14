@@ -1,0 +1,351 @@
+using Codeer.LowCode.Blazor.Aggregation;
+using Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server;
+using Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test.Harness;
+using Codeer.LowCode.Blazor.DataIO;
+using Codeer.LowCode.Blazor.Repository.Data;
+using Codeer.LowCode.Blazor.Repository.Match;
+using System.Text.Json.Nodes;
+using static Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test.Harness.TestUtil;
+
+namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
+{
+    /// <summary>モック + 本物のコネクター + 本体の ModuleDataIO で、一覧・条件・並び・結合・集計と読み出しのエラーを確かめる。</summary>
+    public class ReadTest
+    {
+        MockHarness _h = null!;
+
+        [SetUp]
+        public async Task SetUp() => _h = await MockHarness.StartAsync();
+
+        [TearDown]
+        public async Task TearDown() => await _h.DisposeAsync();
+
+        static SortCondition Sort(string variable, bool descending = false) => new() { Variable = variable, IsDescending = descending };
+
+        [Test]
+        public async Task 一覧は先頭ゼロと0円と日本語を保つ()
+        {
+            var items = await _h.ListAsync("Project", null, Sort("Id.Value"));
+
+            Assert.That(items.Select(Id), Is.EqualTo(new[] { "000031", "000032", "000033" }));
+            Assert.That(items.Select(e => Text(e, "Name")), Is.EqualTo(new[] { "本社ビル空調点検", "倉庫照明交換", "支店防火設備点検" }));
+            Assert.That(items.Select(e => Field<NumberFieldData>(e, "Amount")!.Value), Is.EqualTo(new decimal?[] { 15000m, 0m, 8000m }));
+            Assert.That(Field<DateFieldData>(items[0], "DueDate")!.Value, Is.EqualTo(new DateOnly(2026, 12, 20)));
+        }
+
+        //表の行の読み出し (グリッドの実効値だけを読む要求。列の推定の読み出しは書式・数式も読む)
+        static bool IsTableRead(global::GoogleWorkspace.Mock.MockRequest request)
+            => request.Method == "GET" && request.Query.ContainsKey("ranges") && request.Query.GetValueOrDefault("fields")?.Contains("rowData(values(effectiveValue)))", StringComparison.Ordinal) == true;
+
+        [Test]
+        public async Task 一覧はタブをグリッドの実効値で読む()
+        {
+            await _h.ListAsync("Project", null);
+
+            var get = _h.Mock.Requests.Single(IsTableRead);
+            Assert.That(get.Query["ranges"], Is.EqualTo("'Projects'!1:1000"));
+            Assert.That(get.Query["fields"], Does.Contain("rowData(values(effectiveValue))"));
+        }
+
+        [Test]
+        public async Task 条件の一致と大小()
+        {
+            Assert.That((await _h.ListAsync("Project", Value("Owner.Value", MatchComparison.Equal, "U01"), Sort("Id.Value"))).Select(Id), Is.EqualTo(new[] { "000031", "000032" }));
+            Assert.That((await _h.ListAsync("Project", Value("Amount.Value", MatchComparison.GreaterThan, 0m), Sort("Id.Value"))).Select(Id), Is.EqualTo(new[] { "000031", "000033" }));
+            Assert.That((await _h.ListAsync("Project", Value("Amount.Value", MatchComparison.LessThanOrEqual, 8000m), Sort("Id.Value"))).Select(Id), Is.EqualTo(new[] { "000032", "000033" }));
+            Assert.That((await _h.ListAsync("Project", Value("DueDate.Value", MatchComparison.GreaterThanOrEqual, new DateOnly(2026, 12, 20)), Sort("Id.Value"))).Select(Id),
+                Is.EqualTo(new[] { "000031", "000032" }));
+            //文字の一致は大文字・小文字を区別する
+            Assert.That(await _h.ListAsync("Project", Value("Owner.Value", MatchComparison.Equal, "u01")), Is.Empty);
+        }
+
+        [Test]
+        public async Task 部分一致は大文字小文字を区別しない()
+        {
+            Assert.That((await _h.ListAsync("Project", Value("Name.Value", MatchComparison.Like, "点検"), Sort("Id.Value"))).Select(Id), Is.EqualTo(new[] { "000031", "000033" }));
+            Assert.That((await _h.ListAsync("Project", Value("Owner.Value", MatchComparison.Like, "u0"))).Count, Is.EqualTo(3));
+        }
+
+        [Test]
+        public async Task 空の値の条件()
+        {
+            _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(4, 1, null));
+
+            Assert.That((await _h.ListAsync("Project", Value("Name.Value", MatchComparison.Equal, null))).Select(Id), Is.EqualTo(new[] { "000033" }));
+            Assert.That((await _h.ListAsync("Project", Value("Name.Value", MatchComparison.NotEqual, null), Sort("Id.Value"))).Select(Id), Is.EqualTo(new[] { "000031", "000032" }));
+            //空の値は比較にも、その否定にも合わない
+            Assert.That((await _h.ListAsync("Project", Not(Value("Name.Value", MatchComparison.Like, "倉庫")), Sort("Id.Value"))).Select(Id), Is.EqualTo(new[] { "000031" }));
+        }
+
+        [Test]
+        public async Task andとorと否定()
+        {
+            var and = MultiMatchCondition.And(Value("Owner.Value", MatchComparison.Equal, "U01"), Value("Status.Value", MatchComparison.Equal, "進行中"));
+            Assert.That((await _h.ListAsync("Project", and, Sort("Id.Value"))).Select(Id), Is.EqualTo(new[] { "000031", "000032" }));
+
+            var or = MultiMatchCondition.Or(Value("Owner.Value", MatchComparison.Equal, "U02"), Value("Amount.Value", MatchComparison.Equal, 0m));
+            Assert.That((await _h.ListAsync("Project", or, Sort("Id.Value"))).Select(Id), Is.EqualTo(new[] { "000032", "000033" }));
+
+            Assert.That((await _h.ListAsync("Project", Not(or), Sort("Id.Value"))).Select(Id), Is.EqualTo(new[] { "000031" }));
+        }
+
+        [Test]
+        public async Task 並びと2ページ目と総件数()
+        {
+            var search = new SearchCondition("Project") { LimitCount = 2 };
+            search.SortConditions.Add(Sort("Amount.Value", true));
+            var first = await _h.IO.GetListAsync(search, 0);
+            var second = await _h.IO.GetListAsync(search, 1);
+
+            Assert.That(first.Items.Select(Id), Is.EqualTo(new[] { "000031", "000033" }));
+            Assert.That(second.Items.Select(Id), Is.EqualTo(new[] { "000032" }));
+            Assert.That(first.TotalCount, Is.EqualTo(3));
+            Assert.That(second.TotalCount, Is.EqualTo(3));
+        }
+
+        [Test]
+        public async Task 同じ値の並びはキーの順で決まる()
+        {
+            var items = await _h.ListAsync("Project", null, Sort("Owner.Value", true));
+
+            Assert.That(items.Select(Id), Is.EqualTo(new[] { "000033", "000031", "000032" }));
+        }
+
+        [Test]
+        public async Task Idで1件()
+        {
+            var item = (await _h.ListAsync("Project", Value("Id.Value", MatchComparison.Equal, "000032"))).Single();
+
+            Assert.That(Text(item, "Name"), Is.EqualTo("倉庫照明交換"));
+            Assert.That(Field<NumberFieldData>(item, "Amount")!.Value, Is.EqualTo(0m));
+            Assert.That(await _h.ListAsync("Project", Value("Id.Value", MatchComparison.Equal, "32")), Is.Empty);
+        }
+
+        [Test]
+        public async Task リンクの結合とリンク越しの条件()
+        {
+            var items = await _h.ListAsync("Request", null, Sort("Id.Value"));
+
+            Assert.That(items.Select(e => Text(e, "Project.Name")), Is.EqualTo(new[] { "本社ビル空調点検", "支店防火設備点検" }));
+            Assert.That(items.Select(e => Field<LinkFieldData>(e, "Project")!.Value), Is.EqualTo(new[] { "000031", "000033" }));
+
+            var linked = await _h.ListAsync("Request", Value("Project.Name.Value", MatchComparison.Like, "本社"));
+            Assert.That(linked.Select(Id), Is.EqualTo(new[] { "demo-op-0001" }));
+
+            //リンク越しの列で並べる
+            var sorted = await _h.ListAsync("Request", null, Sort("Project.Name.Value"));
+            Assert.That(sorted.Select(Id), Is.EqualTo(new[] { "demo-op-0002", "demo-op-0001" }));
+        }
+
+        [Test]
+        public async Task 一覧をまたぐ条件()
+        {
+            var items = await _h.ListAsync("Project", Value("Requests.Status.Value", MatchComparison.Equal, "新規"));
+            Assert.That(items.Select(Id), Is.EqualTo(new[] { "000031" }));
+
+            var none = await _h.ListAsync("Project", Not(Value("Requests.Status.Value", MatchComparison.Equal, "新規")), Sort("Id.Value"));
+            Assert.That(none.Select(Id), Is.EqualTo(new[] { "000032", "000033" }));
+        }
+
+        [Test]
+        public async Task 一覧の行の読み出しは同じ要求の中でタブを1回だけ読む()
+        {
+            _h.Mock.ClearRequests();
+            await _h.ListAsync("Request", Value("Project.Name.Value", MatchComparison.Like, "点検"), Sort("Project.Name.Value"));
+
+            var reads = _h.Mock.Requests.Where(IsTableRead).Select(e => e.Query["ranges"]).ToList();
+            Assert.That(reads.Count(e => e.Contains("'Projects'", StringComparison.Ordinal)), Is.EqualTo(1));
+            Assert.That(reads.Count(e => e.Contains("'Requests'", StringComparison.Ordinal)), Is.EqualTo(1));
+        }
+
+        [Test]
+        public async Task 集計の合計と件数()
+        {
+            var total = new AggregateCondition("Project");
+            total.Measures.Add(new AggregateMeasure { Function = AggregateFunction.Sum, Variable = "Amount.Value" });
+            var sum = (await _h.IO.AggregateAsync(total)).Rows.Single();
+            Assert.That(sum.Number(0), Is.EqualTo(23000m));
+
+            var u01 = new AggregateCondition("Project")
+            {
+                Condition = MultiMatchCondition.And(Value("Owner.Value", MatchComparison.Equal, "U01"), Value("Status.Value", MatchComparison.Equal, "進行中")),
+            };
+            u01.Measures.Add(new AggregateMeasure { Function = AggregateFunction.Count });
+            u01.Measures.Add(new AggregateMeasure { Function = AggregateFunction.Sum, Variable = "Amount.Value" });
+            var row = (await _h.IO.AggregateAsync(u01)).Rows.Single();
+            Assert.That(row.Number(0), Is.EqualTo(2m));
+            Assert.That(row.Number(1), Is.EqualTo(15000m));
+        }
+
+        [Test]
+        public async Task 集計の軸()
+        {
+            var condition = new AggregateCondition("Project");
+            condition.Groups.Add(new ValueGroup { Variable = "Owner.Value" });
+            condition.Measures.Add(new AggregateMeasure { Function = AggregateFunction.Sum, Variable = "Amount.Value" });
+            condition.SortConditions.Add(new AggregateSort { Target = AggregateSortTarget.Group, Index = 0 });
+            var rows = (await _h.IO.AggregateAsync(condition)).Rows;
+
+            Assert.That(rows.Select(e => e.Key(0)), Is.EqualTo(new object[] { "U01", "U02" }));
+            Assert.That(rows.Select(e => e.Number(0)), Is.EqualTo(new decimal?[] { 15000m, 8000m }));
+        }
+
+        // ---------------------------------------------------------------- タブの形
+
+        [Test]
+        public async Task タブの名前を変えてもタブのIDで読める()
+        {
+            _h.EditSheet(MockHarness.ProjectsSheet, s => s.Title = "案件 (旧)");
+
+            var items = await _h.ListAsync("Project", null);
+
+            Assert.That(items, Has.Count.EqualTo(3));
+            Assert.That(_h.Mock.Requests.Last(IsTableRead).Query["ranges"], Is.EqualTo("'案件 (旧)'!1:1000"));
+        }
+
+        [Test]
+        public async Task 途中の空の行で打ち切らない()
+        {
+            _h.EditSheet(MockHarness.ProjectsSheet, s =>
+            {
+                s.Rows.Add(new());
+                s.Rows.Add(new());
+                s.Rows.Add(new() { MockHarness.Cell("000040"), MockHarness.Cell("離れた行"), MockHarness.Cell("U03"), MockHarness.Cell("新規"), MockHarness.Cell(1) });
+            });
+
+            var items = await _h.ListAsync("Project", null, Sort("Id.Value"));
+
+            Assert.That(items.Select(Id), Is.EqualTo(new[] { "000031", "000032", "000033", "000040" }));
+            //末尾の省略された空のセルは空
+            Assert.That(Field<DateFieldData>(items[3], "DueDate")?.Value, Is.Null);
+        }
+
+        [Test]
+        public async Task 見出しより右のセルは読まない()
+        {
+            _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(2, 8, MockHarness.Cell("メモ")));
+
+            Assert.That(await _h.ListAsync("Project", null), Has.Count.EqualTo(3));
+        }
+
+        [Test]
+        public void キーの重複はエラー()
+        {
+            _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(3, 0, MockHarness.Cell("000031")));
+
+            var e = FindException(Assert.CatchAsync(() => _h.ListAsync("Project", null)))!;
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.InvalidRequest));
+            Assert.That(e.Message, Does.Contain("rows 2 and 3").And.Contain("ProjectId"));
+        }
+
+        [Test]
+        public void キーの空はエラー()
+        {
+            _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(3, 0, null));
+
+            var e = FindException(Assert.CatchAsync(() => _h.ListAsync("Project", null)))!;
+            Assert.That(e.Message, Does.Contain("row 3").And.Contain("empty"));
+        }
+
+        [Test]
+        public void 見出しの変更はエラーでメタ情報の更新を案内する()
+        {
+            //スプレッドシートから定義を作ったあとで列を足す
+            Assert.DoesNotThrowAsync(() => _h.ListAsync("Project", null));
+            _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(1, 6, MockHarness.Cell("Memo")));
+
+            var e = FindException(Assert.CatchAsync(() => _h.ListAsync("Project", null)))!;
+            Assert.That(e.Message, Does.Contain("header row").And.Contain("Update the Google Sheets metadata"));
+        }
+
+        [Test]
+        public void 列の順番の変更もエラー()
+        {
+            Assert.DoesNotThrowAsync(() => _h.ListAsync("Project", null));
+            _h.EditSheet(MockHarness.ProjectsSheet, s =>
+            {
+                foreach (var row in s.Rows) (row[1], row[2]) = (row[2], row[1]);
+            });
+
+            Assert.That(FindException(Assert.CatchAsync(() => _h.ListAsync("Project", null)))!.Message, Does.Contain("header row"));
+        }
+
+        [Test]
+        public async Task MaxRowsを超えたらエラー()
+        {
+            await using var h = await MockHarness.StartAsync(extra: [("MaxRows", "2")]);
+
+            var e = FindException(Assert.CatchAsync(() => h.ListAsync("Project", Value("Id.Value", MatchComparison.Equal, "000031"))))!;
+            Assert.That(e.Message, Does.Contain("more than 2 rows").And.Contain("MaxRows"));
+        }
+
+        [Test]
+        public void セルのエラーは行と列を示して例外()
+        {
+            Assert.DoesNotThrowAsync(() => _h.ListAsync("Project", null));
+            _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(3, 4, MockHarness.Cell(new JsonObject { ["error"] = "#DIV/0!", ["formula"] = "=1/0" })));
+
+            var e = FindException(Assert.CatchAsync(() => _h.ListAsync("Project", null)))!;
+            Assert.That(e.Message, Does.Contain("row 3").And.Contain("'Amount'").And.Contain("#DIV/0!"));
+        }
+
+        [Test]
+        public async Task エラーの文字を入力したセルは文字として読む()
+        {
+            //"#N/A" や "#REF!" と入力した (数式ではない) セルはエラーではない。エラーかは実効値の errorValue で見分ける
+            _h.EditSheet(MockHarness.ProjectsSheet, s =>
+            {
+                s.SetCell(2, 1, MockHarness.Cell("#N/A"));
+                s.SetCell(3, 1, MockHarness.Cell("#REF!"));
+            });
+
+            var items = await _h.ListAsync("Project", null, Sort("Id.Value"));
+
+            Assert.That(items.Select(e => Text(e, "Name")).Take(2), Is.EqualTo(new[] { "#N/A", "#REF!" }));
+        }
+
+        [Test]
+        public void 型に合わない値は行と列を示して例外()
+        {
+            Assert.DoesNotThrowAsync(() => _h.ListAsync("Project", null));
+            _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(2, 4, MockHarness.Cell("未定")));
+
+            var e = FindException(Assert.CatchAsync(() => _h.ListAsync("Project", null)))!;
+            Assert.That(e.Message, Does.Contain("row 2").And.Contain("'Amount'").And.Contain("not a number"));
+        }
+
+        [Test]
+        public void 接続文字列に無い表はエラー()
+        {
+            var e = FindException(Assert.CatchAsync(() => _h.Connector.GetTableDefinitionAsync("Unknown")))!;
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.NotFound));
+        }
+
+        [Test]
+        public async Task 無いタブのIDはエラー()
+        {
+            await using var h = await MockHarness.StartAsync(sheets: "Projects:999:ProjectId");
+
+            var e = FindException(Assert.CatchAsync(() => h.Connector.GetTableDefinitionAsync("Projects")))!;
+            Assert.That(e.Message, Does.Contain("sheet id 999"));
+        }
+
+        [Test]
+        public async Task キーの無い表は行番号をキーにして読む()
+        {
+            await using var h = await MockHarness.StartAsync(sheets: "Projects:101", editDesign: d =>
+            {
+                var module = new Codeer.LowCode.Blazor.Repository.Design.ModuleDesign { Name = "ProjectRow", DataSourceName = MockHarness.DataSourceName, DbTable = "Projects" };
+                module.Fields.Add(new Codeer.LowCode.Blazor.Repository.Design.IdFieldDesign { Name = "Id", DbColumn = "__row" });
+                module.Fields.Add(new Codeer.LowCode.Blazor.Repository.Design.TextFieldDesign { Name = "Code", DbColumn = "ProjectId" });
+                ((Codeer.LowCode.Blazor.DesignLogic.IEditableModuleDesign)d.Modules).Add(module);
+            });
+
+            var items = await h.ListAsync("ProjectRow", null, Sort("Id.Value"));
+            Assert.That(items.Select(Id), Is.EqualTo(new[] { "2", "3", "4" }));
+            Assert.That(items.Select(e => Text(e, "Code")), Is.EqualTo(new[] { "000031", "000032", "000033" }));
+            var one = await h.ListAsync("ProjectRow", Value("Id.Value", MatchComparison.Equal, "3"));
+            Assert.That(one.Select(e => Text(e, "Code")), Is.EqualTo(new[] { "000032" }));
+        }
+    }
+}

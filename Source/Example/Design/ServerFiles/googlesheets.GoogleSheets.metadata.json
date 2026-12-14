@@ -1,0 +1,68 @@
+{
+  "Tables": [
+    {
+      "Name": "Projects",
+      "SheetId": 101,
+      "Title": "Projects",
+      "Key": "ProjectId",
+      "Columns": [
+        {
+          "Name": "ProjectId",
+          "Type": "String"
+        },
+        {
+          "Name": "Name",
+          "Type": "String"
+        },
+        {
+          "Name": "Owner",
+          "Type": "String"
+        },
+        {
+          "Name": "Status",
+          "Type": "String"
+        },
+        {
+          "Name": "Amount",
+          "Type": "Number"
+        },
+        {
+          "Name": "DueDate",
+          "Type": "Date"
+        }
+      ]
+    },
+    {
+      "Name": "Requests",
+      "SheetId": 102,
+      "Title": "Requests",
+      "Key": "OperationId",
+      "Columns": [
+        {
+          "Name": "OperationId",
+          "Type": "String"
+        },
+        {
+          "Name": "ProjectId",
+          "Type": "String"
+        },
+        {
+          "Name": "Title",
+          "Type": "String"
+        },
+        {
+          "Name": "Status",
+          "Type": "String"
+        },
+        {
+          "Name": "Amount",
+          "Type": "Number"
+        },
+        {
+          "Name": "RequestDate",
+          "Type": "Date"
+        }
+      ]
+    }
+  ]
+}

@@ -424,3 +424,7 @@ FodyWeavers.xsd
 
 # Official VS Code C# Dev Kit Extension exclusion
 #*.lscache
+
+# Example: the designer settings (connection strings) and the designer state on this machine
+Source/Example/Design/designer.settings.Development.json
+Source/Example/Design/.ide/

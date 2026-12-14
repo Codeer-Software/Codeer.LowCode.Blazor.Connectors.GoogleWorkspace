@@ -1,0 +1,210 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
+{
+    /// <summary>
+    /// Google Chat に通知を送る (Chat アプリとして。サービス アカウント + chat.bot)。
+    /// ダイレクト メッセージは spaces:findDirectMessage で本人と Chat アプリの既存の DM を引いて投稿する。スペースは設定で許可したものだけ。
+    /// 投稿には requestId と messageId を付ける (送り直しても重ならない・応答を受け取れなかったときに投稿を確かめられる)。
+    /// 設定の誤りは new で GoogleWorkspaceException。<see cref="SendAsync"/> は例外を投げず、結果 (Sent / Failed / Unknown) で返す。
+    /// 同時に呼ばれてよい (トークンは持ち回る)。
+    /// </summary>
+    public sealed class GoogleChatNotifier : IGoogleChatNotifier
+    {
+        /// <summary>本文の上限 (バイト。Google Chat の上限)。</summary>
+        internal const int MaxTextBytes = 32000;
+
+        static readonly Regex UserPattern = new("^users/[0-9]{1,30}$", RegexOptions.CultureInvariant);
+        static readonly Regex SpacePattern = new("^spaces/[A-Za-z0-9_-]{1,100}$", RegexOptions.CultureInvariant);
+        static readonly Regex MessageIdPattern = new("^client-[a-z0-9-]{1,56}$", RegexOptions.CultureInvariant);
+
+        const string Owner = "Google Chat settings";
+
+        readonly GoogleClient _client;
+        readonly HashSet<string> _allowedSpaces;
+        readonly HashSet<string> _allowedOrigins;
+
+        //テストで待ち時間を差し替える口
+        internal Func<TimeSpan, Task> Delay
+        {
+            get => _client.Delay;
+            set => _client.Delay = value;
+        }
+
+        public GoogleChatNotifier(GoogleChatSettings settings)
+            : this(settings, null)
+        {
+        }
+
+        /// <param name="handler">HTTP の送信を差し替えるとき (テスト)。null なら既定。</param>
+        internal GoogleChatNotifier(GoogleChatSettings settings, HttpMessageHandler? handler)
+        {
+            ArgumentNullException.ThrowIfNull(settings);
+            var account = GoogleServiceAccount.Create(Owner, settings.ServiceAccountEmail, settings.PrivateKey, settings.ServiceAccountKeyFile);
+            if (settings.TimeoutSeconds <= 0 || int.MaxValue / 1000 < settings.TimeoutSeconds) throw new GoogleWorkspaceException($"{Owner}: TimeoutSeconds must be a positive integer.");
+            _allowedSpaces = new HashSet<string>(StringComparer.Ordinal);
+            var number = 0;
+            foreach (var space in settings.AllowedSpaces ?? new())
+            {
+                number++;
+                if (space == null || !SpacePattern.IsMatch(space))
+                    throw new GoogleWorkspaceException($"{Owner}: the entry {number} of AllowedSpaces is not a space name (spaces/...).");
+                _allowedSpaces.Add(space);
+            }
+            _allowedOrigins = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            number = 0;
+            foreach (var origin in settings.AllowedLinkOrigins ?? new())
+            {
+                number++;
+                if (origin == null || !Uri.TryCreate(origin.Trim(), UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps ||
+                    !string.IsNullOrEmpty(uri.UserInfo) || uri.AbsolutePath != "/" || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment))
+                    throw new GoogleWorkspaceException($"{Owner}: the entry {number} of AllowedLinkOrigins is not an https origin (https://host[:port]).");
+                _allowedOrigins.Add(uri.GetLeftPart(UriPartial.Authority));
+            }
+            if (_allowedOrigins.Count == 0) throw new GoogleWorkspaceException($"{Owner}: AllowedLinkOrigins needs at least one https origin of the links in the notifications.");
+            _client = new GoogleClient(account, GoogleChatSettings.Scope,
+                GoogleEndpoints.Validate(Owner, nameof(settings.ApiUrl), settings.ApiUrl ?? string.Empty, true),
+                GoogleEndpoints.Validate(Owner, nameof(settings.TokenUrl), settings.TokenUrl ?? string.Empty, false),
+                settings.TimeoutSeconds, "Google Chat", handler);
+        }
+
+        static GoogleChatNotificationResult Failed(string reason, bool retryable = false) => new(GoogleChatNotificationStatus.Failed, null, reason, retryable);
+
+        /// <summary>送る前に断る理由 (送れるなら null)。本文も返す。</summary>
+        (string? Reason, string Text) Validate(GoogleChatNotification notification)
+        {
+            if (notification.RequestId == Guid.Empty || notification.MessageId == null || !MessageIdPattern.IsMatch(notification.MessageId))
+                return (GoogleChatReasonCodes.InvalidMessageId, string.Empty);
+            string? mention = null;
+            switch (notification.Destination)
+            {
+                case ChatDirect direct:
+                    if (direct.UserResourceName == null || !UserPattern.IsMatch(direct.UserResourceName)) return (GoogleChatReasonCodes.InvalidDestination, string.Empty);
+                    break;
+                case ChatSpace space:
+                    if (space.SpaceName == null || !SpacePattern.IsMatch(space.SpaceName)) return (GoogleChatReasonCodes.InvalidDestination, string.Empty);
+                    if (!_allowedSpaces.Contains(space.SpaceName)) return (GoogleChatReasonCodes.SpaceNotAllowed, string.Empty);
+                    if (space.MentionUserName != null)
+                    {
+                        if (!UserPattern.IsMatch(space.MentionUserName)) return (GoogleChatReasonCodes.InvalidDestination, string.Empty);
+                        mention = "<" + space.MentionUserName + "> ";
+                    }
+                    break;
+                default:
+                    return (GoogleChatReasonCodes.InvalidDestination, string.Empty);
+            }
+            var link = notification.DeepLink;
+            if (link == null || !link.IsAbsoluteUri || link.Scheme != Uri.UriSchemeHttps || !string.IsNullOrEmpty(link.UserInfo) ||
+                !_allowedOrigins.Contains(link.GetLeftPart(UriPartial.Authority)))
+                return (GoogleChatReasonCodes.LinkNotAllowed, string.Empty);
+            //Topic は定型文。メンション・リンクの書式 (< >) と、改行以外の制御文字は使わない
+            var topic = notification.Topic;
+            if (string.IsNullOrWhiteSpace(topic) || topic.Any(c => (char.IsControl(c) && c != '\n') || c is '<' or '>'))
+                return (GoogleChatReasonCodes.InvalidTopic, string.Empty);
+            var text = mention + topic + "\n" + link.AbsoluteUri;
+            if (MaxTextBytes < Encoding.UTF8.GetByteCount(text)) return (GoogleChatReasonCodes.MessageTooLarge, string.Empty);
+            return (null, text);
+        }
+
+        /// <summary>
+        /// 通知を 1 つ送る。例外を投げない。
+        /// 送る前の確かめ (宛先の形・許可したスペース・リンク・本文の大きさ・ID の形) に合わなければ Failed。DM が無ければ Failed (DirectMessageNotFound。共有のスペースへ回さない)。
+        /// 429 は待ってやり直す。投稿を送ったあと応答を受け取れなかった・5xx なら、messageId で投稿を読んで確かめ、あれば Sent、無い / 確かめられなければ Unknown。
+        /// </summary>
+        public async Task<GoogleChatNotificationResult> SendAsync(GoogleChatNotification notification, CancellationToken cancellationToken = default)
+        {
+            if (notification == null) return Failed(GoogleChatReasonCodes.InvalidDestination);
+            var (reason, text) = Validate(notification);
+            if (reason != null) return Failed(reason);
+
+            //宛先のスペース
+            string space;
+            try
+            {
+                space = notification.Destination is ChatDirect direct ? await FindDirectMessageAsync(direct.UserResourceName, cancellationToken) : ((ChatSpace)notification.Destination).SpaceName;
+            }
+            catch (OperationCanceledException)
+            {
+                return Failed(GoogleChatReasonCodes.Canceled, true);
+            }
+            catch (GoogleWorkspaceException e)
+            {
+                return e.Kind switch
+                {
+                    GoogleWorkspaceErrorKind.NotFound => Failed(GoogleChatReasonCodes.DirectMessageNotFound),
+                    _ => NotSent(e),
+                };
+            }
+            catch (Exception)
+            {
+                //想定していない失敗 (投稿はまだ送っていない)
+                return Failed(GoogleChatReasonCodes.ServiceUnavailable, true);
+            }
+            if (space.Length == 0 || !SpacePattern.IsMatch(space)) return Failed(GoogleChatReasonCodes.DirectMessageNotFound);
+
+            //投稿
+            var url = "v1/" + space + "/messages?requestId=" + notification.RequestId.ToString("D") + "&messageId=" + notification.MessageId;
+            try
+            {
+                using var json = await _client.SendAsync(HttpMethod.Post, url, new JsonObject { ["text"] = text }, false, cancellationToken);
+                var name = json != null && json.RootElement.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() : null;
+                return new GoogleChatNotificationResult(GoogleChatNotificationStatus.Sent, name, null, false);
+            }
+            catch (OperationCanceledException)
+            {
+                //送ったかどうか分からない (同じ ID で送り直せば重ならない)
+                return new GoogleChatNotificationResult(GoogleChatNotificationStatus.Unknown, null, GoogleChatReasonCodes.Canceled, true);
+            }
+            catch (GoogleWorkspaceException e) when (e.Kind is GoogleWorkspaceErrorKind.WriteResultUnknown or GoogleWorkspaceErrorKind.Conflict)
+            {
+                //応答を受け取れなかった・同じ messageId の投稿が既にある: 投稿を読んで確かめる
+                return await ConfirmAsync(space, notification.MessageId, cancellationToken);
+            }
+            catch (GoogleWorkspaceException e)
+            {
+                return e.Kind == GoogleWorkspaceErrorKind.NotFound ? Failed(GoogleChatReasonCodes.SpaceNotFound) : NotSent(e);
+            }
+            catch (Exception)
+            {
+                //想定していない失敗。送ったかどうか分からない
+                return new GoogleChatNotificationResult(GoogleChatNotificationStatus.Unknown, null, GoogleChatReasonCodes.NotConfirmed, true);
+            }
+        }
+
+        //送っていない失敗の結果
+        static GoogleChatNotificationResult NotSent(GoogleWorkspaceException e) => e.Kind switch
+        {
+            GoogleWorkspaceErrorKind.Authentication => Failed(GoogleChatReasonCodes.Authentication),
+            GoogleWorkspaceErrorKind.Forbidden => Failed(GoogleChatReasonCodes.Forbidden),
+            GoogleWorkspaceErrorKind.ServiceUnavailable when (int?)e.StatusCode == 429 => Failed(GoogleChatReasonCodes.Throttled, true),
+            GoogleWorkspaceErrorKind.ServiceUnavailable => Failed(GoogleChatReasonCodes.ServiceUnavailable, true),
+            GoogleWorkspaceErrorKind.NotFound => Failed(GoogleChatReasonCodes.SpaceNotFound),
+            _ => Failed(GoogleChatReasonCodes.Rejected),
+        };
+
+        //本人と Chat アプリの DM (spaces:findDirectMessage)。無ければ NotFound の例外
+        async Task<string> FindDirectMessageAsync(string user, CancellationToken cancellationToken)
+        {
+            using var json = await _client.SendAsync(HttpMethod.Get, "v1/spaces:findDirectMessage?name=" + Uri.EscapeDataString(user), null, true, cancellationToken);
+            return json != null && json.RootElement.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String ? name.GetString() ?? string.Empty : string.Empty;
+        }
+
+        //messageId で投稿を読む。あれば Sent、無い・読めなければ Unknown
+        async Task<GoogleChatNotificationResult> ConfirmAsync(string space, string messageId, CancellationToken cancellationToken)
+        {
+            try
+            {
+                using var json = await _client.SendAsync(HttpMethod.Get, "v1/" + space + "/messages/" + messageId, null, true, cancellationToken);
+                var name = json != null && json.RootElement.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() : null;
+                return new GoogleChatNotificationResult(GoogleChatNotificationStatus.Sent, name, null, false);
+            }
+            catch (Exception)
+            {
+                return new GoogleChatNotificationResult(GoogleChatNotificationStatus.Unknown, null, GoogleChatReasonCodes.NotConfirmed, true);
+            }
+        }
+    }
+}

@@ -1,0 +1,349 @@
+using Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test.Harness;
+using Codeer.LowCode.Blazor.DataIO;
+using Codeer.LowCode.Blazor.Repository.Data;
+using Codeer.LowCode.Blazor.Repository.Match;
+using GoogleWorkspace.Mock;
+using System.Text.Json.Nodes;
+using static Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test.Harness.TestUtil;
+
+namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
+{
+    /// <summary>モック + 本物のコネクター + 本体の ModuleDataIO で、追加・更新・削除と、書けないときの断り方を確かめる。</summary>
+    public class WriteTest
+    {
+        MockHarness _h = null!;
+
+        [SetUp]
+        public async Task SetUp() => _h = await MockHarness.StartAsync();
+
+        [TearDown]
+        public async Task TearDown() => await _h.DisposeAsync();
+
+        static void AssertSucceeded(ModuleSubmitResult result) => Assert.That(result.ExceptionMessage, Is.Empty, result.ExceptionMessage);
+
+        static void FillProject(ModuleData data)
+        {
+            data.Fields["Name"] = new TextFieldData { Value = "研修室改修" };
+            data.Fields["Owner"] = new TextFieldData { Value = "U02" };
+            data.Fields["Status"] = new TextFieldData { Value = "新規" };
+            data.Fields["Amount"] = new NumberFieldData { Value = 12000m };
+            data.Fields["DueDate"] = new DateFieldData { Value = new DateOnly(2027, 2, 1) };
+        }
+
+        [Test]
+        public async Task 追加は見出しの順の1行をRAWで末尾に足す()
+        {
+            AssertSucceeded(await _h.AddAsync("Project", "000034", FillProject));
+
+            var rows = _h.Rows(MockHarness.ProjectsSheet);
+            Assert.That(rows, Has.Count.EqualTo(5));
+            //日付はシリアル値 (2027-02-01 = 46419)。先頭ゼロの文字はそのまま
+            Assert.That(rows[4], Is.EqualTo(new object?[] { "000034", "研修室改修", "U02", "新規", 12000m, 46419m }));
+            var append = _h.WriteRequests.Single();
+            Assert.That(append.Path, Does.EndWith(":append"));
+            Assert.That(append.Query["valueInputOption"], Is.EqualTo("RAW"));
+            Assert.That(append.Query["insertDataOption"], Is.EqualTo("INSERT_ROWS"));
+
+            var item = (await _h.ListAsync("Project", Value("Id.Value", MatchComparison.Equal, "000034"))).Single();
+            Assert.That(Field<DateFieldData>(item, "DueDate")!.Value, Is.EqualTo(new DateOnly(2027, 2, 1)));
+        }
+
+        [Test]
+        public async Task 文字のキーが空ならGUIDを採番する()
+        {
+            var result = await _h.AddAsync("Request", null, data =>
+            {
+                data.Fields["Project"] = new LinkFieldData { Value = "000033" };
+                data.Fields["Title"] = new TextFieldData { Value = "点検依頼" };
+                data.Fields["Status"] = new TextFieldData { Value = "新規" };
+                data.Fields["Amount"] = new NumberFieldData { Value = 11000m };
+            });
+
+            AssertSucceeded(result);
+            var row = _h.Rows(MockHarness.RequestsSheet)[3];
+            Assert.That(Guid.TryParse((string)row[0]!, out _), Is.True);
+            Assert.That(row.Skip(1).Take(4), Is.EqualTo(new object?[] { "000033", "点検依頼", "新規", 11000m }));
+            Assert.That((await _h.ListAsync("Request", Value("Id.Value", MatchComparison.Equal, (string)row[0]!))).Single().Fields.ContainsKey("Title"), Is.True);
+        }
+
+        [Test]
+        public async Task 同じキーの追加は送らずに断る()
+        {
+            var result = await _h.AddAsync("Project", "000031", FillProject);
+
+            Assert.That(result.ExceptionMessage, Does.Contain("same key"));
+            Assert.That(_h.WriteRequests, Is.Empty);
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet), Has.Count.EqualTo(4));
+        }
+
+        [Test]
+        public async Task 更新は書く列のセルだけを書く()
+        {
+            AssertSucceeded(await _h.UpdateAsync("Project", "000032", data =>
+            {
+                data.Fields["Status"] = new TextFieldData { Value = "完了" };
+                data.Fields["Amount"] = new NumberFieldData { Value = 500m };
+                data.Fields["Name"] = new TextFieldData { Value = null };
+            }));
+
+            var row = _h.Rows(MockHarness.ProjectsSheet)[2];
+            Assert.That(row, Is.EqualTo(new object?[] { "000032", null, "U01", "完了", 500m, 46397m }));
+            var update = _h.WriteRequests.Single();
+            Assert.That(update.Path, Does.EndWith("/values:batchUpdateByDataFilter"));
+            var body = JsonNode.Parse(update.Body)!;
+            Assert.That(body["valueInputOption"]!.GetValue<string>(), Is.EqualTo("RAW"));
+            //行は目印で指す (行番号の範囲ではない)。書かない列 (Id・Owner・DueDate) は null で飛ばす・空にする Name は ""
+            var data = body["data"]!.AsArray().Single()!;
+            Assert.That(data["dataFilter"]!["developerMetadataLookup"]!["metadataId"], Is.Not.Null);
+            Assert.That(data["range"], Is.Null);
+            var cells = data["values"]![0]!.AsArray();
+            Assert.That(cells.Select(e => e == null ? "null" : e.GetValueKind() == System.Text.Json.JsonValueKind.String ? e.GetValue<string>() : e.ToJsonString()),
+                Is.EqualTo(new[] { "null", "", "null", "完了", "500", "null" }));
+            //目印は付けた後に消す
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+            var create = _h.MarkerRequests.First();
+            var metadata = JsonNode.Parse(create.Body)!["requests"]![0]!["createDeveloperMetadata"]!["developerMetadata"]!;
+            Assert.That(metadata["location"]!["dimensionRange"]!.ToJsonString(), Is.EqualTo("{\"sheetId\":101,\"dimension\":\"ROWS\",\"startIndex\":2,\"endIndex\":3}"));
+        }
+
+        [Test]
+        public async Task 無い行の更新は失敗にする()
+        {
+            var result = await _h.UpdateAsync("Project", "000099", data => data.Fields["Status"] = new TextFieldData { Value = "完了" });
+
+            Assert.That(result.ExceptionMessage, Is.Not.Empty);
+            Assert.That(_h.WriteRequests, Is.Empty);
+        }
+
+        //読んだ後・目印を付ける前に、ほかの人が上に行を挿し込んだ形 (目印は別の行に付く)
+        void InsertBeforeMarking()
+        {
+            var inserted = false;
+            _h.Mock.BeforeHandle = (request, mock) =>
+            {
+                if (inserted || !request.Body.Contains("createDeveloperMetadata", StringComparison.Ordinal)) return;
+                inserted = true;
+                mock.EditSheet(MockHarness.SpreadsheetId, MockHarness.ProjectsSheet, s => s.Rows.Insert(1, new() { MockHarness.Cell("000030"), MockHarness.Cell("割り込み") }));
+            };
+        }
+
+        //目印の行を確かめた後・書く (消す) 前に、ほかの人がタブを変えた形
+        void EditAfterCheck(string pathEnd, Action<MockSheet> edit)
+        {
+            var done = false;
+            _h.Mock.BeforeHandle = (request, mock) =>
+            {
+                if (done || !request.Path.EndsWith(pathEnd, StringComparison.Ordinal) || request.Body.Contains("DeveloperMetadata\"", StringComparison.Ordinal)) return;
+                done = true;
+                mock.EditSheet(MockHarness.SpreadsheetId, MockHarness.ProjectsSheet, edit);
+            };
+        }
+
+        [Test]
+        public async Task 目印を付ける前に行がずれていたら書かない()
+        {
+            InsertBeforeMarking();
+            var update = await _h.UpdateAsync("Project", "000032", d => d.Fields["Status"] = new TextFieldData { Value = "完了" });
+            Assert.That(update.ExceptionMessage, Does.Contain("moved"));
+            Assert.That(_h.WriteRequests, Is.Empty);
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+
+            InsertBeforeMarking();
+            var delete = await _h.DeleteAsync("Project", "000033");
+            Assert.That(delete.ExceptionMessage, Does.Contain("moved"));
+            Assert.That(_h.WriteRequests, Is.Empty);
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet).Skip(1).Select(e => e[0]), Is.EqualTo(new object?[] { "000030", "000030", "000031", "000032", "000033" }));
+        }
+
+        [Test]
+        public async Task 確かめた後に上へ行が挿し込まれても目印の行に書く()
+        {
+            var before = _h.Rows(MockHarness.ProjectsSheet);
+            EditAfterCheck("/values:batchUpdateByDataFilter", s => s.Rows.Insert(1, new() { MockHarness.Cell("000030"), MockHarness.Cell("割り込み") }));
+
+            AssertSucceeded(await _h.UpdateAsync("Project", "000032", d => d.Fields["Status"] = new TextFieldData { Value = "完了" }));
+
+            var rows = _h.Rows(MockHarness.ProjectsSheet);
+            Assert.That(rows.Skip(1).Select(e => e[0]), Is.EqualTo(new object?[] { "000030", "000031", "000032", "000033" }));
+            //000032 だけが変わり、ほかの行 (挿し込まれた行・行番号 3 に来た 000031) は元のまま
+            Assert.That(rows.Skip(1).Select(e => e.ElementAtOrDefault(3)), Is.EqualTo(new[] { null, before[1][3], "完了", before[3][3] }));
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+        }
+
+        [Test]
+        public async Task 確かめた後に並べ替えられても目印の行に書く()
+        {
+            //データの行を逆順に並べ替える (見出しの行はそのまま)
+            EditAfterCheck("/values:batchUpdateByDataFilter", s =>
+            {
+                var data = s.Rows.Skip(1).Reverse().ToList();
+                s.Rows.RemoveRange(1, data.Count);
+                s.Rows.AddRange(data);
+            });
+
+            AssertSucceeded(await _h.UpdateAsync("Project", "000031", d => d.Fields["Amount"] = new NumberFieldData { Value = 777m }));
+
+            var rows = _h.Rows(MockHarness.ProjectsSheet);
+            Assert.That(rows.Skip(1).Select(e => e[0]), Is.EqualTo(new object?[] { "000033", "000032", "000031" }));
+            Assert.That(rows.Skip(1).Select(e => e[4]), Is.EqualTo(new object?[] { 8000m, 0m, 777m }));
+        }
+
+        [Test]
+        public async Task 確かめた後に行が消されていたら書かずに更新できなかったことにする()
+        {
+            var before = _h.Rows(MockHarness.ProjectsSheet);
+            EditAfterCheck("/values:batchUpdateByDataFilter", s => s.Rows.RemoveAt(2));
+
+            var result = await _h.UpdateAsync("Project", "000032", d => d.Fields["Status"] = new TextFieldData { Value = "完了" });
+
+            Assert.That(result.ExceptionMessage, Is.Not.Empty);
+            var rows = _h.Rows(MockHarness.ProjectsSheet);
+            Assert.That(rows, Is.EqualTo(new[] { before[0], before[1], before[3] }));
+            Assert.That(_h.WriteRequests.Single().Path, Does.EndWith("/values:batchUpdateByDataFilter"));
+        }
+
+        [Test]
+        public async Task 削除は目印の今の位置の行を消す()
+        {
+            //読んだ後・目印を付けた後 (目印の行を読む前) に上へ行が挿し込まれても、目印の今の位置を消す
+            EditAfterCheck("/values:batchGetByDataFilter", s => s.Rows.Insert(1, new() { MockHarness.Cell("000030"), MockHarness.Cell("割り込み") }));
+
+            AssertSucceeded(await _h.DeleteAsync("Project", "000032"));
+
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet).Skip(1).Select(e => e[0]), Is.EqualTo(new object?[] { "000030", "000031", "000033" }));
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+        }
+
+        [Test]
+        public async Task 位置を引いてから消すまでに行が動いたら別の行を消したことを伝える()
+        {
+            //残る隙間: 目印の位置を読んでから deleteDimension を送るまでの間に行が動くと、その位置の別の行を消す。消した後に目印が残っているかで気付き、例外で伝える
+            EditAfterCheck(":batchUpdate", s => s.Rows.Insert(1, new() { MockHarness.Cell("000030"), MockHarness.Cell("割り込み") }));
+
+            var result = await _h.DeleteAsync("Project", "000032");
+
+            Assert.That(result.ExceptionMessage, Does.Contain("another row"));
+            //行番号 3 にあった 000031 が消え、000032 は残る
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet).Skip(1).Select(e => e[0]), Is.EqualTo(new object?[] { "000030", "000032", "000033" }));
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+        }
+
+        [Test]
+        public async Task 削除はその行を消す()
+        {
+            AssertSucceeded(await _h.DeleteAsync("Project", "000032"));
+
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet).Skip(1).Select(e => e[0]), Is.EqualTo(new object?[] { "000031", "000033" }));
+            var delete = _h.WriteRequests.Single();
+            Assert.That(delete.Path, Does.EndWith(":batchUpdate"));
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+            var range = JsonNode.Parse(delete.Body)!["requests"]![0]!["deleteDimension"]!["range"]!;
+            Assert.That(range["sheetId"]!.GetValue<int>(), Is.EqualTo(101));
+            Assert.That(range["startIndex"]!.GetValue<int>(), Is.EqualTo(2));
+            Assert.That(range["endIndex"]!.GetValue<int>(), Is.EqualTo(3));
+        }
+
+        [Test]
+        public async Task AllowWriteがfalseなら書かない()
+        {
+            var (_, io) = _h.CreateIO(MockHarness.ConnectionString(allowWrite: false));
+
+            Assert.That((await _h.AddAsync("Project", "000034", FillProject, io)).ExceptionMessage, Does.Contain("read-only"));
+            Assert.That((await _h.UpdateAsync("Project", "000031", d => d.Fields["Status"] = new TextFieldData { Value = "完了" }, io)).ExceptionMessage, Does.Contain("read-only"));
+            Assert.That((await _h.DeleteAsync("Project", "000031", io)).ExceptionMessage, Does.Contain("read-only"));
+            Assert.That(_h.WriteRequests, Is.Empty);
+            //読むのは読み取りのスコープのトークン
+            Assert.That(await MockHarness.ListAsync(io, "Project", null), Has.Count.EqualTo(3));
+        }
+
+        [Test]
+        public async Task 読み取りのスコープのトークンではモックも書き込みを断る()
+        {
+            var connection = _h.CreateConnection(MockHarness.ConnectionString(allowWrite: false));
+            var definition = await new Server.GoogleSheetsConnector(connection).GetDefinitionAsync("Projects");
+
+            var e = Assert.ThrowsAsync<Server.GoogleWorkspaceException>(() => connection.DeleteRowAsync(definition.SheetId, 2))!;
+            Assert.That(e.Kind, Is.EqualTo(Server.GoogleWorkspaceErrorKind.Forbidden));
+        }
+
+        [Test]
+        public async Task キーの無い表は読み取り専用()
+        {
+            await using var h = await MockHarness.StartAsync(sheets: "Projects:101:ProjectId,Requests:102");
+
+            var result = await h.UpdateAsync("Request", "2", d => d.Fields["Status"] = new TextFieldData { Value = "完了" });
+            Assert.That(result.ExceptionMessage, Does.Contain("read-only"));
+            Assert.That(h.WriteRequests, Is.Empty);
+        }
+
+        [Test]
+        public async Task 数式の列は読み取り専用で更新できない()
+        {
+            await using var h = await MockHarness.StartAsync(editMock: m => m.EditSheet(MockHarness.SpreadsheetId, MockHarness.ProjectsSheet, s =>
+            {
+                for (var r = 2; r <= 4; r++) s.SetCell(r, 4, MockHarness.Cell(new JsonObject { ["formula"] = "=1000*" + r, ["value"] = 1000 * r }));
+            }));
+
+            var result = await h.UpdateAsync("Project", "000031", d => d.Fields["Amount"] = new NumberFieldData { Value = 1m });
+            Assert.That(result.ExceptionMessage, Does.Contain("formulas"));
+            Assert.That(h.WriteRequests, Is.Empty);
+        }
+
+        [Test]
+        public async Task 定義の後に数式になったセルは上書きしない()
+        {
+            await _h.ListAsync("Project", null);
+            _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(2, 4, MockHarness.Cell(new JsonObject { ["formula"] = "=SUM(1,2)", ["value"] = 3 })));
+
+            var result = await _h.UpdateAsync("Project", "000031", d => d.Fields["Amount"] = new NumberFieldData { Value = 1m });
+            Assert.That(result.ExceptionMessage, Does.Contain("formula"));
+            Assert.That(_h.WriteRequests, Is.Empty);
+        }
+
+        [Test]
+        public async Task 書き込みの5xxは結果不明で送り直さない()
+        {
+            _h.Mock.AddFault(new MockFault { Method = "POST", PathContains = ":append", Status = 503, Count = 5 });
+
+            var result = await _h.AddAsync("Project", "000034", FillProject);
+
+            Assert.That(result.ExceptionMessage, Does.Contain("unknown"));
+            Assert.That(_h.WriteRequests.Count(e => e.Path.EndsWith(":append", StringComparison.Ordinal)), Is.EqualTo(1));
+        }
+
+        [Test]
+        public async Task 書き込みの応答が届かなければ結果不明で送り直さない()
+        {
+            _h.Mock.AddFault(new MockFault { Method = "POST", PathContains = ":append", Mode = "DropAfter" });
+
+            var result = await _h.AddAsync("Project", "000034", FillProject);
+
+            Assert.That(result.ExceptionMessage, Does.Contain("unknown"));
+            Assert.That(_h.WriteRequests.Count(e => e.Path.EndsWith(":append", StringComparison.Ordinal)), Is.EqualTo(1));
+            //モックは処理したので行はある
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet), Has.Count.EqualTo(5));
+        }
+
+        [Test]
+        public async Task 書き込みの429は待って送り直す()
+        {
+            _h.Mock.AddFault(new MockFault { Method = "POST", PathContains = ":append", Status = 429, RetryAfterSeconds = 2 });
+
+            AssertSucceeded(await _h.AddAsync("Project", "000034", FillProject));
+
+            Assert.That(_h.WriteRequests.Count(e => e.Path.EndsWith(":append", StringComparison.Ordinal)), Is.EqualTo(2));
+            Assert.That(_h.Delays, Does.Contain(TimeSpan.FromSeconds(2)));
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet), Has.Count.EqualTo(5));
+        }
+
+        [Test]
+        public async Task 倍精度で表せない数は書かない()
+        {
+            var result = await _h.UpdateAsync("Project", "000031", d => d.Fields["Amount"] = new NumberFieldData { Value = 1234567890.123456789m });
+
+            Assert.That(result.ExceptionMessage, Does.Contain("cannot be stored exactly"));
+            Assert.That(_h.WriteRequests, Is.Empty);
+        }
+    }
+}

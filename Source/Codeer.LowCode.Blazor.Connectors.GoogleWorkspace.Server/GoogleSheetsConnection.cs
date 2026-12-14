@@ -1,0 +1,587 @@
+using Codeer.LowCode.Blazor.SystemSettings;
+using System.Collections.Concurrent;
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
+{
+    /// <summary>タブの性質 (spreadsheets.get の sheets.properties)。</summary>
+    sealed record SheetProperties(int SheetId, string Title, int RowCount);
+
+    /// <summary>タブ 1 つを読んだ結果。行はシートの順 (空の行を除く)。</summary>
+    sealed class SheetData
+    {
+        public string Title { get; init; } = string.Empty;
+        /// <summary>行 (列名 → .NET の値)。行番号の列のある表は、その値 (decimal) も入る。</summary>
+        public List<Dictionary<string, object?>> Rows { get; } = new();
+        /// <summary>行ごとのシートの行番号 (1 始まり。<see cref="Rows"/> と同じ順)。</summary>
+        public List<int> RowNumbers { get; } = new();
+    }
+
+    /// <summary>
+    /// Google スプレッドシート 1 つへの接続 (サービス アカウント 1 つ)。トークンを持つので、アプリの中で使い回す
+    /// (<see cref="FromDataSources"/> は同じ設定に同じ接続を返す)。
+    /// </summary>
+    public sealed class GoogleSheetsConnection
+    {
+        static readonly ConcurrentDictionary<string, Lazy<GoogleSheetsConnection>> _shared = new();
+
+        readonly GoogleClient _client;
+        readonly SemaphoreSlim _definitionLock = new(1, 1);
+        readonly Dictionary<string, SheetsTableDefinition> _definitions = new(StringComparer.Ordinal);
+
+        public GoogleSheetsConnectionSettings Settings { get; }
+
+        /// <summary>
+        /// このプロセスの中の書き込みを 1 つずつにする (追加の前のキーの重複の確認と、削除で行番号を引いてから消すまでの間を、このプロセスの中の別の書き込みから守る)。
+        /// ほかのプロセス・スプレッドシートの画面からの変更は防げない (更新・削除は行の目印で行を指すので別の行には書かない。残る隙間は GoogleSheetsConnector.DeleteAsync)。
+        /// </summary>
+        internal SemaphoreSlim WriteLock { get; } = new(1, 1);
+
+        //テストで待ち時間・時刻を差し替える口
+        internal Func<TimeSpan, Task> Delay
+        {
+            get => _client.Delay;
+            set => _client.Delay = value;
+        }
+
+        internal Func<DateTimeOffset> Now
+        {
+            get => _client.Now;
+            set => _client.Now = value;
+        }
+
+        /// <summary>取ったトークンの数 (テスト用)。</summary>
+        internal int TokenRequestCount => _client.TokenRequestCount;
+
+        public GoogleSheetsConnection(GoogleSheetsConnectionSettings settings)
+            : this(settings, null)
+        {
+        }
+
+        /// <param name="handler">HTTP の送信を差し替えるとき (テスト)。null なら既定。</param>
+        internal GoogleSheetsConnection(GoogleSheetsConnectionSettings settings, HttpMessageHandler? handler)
+        {
+            settings.Validate();
+            Settings = settings;
+            _client = new GoogleClient(settings.CreateServiceAccount(), settings.Scope,
+                GoogleEndpoints.Validate(settings.Name, nameof(settings.ApiUrl), settings.ApiUrl, true),
+                GoogleEndpoints.Validate(settings.Name, nameof(settings.TokenUrl), settings.TokenUrl, false),
+                settings.TimeoutSeconds, "Google Sheets", handler);
+        }
+
+        /// <summary>
+        /// データソースの中から Google スプレッドシート用 (ConnectionString が Provider=GoogleSheets) のものを接続にする。同じ設定には同じ接続を返す。
+        /// 書き方の誤りは GoogleWorkspaceException。
+        /// </summary>
+        public static List<GoogleSheetsConnection> FromDataSources(IEnumerable<DataSource> dataSources)
+        {
+            var list = new List<GoogleSheetsConnection>();
+            foreach (var dataSource in dataSources)
+            {
+                var settings = GoogleSheetsConnectionSettings.FromDataSource(dataSource);
+                if (settings == null) continue;
+                //誤った設定を、正しい設定で作った既存の接続に相乗りさせない
+                settings.Validate();
+                list.Add(_shared.GetOrAdd(settings.GetIdentityKey(), _ => new Lazy<GoogleSheetsConnection>(() => new GoogleSheetsConnection(settings))).Value);
+            }
+            return list;
+        }
+
+        string SpreadsheetUrl => "v4/spreadsheets/" + Settings.SpreadsheetId;
+
+        string Owner => $"Google Sheets data source '{Settings.Name}'";
+
+        internal GoogleWorkspaceException TableNotInSheets(string table)
+            => new($"{Owner}: table '{table}' is not in Sheets of the connection string.", GoogleWorkspaceErrorKind.NotFound);
+
+        // ---------------------------------------------------------------- タブ
+
+        /// <summary>スプレッドシートの全部のタブの ID・タイトル・行数。</summary>
+        internal async Task<List<SheetProperties>> GetSheetsAsync()
+        {
+            using var json = await _client.SendAsync(HttpMethod.Get, SpreadsheetUrl + "?fields=" + Uri.EscapeDataString("sheets.properties(sheetId,title,sheetType,gridProperties(rowCount))"), null, true)
+                ?? throw Unexpected("the properties of the spreadsheet");
+            var list = new List<SheetProperties>();
+            if (!json.RootElement.TryGetProperty("sheets", out var sheets) || sheets.ValueKind != JsonValueKind.Array) return list;
+            foreach (var sheet in sheets.EnumerateArray())
+            {
+                if (!sheet.TryGetProperty("properties", out var p) || p.ValueKind != JsonValueKind.Object) continue;
+                //既定値 (0) の項目は応答の JSON に入らないことがある (タブの ID 0)
+                var sheetId = p.TryGetProperty("sheetId", out var id) && id.ValueKind == JsonValueKind.Number && id.TryGetInt32(out var i) ? i : 0;
+                var title = p.TryGetProperty("title", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() ?? string.Empty : string.Empty;
+                var isGrid = !p.TryGetProperty("sheetType", out var type) || type.ValueKind != JsonValueKind.String || type.GetString() == "GRID";
+                var rowCount = isGrid && p.TryGetProperty("gridProperties", out var grid) && grid.ValueKind == JsonValueKind.Object &&
+                    grid.TryGetProperty("rowCount", out var r) && r.ValueKind == JsonValueKind.Number && r.TryGetInt32(out var rows) ? rows : isGrid ? 0 : -1;
+                list.Add(new SheetProperties(sheetId, title, rowCount));
+            }
+            return list;
+        }
+
+        /// <summary>表のタブ (今のタイトルと行数)。タイトルは持ち回らない (変えられた後に別のタブが同じ名前になっても、ID の違うタブを読まないように毎回引く)。</summary>
+        internal async Task<SheetProperties> GetSheetAsync(string table, int sheetId)
+            => FindSheet(await GetSheetsAsync(), table, sheetId);
+
+        SheetProperties FindSheet(List<SheetProperties> sheets, string table, int sheetId)
+        {
+            var sheet = sheets.FirstOrDefault(e => e.SheetId == sheetId)
+                ?? throw new GoogleWorkspaceException($"{Owner}: the spreadsheet has no tab with the sheet id {sheetId.ToString(CultureInfo.InvariantCulture)} (table '{table}'). " +
+                    "Check Sheets of the connection string (the gid in the URL of the tab).", GoogleWorkspaceErrorKind.NotFound);
+            if (sheet.RowCount < 0)
+                throw new GoogleWorkspaceException($"{Owner}: the tab of table '{table}' is not a sheet of cells (it is a chart or a data source sheet).", GoogleWorkspaceErrorKind.NotSupported);
+            return sheet;
+        }
+
+        static string RowsRange(string title, int firstRow, int lastRow)
+            => SheetsTableDefinition.QuoteTitle(title) + "!" + firstRow.ToString(CultureInfo.InvariantCulture) + ":" + lastRow.ToString(CultureInfo.InvariantCulture);
+
+        static string CellsRange(string title, int row, int firstColumn, int lastColumn)
+        {
+            var r = row.ToString(CultureInfo.InvariantCulture);
+            return SheetsTableDefinition.QuoteTitle(title) + "!" + SheetsTableDefinition.ColumnLetter(firstColumn) + r + ":" + SheetsTableDefinition.ColumnLetter(lastColumn) + r;
+        }
+
+        GoogleWorkspaceException Unexpected(string what)
+            => new($"{Owner}: the response of Google for {what} is not in the expected form.", GoogleWorkspaceErrorKind.Unknown);
+
+        GoogleWorkspaceException TooManyRows(string table)
+            => new($"{Owner}: table '{table}' has more than {Settings.MaxRows.ToString(CultureInfo.InvariantCulture)} rows (MaxRows of the connection string). " +
+                "The rows are not cut off. Raise MaxRows, or move old rows to another tab.", GoogleWorkspaceErrorKind.InvalidRequest);
+
+        // ---------------------------------------------------------------- 表の定義
+
+        /// <summary>
+        /// 表の定義をスプレッドシートから作る (メタ情報のファイルを使わないとき)。表ごとに最初の 1 回だけ作って、接続が生きている間持つ。
+        /// </summary>
+        internal async Task<SheetsTableDefinition> GetTableDefinitionAsync(string table)
+        {
+            if (!Settings.Sheets.ContainsKey(table)) throw TableNotInSheets(table);
+            lock (_definitions)
+            {
+                if (_definitions.TryGetValue(table, out var cached)) return cached;
+            }
+            await _definitionLock.WaitAsync();
+            try
+            {
+                lock (_definitions)
+                {
+                    if (_definitions.TryGetValue(table, out var cached)) return cached;
+                }
+                var definition = (await InferTableDefinitionsAsync(new[] { table }, null))[0];
+                lock (_definitions) _definitions[table] = definition;
+                return definition;
+            }
+            finally
+            {
+                _definitionLock.Release();
+            }
+        }
+
+        /// <summary>
+        /// 表の列の定義を、見出しの行とデータの行のセルの値・書式から作る (メタ情報の更新)。
+        /// 見出し = 見出しの行の A 列から最後の空でないセルまで (空・重複・列名に使えない見出しはエラー)。
+        /// 型 = データの行のセル: 数値 (日付の書式 → Date・日時の書式 → DateTime・ほか → Number)・文字 → String・真偽 → Bool。型が混ざる・値が 1 つも無い列は String。
+        /// 数式のある列は読み取り専用。セルのエラーはエラー。previous (表名 → 前の列) の KeepType の列は、前の型をそのまま使う。
+        /// </summary>
+        internal async Task<List<SheetsTableDefinition>> InferTableDefinitionsAsync(IEnumerable<string>? tables, Func<string, IReadOnlyList<SheetsColumnDefinition>?>? previous)
+        {
+            var sheets = await GetSheetsAsync();
+            var list = new List<SheetsTableDefinition>();
+            foreach (var table in tables ?? Settings.Sheets.Keys)
+            {
+                if (!Settings.Sheets.TryGetValue(table, out var binding)) throw TableNotInSheets(table);
+                var sheet = FindSheet(sheets, table, binding.SheetId);
+                var columns = await InferColumnsAsync(table, sheet, previous?.Invoke(table));
+                list.Add(SheetsTableDefinition.Create(Settings.Name, table, binding, columns));
+            }
+            return list;
+        }
+
+        //Sheets API の書式の種類 → 列の型 (数値のセルだけ)
+        static SheetsColumnType NumberType(string? format) => format switch
+        {
+            "DATE" => SheetsColumnType.Date,
+            "DATE_TIME" => SheetsColumnType.DateTime,
+            _ => SheetsColumnType.Number,
+        };
+
+        async Task<List<SheetsColumnDefinition>> InferColumnsAsync(string table, SheetProperties sheet, IReadOnlyList<SheetsColumnDefinition>? previous)
+        {
+            using var grid = await ReadGridAsync(table, sheet, "values(effectiveValue,effectiveFormat/numberFormat/type,userEnteredValue/formulaValue)");
+            var rows = grid.Rows;
+
+            static JsonElement? Effective(JsonElement cell)
+                => cell.ValueKind == JsonValueKind.Object && cell.TryGetProperty("effectiveValue", out var e) && e.ValueKind == JsonValueKind.Object ? e : null;
+
+            //見出し
+            var headerCells = rows.Count == 0 ? new List<JsonElement>() : Cells(rows[0]);
+            var headers = headerCells.Select(cell => Effective(cell) is { } e ? HeaderText(e) : string.Empty).ToList();
+            while (headers.Count != 0 && headers[^1].Length == 0) headers.RemoveAt(headers.Count - 1);
+            if (headers.Count == 0) throw HeaderMissing(table);
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            for (var c = 0; c < headers.Count; c++)
+            {
+                var problem = SheetsTableDefinition.GetHeaderProblem(headers[c]);
+                if (problem != null)
+                    throw new GoogleWorkspaceException($"{Owner}: the header of column {SheetsTableDefinition.ColumnLetter(c)} of table '{table}' {(problem == "empty" ? "is empty" : problem)}. " +
+                        "Every column up to the last header must have a unique header that can be used as a column name.", GoogleWorkspaceErrorKind.InvalidRequest);
+                if (!seen.Add(headers[c]))
+                    throw new GoogleWorkspaceException($"{Owner}: the header '{headers[c]}' appears more than once in table '{table}'.", GoogleWorkspaceErrorKind.InvalidRequest);
+            }
+
+            //データの行
+            var types = new SheetsColumnType?[headers.Count];
+            var mixed = new bool[headers.Count];
+            var readOnly = new bool[headers.Count];
+            var count = 0;
+            for (var r = 1; r < rows.Count; r++)
+            {
+                var cells = Cells(rows[r]);
+                var hasValue = false;
+                for (var c = 0; c < headers.Count && c < cells.Count; c++)
+                {
+                    var cell = cells[c];
+                    if (cell.ValueKind != JsonValueKind.Object) continue;
+                    if (cell.TryGetProperty("userEnteredValue", out var entered) && entered.ValueKind == JsonValueKind.Object && entered.TryGetProperty("formulaValue", out _))
+                        readOnly[c] = true;
+                    if (Effective(cell) is not { } value) continue;
+                    SheetsColumnType? type = null;
+                    if (value.TryGetProperty("errorValue", out _))
+                        throw new GoogleWorkspaceException($"{Owner}: the cell of row {(Settings.HeaderRow + r).ToString(CultureInfo.InvariantCulture)}, column '{headers[c]}' of table '{table}' is an error. Fix the cell in the spreadsheet.",
+                            GoogleWorkspaceErrorKind.InvalidRequest);
+                    if (value.TryGetProperty("numberValue", out _))
+                    {
+                        var format = cell.TryGetProperty("effectiveFormat", out var f) && f.TryGetProperty("numberFormat", out var nf) && nf.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
+                        type = NumberType(format);
+                    }
+                    else if (value.TryGetProperty("boolValue", out _)) type = SheetsColumnType.Bool;
+                    else if (value.TryGetProperty("stringValue", out var s) && s.GetString() is { Length: > 0 }) type = SheetsColumnType.String;
+                    if (type == null) continue;
+                    hasValue = true;
+                    if (types[c] == null) types[c] = type;
+                    else if (types[c] != type) mixed[c] = true;
+                }
+                if (hasValue && Settings.MaxRows < ++count) throw TooManyRows(table);
+            }
+
+            var columns = new List<SheetsColumnDefinition>();
+            for (var c = 0; c < headers.Count; c++)
+            {
+                var inferred = mixed[c] || types[c] == null ? SheetsColumnType.String : types[c]!.Value;
+                var old = previous?.FirstOrDefault(e => e.Name == headers[c]);
+                var keep = old?.KeepType == true;
+                columns.Add(new SheetsColumnDefinition { Name = headers[c], Type = keep ? old!.Type : inferred, IsReadOnly = readOnly[c], KeepType = keep, Index = c });
+            }
+            return columns;
+        }
+
+        //見出しのセルの文字 (数値・真偽の見出しも文字にする)
+        static string HeaderText(JsonElement value)
+        {
+            if (value.TryGetProperty("stringValue", out var s) && s.ValueKind == JsonValueKind.String) return s.GetString() ?? string.Empty;
+            if (value.TryGetProperty("numberValue", out var n) && n.ValueKind == JsonValueKind.Number && n.TryGetDecimal(out var d)) return SheetsValues.FormatNumber(d);
+            if (value.TryGetProperty("boolValue", out var b) && b.ValueKind is JsonValueKind.True or JsonValueKind.False) return b.GetBoolean() ? "TRUE" : "FALSE";
+            //エラーのセルは使えない見出し (空と同じ)
+            return string.Empty;
+        }
+
+        GoogleWorkspaceException HeaderMissing(string table)
+            => new($"{Owner}: the tab of table '{table}' has no header row (row {Settings.HeaderRow.ToString(CultureInfo.InvariantCulture)}). Write the column names in the header row.", GoogleWorkspaceErrorKind.InvalidRequest);
+
+        // ---------------------------------------------------------------- 読み出し
+
+        /// <summary>グリッドで読んだタブの行 (見出しの行から。<see cref="Rows"/> の [0] が見出しの行)。JSON の文書を持つので使い終わったら Dispose する。</summary>
+        internal sealed class GridRows : IDisposable
+        {
+            readonly JsonDocument _document;
+            public List<JsonElement> Rows { get; }
+
+            public GridRows(JsonDocument document, List<JsonElement> rows)
+            {
+                _document = document;
+                Rows = rows;
+            }
+
+            public void Dispose() => _document.Dispose();
+        }
+
+        /// <summary>
+        /// タブの見出しの行から最後の行までを、グリッド (spreadsheets.get の rowData) で読む。cellFields はセル (CellData) の読む項目。
+        /// 応答のタブの ID・読んだ範囲の始まり (見出しの行・A 列) を確かめる。省かれた末尾の行は無いものとして扱う。
+        /// </summary>
+        internal async Task<GridRows> ReadGridAsync(string table, SheetProperties sheet, string cellFields)
+        {
+            if (sheet.RowCount < Settings.HeaderRow) throw HeaderMissing(table);
+            var fields = "sheets(properties(sheetId,title),data(startRow,startColumn,rowData(" + cellFields + ")))";
+            var url = SpreadsheetUrl + "?ranges=" + Uri.EscapeDataString(RowsRange(sheet.Title, Settings.HeaderRow, sheet.RowCount)) + "&fields=" + Uri.EscapeDataString(fields);
+            var json = await _client.SendAsync(HttpMethod.Get, url, null, true) ?? throw Unexpected($"the cells of table '{table}'");
+            try
+            {
+                JsonElement? data = null;
+                if (json.RootElement.TryGetProperty("sheets", out var sheets) && sheets.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var s in sheets.EnumerateArray())
+                    {
+                        //既定値 (0) の項目は応答の JSON に入らないことがある
+                        var id = s.TryGetProperty("properties", out var p) && p.TryGetProperty("sheetId", out var i) && i.ValueKind == JsonValueKind.Number && i.TryGetInt32(out var n) ? n : 0;
+                        if (id != sheet.SheetId) continue;
+                        if (s.TryGetProperty("data", out var d) && d.ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (var item in d.EnumerateArray())
+                            {
+                                data = item;
+                                break;
+                            }
+                        }
+                        data ??= default(JsonElement);
+                        break;
+                    }
+                }
+                if (data == null) throw Unexpected($"the cells of table '{table}'");
+                var range = data.Value;
+                if (range.ValueKind == JsonValueKind.Object)
+                {
+                    var startRow = range.TryGetProperty("startRow", out var sr) && sr.ValueKind == JsonValueKind.Number ? sr.GetInt32() : 0;
+                    var startColumn = range.TryGetProperty("startColumn", out var sc) && sc.ValueKind == JsonValueKind.Number ? sc.GetInt32() : 0;
+                    if (startRow != Settings.HeaderRow - 1 || startColumn != 0)
+                        throw Unexpected($"the cells of table '{table}' (the range of the response is not the range that was asked)");
+                }
+                var rows = range.ValueKind == JsonValueKind.Object && range.TryGetProperty("rowData", out var r) && r.ValueKind == JsonValueKind.Array
+                    ? r.EnumerateArray().ToList() : new List<JsonElement>();
+                return new GridRows(json, rows);
+            }
+            catch
+            {
+                json.Dispose();
+                throw;
+            }
+        }
+
+        static List<JsonElement> Cells(JsonElement row)
+            => row.ValueKind == JsonValueKind.Object && row.TryGetProperty("values", out var v) && v.ValueKind == JsonValueKind.Array ? v.EnumerateArray().ToList() : new();
+
+        /// <summary>
+        /// 表のタブを全部読む (グリッドの effectiveValue。エラーのセルは errorValue で分かる)。見出しがメタ情報の列と違えばエラー (列の追加・削除・順序の変更)。
+        /// 全部が空の行は飛ばす (途中の空の行で打ち切らない)。空でない行が MaxRows を超えたらエラー (切り捨てない)。
+        /// キーの列のある表は、キーの空・重複をエラーにする。
+        /// </summary>
+        internal async Task<SheetData> ReadTableAsync(SheetsTableDefinition definition)
+        {
+            var sheet = await GetSheetAsync(definition.Name, definition.SheetId);
+            using var grid = await ReadGridAsync(definition.Name, sheet, "values(effectiveValue)");
+            var rows = grid.Rows;
+
+            //見出しがメタ情報のとおりか
+            var columns = definition.SheetColumns.ToList();
+            var header = rows.Count == 0 ? new List<string>()
+                : Cells(rows[0]).Select(cell => cell.ValueKind == JsonValueKind.Object && cell.TryGetProperty("effectiveValue", out var e) && e.ValueKind == JsonValueKind.Object ? HeaderText(e) : string.Empty).ToList();
+            while (header.Count != 0 && header[^1].Length == 0) header.RemoveAt(header.Count - 1);
+            if (!header.SequenceEqual(columns.Select(e => e.Name), StringComparer.Ordinal))
+                throw new GoogleWorkspaceException($"{Owner}: the header row of the tab of table '{definition.Name}' is different from the Google Sheets metadata " +
+                    "(a column was added, removed, renamed or moved). Update the Google Sheets metadata in the designer (and deploy the design again).", GoogleWorkspaceErrorKind.InvalidRequest);
+
+            var result = new SheetData { Title = sheet.Title };
+            var keyIndex = new Dictionary<string, int>(StringComparer.Ordinal);
+            for (var r = 1; r < rows.Count; r++)
+            {
+                var rowNumber = Settings.HeaderRow + r;
+                var cells = Cells(rows[r]);
+                //見出しより右のセルは見ない。末尾の省略された空のセルは空
+                if (!cells.Take(columns.Count).Any(SheetsValues.HasValue)) continue;
+                if (Settings.MaxRows <= result.Rows.Count) throw TooManyRows(definition.Name);
+                var row = new Dictionary<string, object?>(StringComparer.Ordinal);
+                foreach (var column in columns)
+                    row[column.Name] = column.Index < cells.Count ? SheetsValues.FromCell(definition.Name, column, rowNumber, cells[column.Index]) : null;
+                if (definition.IsReadOnlyTable)
+                {
+                    row[SheetsTableDefinition.RowColumn] = (decimal)rowNumber;
+                }
+                else
+                {
+                    var key = row[definition.KeyColumn];
+                    if (key == null)
+                        throw new GoogleWorkspaceException($"{Owner}: the key column '{definition.KeyColumn}' of row {rowNumber.ToString(CultureInfo.InvariantCulture)} of table '{definition.Name}' is empty. " +
+                            "Every row must have a key.", GoogleWorkspaceErrorKind.InvalidRequest);
+                    var text = SheetsValues.KeyText(SheetsValues.ToComparable(key)!);
+                    if (keyIndex.TryGetValue(text, out var other))
+                        throw new GoogleWorkspaceException($"{Owner}: rows {other.ToString(CultureInfo.InvariantCulture)} and {rowNumber.ToString(CultureInfo.InvariantCulture)} of table '{definition.Name}' " +
+                            $"have the same key in column '{definition.KeyColumn}'. Keys must be unique.", GoogleWorkspaceErrorKind.InvalidRequest);
+                    keyIndex[text] = rowNumber;
+                }
+                result.Rows.Add(row);
+                result.RowNumbers.Add(rowNumber);
+            }
+            return result;
+        }
+
+        // ---------------------------------------------------------------- 書き込み
+
+        /// <summary>
+        /// 行を 1 つ足す (values:append・RAW・INSERT_ROWS)。値は見出しの全部の列 (左から順)。
+        /// 応答の updatedRows が 1 でなければ結果不明 (WriteResultUnknown)。送り直さない。
+        /// </summary>
+        internal async Task AppendAsync(string table, string title, JsonArray row)
+        {
+            var range = CellsRange(title, Settings.HeaderRow, 0, row.Count - 1);
+            var url = SpreadsheetUrl + "/values/" + Uri.EscapeDataString(range) + ":append?valueInputOption=RAW&insertDataOption=INSERT_ROWS";
+            var body = new JsonObject { ["range"] = range, ["majorDimension"] = "ROWS", ["values"] = new JsonArray(row) };
+            using var json = await _client.SendAsync(HttpMethod.Post, url, body, false);
+            var updatedRows = json != null && json.RootElement.TryGetProperty("updates", out var updates) && updates.ValueKind == JsonValueKind.Object &&
+                updates.TryGetProperty("updatedRows", out var u) && u.ValueKind == JsonValueKind.Number && u.TryGetInt32(out var n) ? n : -1;
+            if (updatedRows != 1)
+                throw new GoogleWorkspaceException($"{Owner}: Google accepted the append to table '{table}' but did not report one appended row. " +
+                    "The row may have been written. Check the tab before retrying.", GoogleWorkspaceErrorKind.WriteResultUnknown);
+        }
+
+        //行の目印 (Developer Metadata) のキー。目印は書き込み 1 回の間だけ付けて、終わったら消す
+        internal const string RowAnchorKey = "codeer.lowcode.row";
+
+        static JsonObject AnchorFilter(long metadataId)
+            => new() { ["developerMetadataLookup"] = new JsonObject { ["metadataId"] = metadataId } };
+
+        /// <summary>
+        /// 行に目印 (Developer Metadata) を付ける (batchUpdate の createDeveloperMetadata。位置は行番号で指す)。目印は行と一緒に動くので、この後は行番号に頼らずにその行を指せる。
+        /// 付けた行が求めた行かは、<see cref="ReadAnchoredRowAsync"/> で確かめる (付けるまでの間に行が動くと別の行に付く)。
+        /// </summary>
+        internal async Task<long> CreateRowAnchorAsync(string table, int sheetId, int rowNumber)
+        {
+            var request = new JsonObject
+            {
+                ["createDeveloperMetadata"] = new JsonObject
+                {
+                    ["developerMetadata"] = new JsonObject
+                    {
+                        ["metadataKey"] = RowAnchorKey,
+                        ["metadataValue"] = Guid.NewGuid().ToString("N"),
+                        ["location"] = new JsonObject
+                        {
+                            ["dimensionRange"] = new JsonObject { ["sheetId"] = sheetId, ["dimension"] = "ROWS", ["startIndex"] = rowNumber - 1, ["endIndex"] = rowNumber },
+                        },
+                        ["visibility"] = "PROJECT",
+                    },
+                },
+            };
+            JsonDocument? json;
+            try
+            {
+                json = await _client.SendAsync(HttpMethod.Post, SpreadsheetUrl + ":batchUpdate", new JsonObject { ["requests"] = new JsonArray(request) }, false);
+            }
+            catch (GoogleWorkspaceException e) when (e.Kind == GoogleWorkspaceErrorKind.WriteResultUnknown)
+            {
+                //目印は行の値ではないので、行は何も書いていない (目印が残っても読み書きに影響しない)
+                throw new GoogleWorkspaceException($"{Owner}: could not mark the row of table '{table}' before writing. Nothing was written to the rows. Try again.",
+                    GoogleWorkspaceErrorKind.ServiceUnavailable, e.StatusCode, e.ErrorStatus, e);
+            }
+            using var _ = json;
+            if (json != null && json.RootElement.TryGetProperty("replies", out var replies) && replies.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var reply in replies.EnumerateArray())
+                {
+                    if (reply.TryGetProperty("createDeveloperMetadata", out var created) && created.TryGetProperty("developerMetadata", out var metadata) &&
+                        metadata.TryGetProperty("metadataId", out var id) && id.ValueKind == JsonValueKind.Number && id.TryGetInt64(out var value)) return value;
+                    break;
+                }
+            }
+            throw Unexpected($"the row marker of table '{table}'");
+        }
+
+        /// <summary>目印の付いた行のセルと今の行番号 (values:batchGetByDataFilter・FORMULA。数式のセルは "=" で始まる文字)。目印の行が無ければ null。</summary>
+        internal async Task<(int RowNumber, List<JsonElement> Cells)?> ReadAnchoredRowAsync(string table, long metadataId)
+        {
+            var body = new JsonObject
+            {
+                ["dataFilters"] = new JsonArray(AnchorFilter(metadataId)),
+                ["majorDimension"] = "ROWS",
+                ["valueRenderOption"] = "FORMULA",
+            };
+            //読むだけの要求なので送り直してよい
+            using var json = await _client.SendAsync(HttpMethod.Post, SpreadsheetUrl + "/values:batchGetByDataFilter", body, true) ?? throw Unexpected($"the marked row of table '{table}'");
+            if (!json.RootElement.TryGetProperty("valueRanges", out var ranges) || ranges.ValueKind != JsonValueKind.Array) return null;
+            var matched = ranges.EnumerateArray().Where(e => e.TryGetProperty("valueRange", out _)).ToList();
+            if (matched.Count == 0) return null;
+            if (1 < matched.Count) throw new GoogleWorkspaceException($"{Owner}: the row marker of table '{table}' matched more than one range.", GoogleWorkspaceErrorKind.Conflict);
+            var valueRange = matched[0].GetProperty("valueRange");
+            var rangeText = valueRange.TryGetProperty("range", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() ?? string.Empty : string.Empty;
+            var rowNumber = FirstRowOf(rangeText) ?? throw Unexpected($"the marked row of table '{table}'");
+            var cells = new List<JsonElement>();
+            if (valueRange.TryGetProperty("values", out var values) && values.ValueKind == JsonValueKind.Array)
+            {
+                var rows = values.EnumerateArray().ToList();
+                if (1 < rows.Count) throw new GoogleWorkspaceException($"{Owner}: the row marker of table '{table}' covers more than one row.", GoogleWorkspaceErrorKind.Conflict);
+                if (rows.Count == 1 && rows[0].ValueKind == JsonValueKind.Array) cells.AddRange(rows[0].EnumerateArray().Select(e => e.Clone()));
+            }
+            return (rowNumber, cells);
+        }
+
+        //A1 記法の範囲 ('タブ'!A5:Z5・'タブ'!5:5) の始まりの行番号
+        static int? FirstRowOf(string range)
+        {
+            var separator = range.LastIndexOf('!');
+            var cells = separator < 0 ? range : range[(separator + 1)..];
+            var first = cells.Split(':')[0];
+            var digits = new string(first.SkipWhile(char.IsLetter).ToArray());
+            return digits.Length != 0 && digits.All(char.IsDigit) && int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var row) && 0 < row ? row : null;
+        }
+
+        /// <summary>
+        /// 目印の付いた行に値を書く (values:batchUpdateByDataFilter・RAW)。row は A 列からの値で、null のセルは書かない (Sheets API は null を飛ばす)。
+        /// 行の位置を指すのは目印なので、確かめてから書くまでの間に行が並べ替え・挿入・削除されても、別の行には書かない。書いたセルの数を返す (目印の行が無くなっていれば 0)。
+        /// </summary>
+        internal async Task<int> UpdateAnchoredRowAsync(long metadataId, JsonArray row)
+        {
+            var body = new JsonObject
+            {
+                ["valueInputOption"] = "RAW",
+                ["data"] = new JsonArray(new JsonObject
+                {
+                    ["dataFilter"] = AnchorFilter(metadataId),
+                    ["majorDimension"] = "ROWS",
+                    ["values"] = new JsonArray(row),
+                }),
+            };
+            using var json = await _client.SendAsync(HttpMethod.Post, SpreadsheetUrl + "/values:batchUpdateByDataFilter", body, false);
+            return json != null && json.RootElement.TryGetProperty("totalUpdatedCells", out var cells) && cells.ValueKind == JsonValueKind.Number && cells.TryGetInt32(out var n) ? n : 0;
+        }
+
+        /// <summary>目印を消す (batchUpdate の deleteDeveloperMetadata)。</summary>
+        internal async Task DeleteRowAnchorAsync(long metadataId)
+        {
+            var request = new JsonObject { ["deleteDeveloperMetadata"] = new JsonObject { ["dataFilter"] = AnchorFilter(metadataId) } };
+            using var _ = await _client.SendAsync(HttpMethod.Post, SpreadsheetUrl + ":batchUpdate", new JsonObject { ["requests"] = new JsonArray(request) }, false);
+        }
+
+        /// <summary>目印がまだあるか (developerMetadata/{id}。無ければ 404)。</summary>
+        internal async Task<bool> RowAnchorExistsAsync(long metadataId)
+        {
+            try
+            {
+                using var _ = await _client.SendAsync(HttpMethod.Get, SpreadsheetUrl + "/developerMetadata/" + metadataId.ToString(CultureInfo.InvariantCulture), null, true);
+                return true;
+            }
+            catch (GoogleWorkspaceException e) when (e.Kind == GoogleWorkspaceErrorKind.NotFound)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>行を消す (batchUpdate の deleteDimension。下の行は上にずれる)。</summary>
+        internal async Task DeleteRowAsync(int sheetId, int rowNumber)
+        {
+            var request = new JsonObject
+            {
+                ["deleteDimension"] = new JsonObject
+                {
+                    ["range"] = new JsonObject
+                    {
+                        ["sheetId"] = sheetId,
+                        ["dimension"] = "ROWS",
+                        ["startIndex"] = rowNumber - 1,
+                        ["endIndex"] = rowNumber,
+                    },
+                },
+            };
+            using var _ = await _client.SendAsync(HttpMethod.Post, SpreadsheetUrl + ":batchUpdate", new JsonObject { ["requests"] = new JsonArray(request) }, false);
+        }
+    }
+}

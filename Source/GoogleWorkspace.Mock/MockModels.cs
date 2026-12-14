@@ -1,0 +1,157 @@
+using System.Text.Json.Nodes;
+
+namespace GoogleWorkspace.Mock
+{
+    /// <summary>
+    /// セル 1 つ。Value は計算後の値 (string / decimal / bool。空は null)。Formula があれば数式のセル (値は Value)。Error があればエラーのセル (#DIV/0! など)。
+    /// Format は数値の書式の種類 (DATE / DATE_TIME / TIME / NUMBER / CURRENCY / PERCENT など。Sheets API の numberFormat.type)。
+    /// </summary>
+    public sealed class MockCell
+    {
+        public object? Value { get; set; }
+        public string? Formula { get; set; }
+        public string? Error { get; set; }
+        public string? Format { get; set; }
+
+        public bool IsEmpty => Value == null && Formula == null && Error == null;
+
+        public MockCell Clone() => (MockCell)MemberwiseClone();
+
+        /// <summary>
+        /// mock-data.json のセルの書き方: null・"" = 空 / 文字 / 数値 / 真偽 /
+        /// {"value": 46376, "format": "DATE"} / {"formula": "=E2*2", "value": 30000} / {"error": "#DIV/0!"}。
+        /// </summary>
+        public static MockCell? FromJson(JsonNode? node)
+        {
+            switch (node)
+            {
+                case null:
+                    return null;
+                case JsonObject o:
+                    {
+                        var cell = new MockCell
+                        {
+                            Value = ToValue(o["value"]),
+                            Formula = o["formula"]?.GetValue<string>(),
+                            Error = o["error"]?.GetValue<string>(),
+                            Format = o["format"]?.GetValue<string>(),
+                        };
+                        return cell.IsEmpty ? null : cell;
+                    }
+                default:
+                    {
+                        var value = ToValue(node);
+                        return value == null ? null : new MockCell { Value = value };
+                    }
+            }
+        }
+
+        /// <summary>JSON の値 → セルの値 (文字の "" は空)。</summary>
+        public static object? ToValue(JsonNode? node)
+        {
+            if (node is not JsonValue v) return null;
+            if (v.TryGetValue<string>(out var s)) return s.Length == 0 ? null : s;
+            if (v.TryGetValue<bool>(out var b)) return b;
+            if (v.TryGetValue<decimal>(out var d)) return d;
+            if (v.TryGetValue<double>(out var f)) return (decimal)f;
+            return null;
+        }
+    }
+
+    /// <summary>タブ 1 つ。Rows[0] がシートの 1 行目。</summary>
+    public sealed class MockSheet
+    {
+        public int SheetId { get; set; }
+        public string Title { get; set; } = string.Empty;
+        /// <summary>シートの行数 (gridProperties.rowCount)。行を足すと増え、消すと減る。</summary>
+        public int RowCount { get; set; } = 1000;
+        public List<List<MockCell?>> Rows { get; set; } = new();
+
+        public MockCell? Cell(int row, int column)
+            => 0 < row && row <= Rows.Count && 0 <= column && column < Rows[row - 1].Count ? Rows[row - 1][column] : null;
+
+        public void SetCell(int row, int column, MockCell? cell)
+        {
+            while (Rows.Count < row) Rows.Add(new());
+            var r = Rows[row - 1];
+            while (r.Count <= column) r.Add(null);
+            r[column] = cell;
+            if (RowCount < Rows.Count) RowCount = Rows.Count;
+        }
+
+        public bool IsEmptyRow(int row) => row < 1 || Rows.Count < row || Rows[row - 1].All(e => e == null || e.IsEmpty);
+
+        public MockSheet Clone() => new() { SheetId = SheetId, Title = Title, RowCount = RowCount, Rows = Rows.Select(r => r.Select(c => c?.Clone()).ToList()).ToList() };
+    }
+
+    public sealed class MockSpreadsheet
+    {
+        public string SpreadsheetId { get; set; } = string.Empty;
+        public List<MockSheet> Sheets { get; set; } = new();
+        /// <summary>行に付いた Developer Metadata。写しには入れない。</summary>
+        public List<MockDeveloperMetadata> DeveloperMetadata { get; } = new();
+
+        public MockSpreadsheet Clone() => new() { SpreadsheetId = SpreadsheetId, Sheets = Sheets.Select(e => e.Clone()).ToList() };
+    }
+
+    /// <summary>
+    /// 行に付いた Developer Metadata。行 (<see cref="MockSheet.Rows"/> の要素のリスト) そのものに結び付くので、行の並べ替え・挿入で一緒に動き、行を消すと消える
+    /// (実物の「Metadata は行と一緒に動く・行を消すと消える」の代わり。実物で確かめていない)。
+    /// </summary>
+    public sealed class MockDeveloperMetadata
+    {
+        public long MetadataId { get; init; }
+        public string Key { get; init; } = string.Empty;
+        public string Value { get; init; } = string.Empty;
+        public string Visibility { get; init; } = "DOCUMENT";
+        public MockSheet Sheet { get; init; } = null!;
+        public List<MockCell?> Row { get; init; } = null!;
+
+        /// <summary>今の行番号 (1 始まり)。行が消えていれば null。</summary>
+        public int? RowNumber
+        {
+            get
+            {
+                for (var i = 0; i < Sheet.Rows.Count; i++) if (ReferenceEquals(Sheet.Rows[i], Row)) return i + 1;
+                return null;
+            }
+        }
+    }
+
+    /// <summary>Chat の投稿 1 つ。</summary>
+    public sealed class MockChatMessage
+    {
+        public string Name { get; set; } = string.Empty;
+        public string Space { get; set; } = string.Empty;
+        public string? ClientId { get; set; }
+        public string? RequestId { get; set; }
+        public string Text { get; set; } = string.Empty;
+
+        public JsonObject ToJson()
+        {
+            var o = new JsonObject { ["name"] = Name, ["text"] = Text, ["space"] = new JsonObject { ["name"] = Space } };
+            if (ClientId != null) o["clientAssignedMessageId"] = ClientId;
+            return o;
+        }
+    }
+
+    /// <summary>モックが受けた要求 (確かめる道具)。Path は復号したパス・Query は復号した値 (同じ名前は最後のもの)。</summary>
+    public sealed record MockRequest(string Method, string Path, Dictionary<string, string> Query, string Body);
+
+    /// <summary>
+    /// 仕込む失敗。Method (null は全部) と PathContains (復号したパスに含む文字。null は全部) に合う要求の、Skip 回の後の Count 回に起きる。
+    /// Mode: Status = Status の応答を返す (処理しない) / DropBefore = 処理せずに接続を切る / DropAfter = 処理してから接続を切る (書いたのに応答が届かない)。
+    /// </summary>
+    public sealed class MockFault
+    {
+        public string? Method { get; set; }
+        public string? PathContains { get; set; }
+        public int Status { get; set; } = 503;
+        public string Mode { get; set; } = "Status";
+        public int Count { get; set; } = 1;
+        public int Skip { get; set; }
+        public int? RetryAfterSeconds { get; set; }
+        /// <summary>応答のエラーの文言 (既定は "Injected fault")。</summary>
+        public string? Message { get; set; }
+    }
+}
