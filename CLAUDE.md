@@ -229,3 +229,4 @@ dotnet build-server shutdown
 - Gmail: 作っていない
 - Extras のメンションからの結線: Extras の口の公開待ち (`Docs/TODO.md` の 3)
 - NuGet の公開: していない (`Docs/TODO.md` の 2)
+- 読み出しを BigQuery に任せる設定 (大きい表向け。書き込みは Sheets API のまま): 作っていない (`Docs/TODO.md` の 4)
