@@ -6,6 +6,7 @@
 
 この文書は Claude Code が読んで、担当者と会話しながら進めるためのものです。人が読んで手で進めることもできます。
 作りは Microsoft 365 のコネクター (`Codeer.LowCode.Blazor.Connectors.M365`) の `Docs/TestEnvironment.md` に合わせてあります。
+REQ-01 への公開資料による回答は [05-GoogleWorkspace-REQ-01.md](05-GoogleWorkspace-REQ-01.md)、実測で送る要求は検証キット [GoogleWorkspace-REQ-01.http](GoogleWorkspace-REQ-01.http) です (2026-12-17 に受け取った。どちらも実測は 0 件)。
 
 > **この手順は、まだ一度も通していません (2026-12-16 に書き、12-17 に「会社の既存の Workspace の組織を使う」方針に直した)。** Google の画面の項目名・場所と Google の側の動きは、公開資料とこのリポジトリの文書の読みです。
 > 進めながら、違っていた所をこの文書に直して書き足します。実物で確かめたのは、下の「進み具合」で「済み」になっている所だけです。
@@ -35,6 +36,7 @@
 - 秘密 (サービス アカウントの鍵・アクセス トークン) は、担当者に聞かず、会話に貼らせず、表示しません。鍵のファイルを開きません (読むのは 5 章のスクリプトの中だけ)
 - スプレッドシートの ID・サービス アカウントのメールアドレス・利用者の ID・スペースの ID の実物は、リポジトリのファイル・コミット・ログに書きません。書いてよいのはリポジトリの外の設定ファイル (5 章) だけです
 - 書き込みの要求は、この手順で作った検証用のブックと、テスト用のスペースにだけ送ります
+- REQ-01 の要求は、検証キットの番号で送ります (5 章の `Invoke-GoogleKit`)。キットのファイルは書き換えません (実物の ID は 5 章のファイルに置く)
 - 管理者の権限が要る操作は、担当者が会社の管理者に頼みます。Claude Code は、頼む内容 (何を・なぜ・どの範囲で・いつ戻すか) を文にして渡します。組織の設定を広げる回避の方法を勧めません
 - この手順で分かった Google の挙動 (前提と違った所) は、担当者に伝えてから [CLAUDE.md](../CLAUDE.md) の「確認済み・未確認・未実装」と [TODO.md](TODO.md) に REQ-01 の番号で反映します。
   コードを直すときは、コード・モック・文書の 3 か所を揃えます (CLAUDE.md の決め)
@@ -43,7 +45,7 @@
 
 | できること | 内容 | いつ |
 |---|---|---|
-| REQ-01 の実測 | REQ-01 の項目の要求を 1 つずつ送り、公開資料の読みで置いた前提を実物で確かめる | 3 章が済んだら (Sheets)。Chat は 4 章の後 |
+| REQ-01 の実測 | 検証キットの要求を 1 つずつ送り、公開資料の読みで置いた前提を実物で確かめる | 3 章が済んだら (Sheets)。Chat は 4 章の後 |
 | 実物を相手にしたテスト (`Live/`) | 環境変数 (5 章) があれば、Live 用のブックに行を入れて読み書きを確かめ、最後に消す。無い環境では飛ばされる | 3 章が済んだら |
 | Example の実物接続 | サンプルのアプリを実物のブックにつないで、画面で動かす ([Example.md](Example.md)) | `Live/` の後 |
 
@@ -108,12 +110,12 @@ Sheets と Chat を、**会社で使っている Google Workspace の組織**の
 | 作るもの (名前の例) | 使い道 |
 |---|---|
 | サービス アカウント `clb-sheets-test` | コネクター・`Live/` のテスト・REQ-01 の実測。プロジェクトのロールは付けない。ブックを編集者で共有する |
-| ブック `ClbReq01` (実測用) | REQ-01 の「実測用のスプレッドシート」のとおりに、**画面で**値を入れる。コネクターではつながない (見出しの無い列・エラーのセルがあり、コネクターは例外にする) |
+| ブック `ClbReq01` (実測用) | REQ-01 の「実測用のスプレッドシート」のとおりに、**画面で**値を入れる。検証キットの `@book`。タブは `Projects`・`Requests`・`Lab`。コネクターではつながない (見出しの無い列・エラーのセルがあり、コネクターは例外にする) |
 | ブック `ClbLive` (Live 用) | モック (`mock-data.json`) と同じ見出しのタブ 2 つ。`Live/` のテストと Example の相手 |
 
 - 実測用と Live 用を分けるのは、画面で入れた値の基準を、テストの書き込みで崩さないためです
-- 行を変える実測 (追記の位置・目印) は、実測用のタブを**複製した使い捨てのタブ**で行います。元のタブは変えません
-- 読み取りだけの共有・別のサービス アカウント・共有していないブックは、その項目を確かめるときに足します (3.9)
+- 行を変える実測 (追記の位置・目印) は、検証専用の空のタブ **`Lab`** で行います (検証キットの決め)。`Projects` は読むだけ、`Requests` には `clb-live-` で始まる行を足して最後に消します
+- 5,000 行のタブ `Load`・ブックのコピー・読み取りだけの共有・別のサービス アカウント・共有していないブックは、その項目を確かめるときに足します (3.9)
 
 ### 3.1 リポジトリの状態を確かめる
 
@@ -182,11 +184,11 @@ Google Cloud の側 (組織のポリシー) は、Workspace の管理者の役�
 - **担当者が画面でやること**:
   1. Google スプレッドシートで、空のブックを 2 つ、新しく作る (`ClbReq01`・`ClbLive`。担当者のマイドライブに置く。業務のブックを使わない・業務のデータを入れない)
   2. それぞれ、ファイル > 設定 で、言語と地域を 日本、タイムゾーンを (GMT+09:00) 東京 にする (REQ-01 の「実測用のスプレッドシート」)
-  3. それぞれ、**最初からあるタブの名前を `Projects` に変え** (作り直さない。タブの ID が 0 のタブを残すため。REQ-01 の 2)、タブを 1 つ足して `Requests` にする
+  3. それぞれ、**最初からあるタブの名前を `Projects` に変え** (作り直さない。タブの ID が 0 のタブを残すため。REQ-01 の 2)、タブを 1 つ足して `Requests` にする。`ClbReq01` には、空のタブ `Lab` も足す (何も入れない)
   4. それぞれ、共有 から、サービス アカウントのメールアドレスを **編集者** で足す (通知のメールは送らなくてよい)
   5. ブックの ID (URL の `/d/` と `/edit` の間) と、タブの ID (タブを開いたときの URL の `#gid=` の後の数字) を控える。**ブックの ID とタブの ID を取り違えない**
 - **Claude Code がやること**: 担当者から聞いた ID を、5 章のファイルの `Req01SpreadsheetId`・`Req01Sheets`・`LiveSpreadsheetId`・`LiveSheets` に書く
-- **確かめ方**: 2 つのブックで、タブの一覧が 200 で返り、`timeZone` が `Asia/Tokyo`、タブが 2 つあること。この要求は REQ-01 の 1・2 の実測を兼ねます (タブの ID が 0 のタブで `sheetId` が省かれるかを見る)
+- **確かめ方**: 2 つのブックで、タブの一覧が 200 で返り、`timeZone` が `Asia/Tokyo`、タブが揃っていること (`ClbReq01` は 3 つ、`ClbLive` は 2 つ)。この要求は REQ-01 の 1・2 の実測を兼ねます (タブの ID が 0 のタブで `sheetId` が省かれるかを見る)
 
   ```powershell
   . "$HOME\.clb-google-test\GoogleTest.ps1"; Invoke-GoogleApi SheetsRead GET "v4/spreadsheets/$($GoogleTest.Req01SpreadsheetId)?fields=spreadsheetId,properties(timeZone),sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)))"
@@ -243,7 +245,12 @@ REQ-01 の「実測用のスプレッドシート」のとおりに作ります�
 
 #### `Requests`
 
-1 行目に見出し `OperationId`・`ProjectId`・`Title`・`Status`・`Amount`・`RequestDate`、データは 3.7 の `Requests` と同じ 2 行。追記 (REQ-01 の C) の相手です。
+1 行目に見出し `OperationId`・`ProjectId`・`Title`・`Status`・`Amount`・`RequestDate`、データは 3.7 の `Requests` と同じ 2 行。追記の 1 件目 (検証キットの `C19a`) の相手です。足した行は最後に消します (`Z05`・`Z06`)。
+
+#### `Lab`
+
+何も入れません。行を変える実測 (追記の位置・目印・保護と入力規則) の相手です。
+初期の状態は、検証キットの要求が作ります (`Z01` で空にする・`Z02` で見出しと 2 行を置く)。キットの「画面で:」の操作は、その要求の直前に担当者が行います。
 
 ### 3.7 Live 用のタブ (`ClbLive`)
 
@@ -302,9 +309,12 @@ REQ-01 の「実測用のスプレッドシート」のとおりに作ります�
 | 閲覧者で共有したブック (か、別のサービス アカウント) | 読めて書けないこと・書き込みを断る応答 | 6・38 |
 | 同じプロジェクトの別のサービス アカウント | `visibility: PROJECT` の目印が見えるか | 27・70 |
 | 保護した範囲・入力規則のある列 | 書き込みの応答 | 38 |
-| 5,000 行 × 20 列のタブ | 応答の大きさと時間 | 17・64 |
+| タブ `Load` (A1:T5000 に固定の値。A 列は `clb-live-00001` から。数式を入れない) | 応答の大きさと時間。値は Claude Code が API で入れる (キットに入れる要求が無いので `Invoke-GoogleApi` で送る) | 17・64 |
+| ブックのコピー (ファイル > コピーを作成 で作り、サービス アカウントに編集者で共有する。キットの `@copyBook`) | 画面の設定を変える実測 (タイムゾーン・非表示・フィルター・タブの改名と作り直し)。`Projects` の L2 に `=ARRAYFORMULA(D2:D7*2)`、M2 に書式を付けずに入れた日付、N2 に `25%`、ほかの種類のエラーになる数式、タブ `O'Brien !東京🦌` を足す | 3・5・13〜16・62 |
+| ゴミ箱に入れるブック・存在しない ID | 応答 (403 か 404 か) | 6 |
 
 組織の設定を切り替えないと確かめられない項目 (組織の外への共有を禁じたときの応答など。REQ-01 の 45) は、会社の組織では確かめません。「確認できず」として、理由と一緒に記録します。
+足したものの ID は、5 章のファイルの `Kit` (キットの変数 `copyBook`・`unsharedBook` など) に書きます。
 
 ## 4. 構築の手順 (Chat)
 
@@ -336,7 +346,7 @@ Chat の `Live/` のテストは、流すたびにテスト用のスペースへ
 |---|---|---|
 | `GoogleTest.ps1` | ブックの ID・タブの ID・スペースと利用者の ID・鍵のファイルのパス。Claude Code が書き込んでよいのはこのファイル | |
 | `keys\sheets.json`・`keys\chat.json` | サービス アカウントの JSON の鍵。担当者が置く。**Claude Code は開かない** | ○ |
-| `REQ-01\` | 実測の生の記録 (要求と応答) | (ID が入る) |
+| `REQ-01\` | 実測の生の記録 (要求と応答。`Invoke-GoogleKit` が 1 件ずつ書く。トークンは伏せてある) | (ID が入る) |
 
 Microsoft 365 のときとの違い: 秘密は鍵のファイルにあり、PowerShell のセッションに入力する値がありません。
 このため、Claude Code はコマンドごとに `GoogleTest.ps1` を読み込めば足り、環境変数を受け継ぐために CLI から起動し直す必要は無い見込みです (デスクトップ アプリの会話でも同じ。まだ試していません)。
@@ -356,7 +366,8 @@ Microsoft 365 のときとの違い: 秘密は鍵のファイルにあり、Powe
 ### ひな形 (`$HOME\.clb-google-test\GoogleTest.ps1`)
 
 `<...>` を埋めます。分かった順に埋めればよく、まだ分からない値は `<...>` のままで構いません。
-トークンを取る所と要求を送る所は、このリポジトリのモックを相手に動かして確かめてあります (2026-12-16。JWT の署名は公開鍵で検証)。実物の Google では、まだ動かしていません。
+トークンを取る所と要求を送る所は、このリポジトリのモックを相手に動かして確かめてあります (2026-12-16。JWT の署名は公開鍵で検証)。検証キットの要求を番号で送る所 (`Invoke-GoogleKit`) も、モックを相手に 14 個の要求で確かめました (2026-12-17。トークンが表示と記録に出ないこと・用意していない条件の要求を断ることも)。
+実物の Google では、まだ動かしていません。
 
 ```powershell
 # リポジトリの外に置く。鍵の中身はこのファイルに書かない (鍵は keys フォルダの JSON のファイル。Claude Code は開かない)
@@ -364,7 +375,7 @@ $GoogleTest = @{
     SheetsKeyFile      = "$HOME\.clb-google-test\keys\sheets.json"
     ChatKeyFile        = "$HOME\.clb-google-test\keys\chat.json"
     Req01SpreadsheetId = '<実測用のブックの ID>'
-    Req01Sheets        = '<Projects:タブの ID,Requests:タブの ID>'
+    Req01Sheets        = '<Projects:タブの ID,Requests:タブの ID,Lab:タブの ID>'
     LiveSpreadsheetId  = '<Live 用のブックの ID>'
     LiveSheets         = '<Projects:タブの ID:ProjectId,Requests:タブの ID:OperationId>'
     ChatSpace          = '<spaces/...>'
@@ -372,11 +383,32 @@ $GoogleTest = @{
     TokenUrl           = 'https://oauth2.googleapis.com/token'
     SheetsUrl          = 'https://sheets.googleapis.com/'
     ChatUrl            = 'https://chat.googleapis.com/'
+    KitFile            = '<リポジトリのフォルダ>\Docs\GoogleWorkspace-REQ-01.http'
+    RecordFolder       = "$HOME\.clb-google-test\REQ-01"
 }
 # 実測用のタブの ID を名前で引けるようにする (例 $GoogleTest.Req01SheetIds.Projects)
 $GoogleTest.Req01SheetIds = @{}
 & { foreach ($pair in $GoogleTest.Req01Sheets.Split(',')) { $name, $id = $pair.Split(':'); if ($id) { $GoogleTest.Req01SheetIds[$name] = $id } } }
 
+# 検証キット (Docs/GoogleWorkspace-REQ-01.http) の変数に入れる実物の値。キットのファイルは書き換えない (リポジトリに実物の ID を入れないため)。
+# 空の項目と <...> のままの項目は、キットの先頭の定義 (REPLACE-…) のままになり、その変数を使う要求は送られない
+$GoogleTest.Kit = @{
+    sheets       = $GoogleTest.SheetsUrl.TrimEnd('/') + '/v4/spreadsheets'
+    chat         = $GoogleTest.ChatUrl.TrimEnd('/') + '/v1'
+    tokenUrl     = $GoogleTest.TokenUrl
+    book         = $GoogleTest.Req01SpreadsheetId
+    projectsId   = $GoogleTest.Req01SheetIds.Projects
+    requestsId   = $GoogleTest.Req01SheetIds.Requests
+    testId       = $GoogleTest.Req01SheetIds.Lab
+    loadId       = $GoogleTest.Req01SheetIds.Load
+    user         = $GoogleTest.ChatUser
+    teamSpace    = $GoogleTest.ChatSpace -replace '^spaces/', ''
+    # 用意したときに入れる (3.9・4 章): copyBook・unsharedBook・missingBook・trashedBook・space (DM。spaces/ を除く)・userNoDm など
+    copyBook     = ''
+    unsharedBook = ''
+    space        = ''
+    userNoDm     = ''
+}
 # Live/ のテストと Example が読む環境変数を、この PowerShell のプロセスにだけ入れる (値は表示しない)。
 # -AllowWrite で行の追加・更新・削除のテスト、-AllowSend で Chat への投稿のテストも動く
 function Set-GoogleTestEnvironment([switch]$AllowWrite, [switch]$AllowSend) {
@@ -441,39 +473,205 @@ function Invoke-GoogleApi([ValidateSet('SheetsRead', 'Sheets', 'Chat')][string]$
     if ($ShowHeaders) { foreach ($h in $r.Headers.GetEnumerator()) { "$($h.Key): $($h.Value -join ', ')" } }
     $r.Content
 }
+
+# 検証キットの要求を 1 つ、番号で送る (例 Invoke-GoogleKit H61a)。変数は、キットの先頭の定義 → $GoogleTest.Kit → -Set の順に上書きする
+# (例 -Set @{ r = 5; start = 4; end = 5; mid = 123 })。トークンは鍵から作り、表示しない。
+# 要求と応答の記録 (トークンは伏せる) を RecordFolder に残す。-Preview は、送らずに要求を表示する (トークンも取らない)
+function Invoke-GoogleKit([Parameter(Mandatory)][string]$Id, [hashtable]$Set = @{}, [switch]$Preview, [switch]$ShowHeaders) {
+    $lines = [IO.File]::ReadAllLines($GoogleTest.KitFile)
+    $vars = @{}
+    foreach ($line in $lines) { if ($line -match '^@(\w+)\s*=\s*(.*)$') { $vars[$Matches[1]] = $Matches[2].Trim() } }
+    foreach ($k in $GoogleTest.Kit.Keys) { $v = "$($GoogleTest.Kit[$k])"; if ($v -and $v -notmatch '^<.*>$') { $vars[$k] = $v } }
+    foreach ($k in $Set.Keys) { $vars[$k] = "$($Set[$k])" }
+
+    # 番号の要求を取り出す (次の ### まで。コメントの行は除く)
+    $at = -1
+    for ($i = 0; $i -lt $lines.Length; $i++) { if ($lines[$i] -match ('^###\s+' + [regex]::Escape($Id) + '(\s|$)')) { $at = $i; break } }
+    if ($at -lt 0) { throw "検証キットに $Id がありません。" }
+    $block = [Collections.Generic.List[string]]::new()
+    for ($i = $at + 1; $i -lt $lines.Length -and $lines[$i] -notmatch '^###'; $i++) {
+        if ($lines[$i] -notmatch '^\s*(#|//)' -and $lines[$i] -notmatch '^@\w+\s*=') { $block.Add($lines[$i]) }
+    }
+    while ($block.Count -gt 0 -and -not $block[0].Trim()) { $block.RemoveAt(0) }
+    while ($block.Count -gt 0 -and -not $block[$block.Count - 1].Trim()) { $block.RemoveAt($block.Count - 1) }
+    if ($block.Count -eq 0) { throw "$Id に要求がありません。" }
+
+    # 変数を入れる。{{$processEnv ...}} はトークンで、鍵から作る (用意していない条件のものは環境変数から)
+    $secrets = [Collections.Generic.List[string]]::new()
+    $text = $block -join "`n"
+    for ($n = 0; $n -lt 10 -and $text.Contains('{{'); $n++) {
+        $text = [regex]::Replace($text, '\{\{\s*(\$?\w+)(?:\s+(\w+))?\s*\}\}', {
+                param($m)
+                $name = $m.Groups[1].Value
+                if ($name -eq '$guid') { return [guid]::NewGuid().ToString() }
+                if ($name -eq '$processEnv') {
+                    $envName = $m.Groups[2].Value
+                    if ($Preview) { return "<$envName>" }
+                    $value = switch ($envName) {
+                        'CLB_GOOGLE_SHEETS_TOKEN' { Get-GoogleToken Sheets }
+                        'CLB_GOOGLE_SHEETS_READONLY_TOKEN' { Get-GoogleToken SheetsRead }
+                        'CLB_GOOGLE_CHAT_TOKEN' { Get-GoogleToken Chat }
+                        'CLB_GOOGLE_ASSERTION_JWT' { New-GoogleAssertion Sheets }
+                        default { [Environment]::GetEnvironmentVariable($envName) }
+                    }
+                    if (-not $value) { throw "$envName の条件は用意していません (この要求は送りません)。" }
+                    $secrets.Add($value)
+                    return $value
+                }
+                if (-not $vars.ContainsKey($name)) { throw "検証キットの変数 $name がありません。" }
+                return $vars[$name]
+            })
+    }
+    if ($text -match 'REPLACE-[A-Z0-9-]+') { throw "変数がまだ入っていません: $($Matches[0])。GoogleTest.ps1 の Kit に足すか、-Set で渡してください。" }
+
+    $parts = $text -split "`n"
+    $method, $url = $parts[0].Trim() -split '\s+', 2
+    $headers = [ordered]@{}
+    $i = 1
+    for (; $i -lt $parts.Length -and $parts[$i].Trim(); $i++) { $name, $value = $parts[$i] -split ':\s*', 2; $headers[$name.Trim()] = "$value".Trim() }
+    $body = if ($i -lt $parts.Length - 1) { ($parts[($i + 1)..($parts.Length - 1)] -join "`n").Trim() } else { '' }
+
+    $mask = {
+        param([string]$t)
+        foreach ($s in $secrets) { $t = $t.Replace($s, '<伏せた>') }
+        [regex]::Replace($t, '("(?:access_token|id_token|refresh_token)"\s*:\s*")[^"]+', '$1<伏せた>')
+    }
+    $requestText = (@("$method $url") + @($headers.Keys | ForEach-Object { "${_}: $($headers[$_])" }) + @('', $body)) -join "`n"
+    if ($Preview) { return (& $mask $requestText) }
+
+    # コネクターと同じく、リダイレクトに従わない・Cookie を使わない
+    $handler = [Net.Http.HttpClientHandler]::new()
+    $handler.AllowAutoRedirect = $false
+    $handler.UseCookies = $false
+    $client = [Net.Http.HttpClient]::new($handler)
+    try {
+        $request = [Net.Http.HttpRequestMessage]::new([Net.Http.HttpMethod]::new($method), $url)
+        foreach ($name in $headers.Keys) { if ($name -ne 'Content-Type') { [void]$request.Headers.TryAddWithoutValidation($name, $headers[$name]) } }
+        if ($body) {
+            $request.Content = [Net.Http.ByteArrayContent]::new([Text.Encoding]::UTF8.GetBytes($body))
+            $contentType = if ($headers.Contains('Content-Type')) { $headers['Content-Type'] } else { 'application/json' }
+            [void]$request.Content.Headers.TryAddWithoutValidation('Content-Type', $contentType)
+        }
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        $response = $client.SendAsync($request).GetAwaiter().GetResult()
+        $bytes = $response.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult()
+        $watch.Stop()
+        $status = "HTTP $([int]$response.StatusCode)"
+        $responseHeaders = @(
+            foreach ($h in $response.Headers) { "$($h.Key): $($h.Value -join ', ')" }
+            foreach ($h in $response.Content.Headers) { "$($h.Key): $($h.Value -join ', ')" }
+        )
+    }
+    finally { $client.Dispose() }
+    $responseBody = & $mask ([Text.Encoding]::UTF8.GetString($bytes))
+
+    $stamp = [DateTimeOffset]::Now
+    New-Item -ItemType Directory -Force $GoogleTest.RecordFolder | Out-Null
+    $file = Join-Path $GoogleTest.RecordFolder "$Id-$($stamp.ToString('yyyyMMdd-HHmmss-fff')).txt"
+    $record = @("要求 $Id / $($stamp.ToString('yyyy-MM-dd HH:mm:ss.fff zzz'))", '', (& $mask $requestText), '', $status) + $responseHeaders +
+        @('', $responseBody, '', "経過 $($watch.ElapsedMilliseconds) ms / 応答 $($bytes.Length) バイト")
+    [IO.File]::WriteAllLines($file, $record)
+
+    $status
+    if ($ShowHeaders) { $responseHeaders }
+    $responseBody
+    "(経過 $($watch.ElapsedMilliseconds) ms・$($bytes.Length) バイト・記録 $(Split-Path $file -Leaf))"
+}
+
+# 担当者が VS Code の REST Client でキットを送るとき用。トークンを、この PowerShell のプロセスの環境変数にだけ入れる (表示しない)。
+# この後、同じ PowerShell から code を起動する。有効なのは 1 時間ほど
+function Set-GoogleKitTokens([switch]$Chat) {
+    $env:CLB_GOOGLE_SHEETS_TOKEN = Get-GoogleToken Sheets
+    $env:CLB_GOOGLE_SHEETS_READONLY_TOKEN = Get-GoogleToken SheetsRead
+    $env:CLB_GOOGLE_ASSERTION_JWT = New-GoogleAssertion Sheets
+    if ($Chat) { $env:CLB_GOOGLE_CHAT_TOKEN = Get-GoogleToken Chat }
+    Write-Host '設定しました (値は表示しません)。'
+}
 ```
 
 使い方:
 
 - Claude Code のコマンドは毎回新しいシェルで動くので、使うたびに `. "$HOME\.clb-google-test\GoogleTest.ps1"` で読み込みます。`Live/` のテストを流すときは、同じコマンドの中で `Set-GoogleTestEnvironment` を呼びます
-- `Invoke-GoogleApi` の `As` は、`SheetsRead` (読み取りのスコープ)・`Sheets` (読み書きのスコープ)・`Chat` です。読むだけの要求は `SheetsRead` で送ります (読み取りのスコープで通るかも実測の対象。REQ-01 の 35・65)
+- REQ-01 の要求は、検証キットの番号で送ります。先に `-Preview` で送る要求を見ます
+
+  ```powershell
+  . "$HOME\.clb-google-test\GoogleTest.ps1"; Invoke-GoogleKit H61a -Preview
+  ```
+
+  ```powershell
+  . "$HOME\.clb-google-test\GoogleTest.ps1"; Invoke-GoogleKit H66a -Set @{ r = 5; start = 4; end = 5 }
+  ```
+
+  - 変数は、キットの先頭の定義 → `GoogleTest.ps1` の `Kit` → `-Set` の順に上書きされます。前の応答で決まる値 (`mid`・`r`・`start`・`end`) は `-Set` で渡します
+  - `REPLACE-…` のままの変数を使う要求と、用意していないトークンを使う要求は、送らずに断ります
+  - 1 件ごとに、要求と応答の記録が `REQ-01` のフォルダにできます (`Authorization`・JWT・`access_token` は伏せてあります。ID は入ります)
+  - リダイレクトには従いません (コネクターと同じ)
+- キットに無い要求 (`Load` に値を入れる・確かめ方の要求) は `Invoke-GoogleApi` で送ります。`As` は、`SheetsRead` (読み取りのスコープ)・`Sheets` (読み書きのスコープ)・`Chat` です
 - 範囲 (`'Projects'!A1:F10` など) は `[Uri]::EscapeDataString(...)` で包んでから URL に入れます
 - PowerShell の二重引用符の中の `$` は変数として読まれます。JSON の本文は、ハッシュテーブルを `ConvertTo-Json -Depth 10` で作ると安全です
-- `Invoke-GoogleApi` の応答の本文には ID が入ります。会話で見るのは構いませんが、リポジトリのファイルには貼りません (6 章)
+- 応答の本文には ID が入ります。会話で見るのは構いませんが、リポジトリのファイルには貼りません (6 章)
+- 05 の 4.3 の `gcloud` で署名する方法は使いません。コネクターと同じ JWT (`kid` なし) にならず、`Live/` のテストとコネクターには鍵のファイルが要るためです
 
 ## 6. 最初に確かめること
 
-想定と違うと作りが変わるものから確かめます。行を変える要求は、実測用のタブを複製した使い捨てのタブに送ります。
+実測で送る要求は、検証キット [GoogleWorkspace-REQ-01.http](GoogleWorkspace-REQ-01.http) にまとまっています (要求 166 個。番号は「章の文字 + REQ-01 の番号 + 枝番」。`Z` で始まるものは準備と片付け)。
 
-| 順 | 確かめること | REQ-01 | 相手 |
+- 項目ごとの公開資料の読みと、何を見れば決着するかは [05-GoogleWorkspace-REQ-01.md](05-GoogleWorkspace-REQ-01.md) (6 章の表)
+- コードに照らした所見と、違っていたときに変わる所は [REQ-01-PreparationReply.md](REQ-01-PreparationReply.md) (4 章)
+- **回答もキットも、実測は 0 件です。** キットの要求は実物に送ったことがなく、書式の誤りが残っているかもしれません。最初の数個で確かめます
+- 05 の 4 章 (実測の準備) は、個人の Google アカウントと `gcloud` での署名を前提にしています。環境とトークンの取り方は、この文書の方を使います (会社の組織・鍵のファイル)。実測の順と証跡の書式は、05 の 4.4 を使います
+
+### 送り方
+
+Claude Code が、キットの番号で 1 つずつ送ります (5 章の `Invoke-GoogleKit`)。キットの「画面で:」の行は、その要求の直前に担当者が画面で行う操作です。
+
+1. `-Preview` で、送る要求を見る (変数が入っているか・相手が `Lab` か)
+2. 「画面で:」があれば、担当者に操作を頼む
+3. 送る。応答の値 (`metadataId`・行番号) を次の要求の `-Set` に渡す
+4. 応答を、キットの「見る:」「前提:」の行と比べて、担当者に伝える
+
+**キットのファイルの `REPLACE-…` は書き換えません** (実物の ID がリポジトリに入るため)。値は 5 章のファイルの `Kit` に置きます。
+担当者が VS Code の REST Client で送る場合は、キットをリポジトリの外 (`$HOME\.clb-google-test\`) に写してから `REPLACE-…` を書き換え、`Set-GoogleKitTokens` を実行した PowerShell から `code` を起動します。
+
+### 順
+
+想定と違うと作りが変わるものから確かめます。行を変える要求の相手は、タブ `Lab` と、`Requests` の `clb-live-` で始まる行だけです。
+
+| 順 | 確かめること | REQ-01 | キットの要求 |
 |---|---|---|---|
-| 1 | タブの一覧の形・タブの ID が 0 のときの `sheetId` | 1・2 | 3.5 の確かめ方 |
-| 2 | グリッドの読み出しの形 (`startRow`・`startColumn`・空の行・末尾の空のセル・`errorValue`・日付と真偽の入り方) | 61〜63・65 | `ClbReq01` の `Projects` |
-| 3 | 列の型の推定に使う `numberFormat.type`・数式の見え方 | 13・14 | 同上 |
-| 4 | 目印を付ける・読む・書く・外す (応答の形・`null` で列を飛ばせるか・0 件のとき) | 66〜68・71・29・30 | 使い捨てのタブ |
-| 5 | 目印が行と一緒に動くか (担当者が画面で行を挿入・並べ替え・削除し、その前後に目印を引く) | 28・69 | 使い捨てのタブ |
-| 6 | 追記の位置と `updatedRows`・`RAW` の保存のされ方 | 19・20・22 | 使い捨てのタブ |
-| 7 | `Live/` の書き込みのテスト (`-AllowWrite`) | | `ClbLive` |
-| 8 | エラーの応答の形・認証の失敗の形 | 6・41・42・56 | 3.9 で足したもの |
-| 9 | Chat (DM・`requestId`・`messageId`) | 46・49・50 | 4 章の後 |
+| 1 | タブの一覧の形・タブの ID が 0 のときの `sheetId` | 1・2 | `A01a`・`A01b`・`A02a` |
+| 2 | グリッドの読み出しの形 (`startRow`・`startColumn`・空の行・末尾の空のセル・`errorValue`・日付と真偽の入り方) | 61〜63 | `H61a`〜`H61e`・`H62a`・`H63a` |
+| 3 | 列の型の推定に使う `numberFormat.type`・数式の見え方 | 13・14 | `H61b`・`B13a`・`B13b` (`B13c`・`B14a` はコピーの後) |
+| 4 | 書かない列を `null` で飛ばせるか (**書き込みの最初に見る。更新の作り全体が乗っている**) | 29・71 | `Z01` → `D29a` → `H66a` → `H71b` → `D29b` → `H71b` → `D29c` |
+| 5 | 目印に合う行が無いときの応答 (エラーか・0 件か) | 30・67 | `H67a` (2 回) → `D30a` → `H68a` |
+| 6 | 行を消した後に、目印を読んだときの応答 (404 か) | 69 | `H66a` → `H69a` → `H68b` → `Z04` → `H69a` → `H69b` |
+| 7 | 目印の行を読んだ応答の `range` の形・位置を数値で読めるか | 66・68 | `H66a`・`H66b`・`H68a`・`H68b` |
+| 8 | 目印が行と一緒に動くか (行の挿入・削除・並べ替え・フィルター・切り取りと貼り付けなど。操作 1 つごとに目印を付け直す) | 28 | `D28a`〜`D28w` |
+| 9 | 追記の位置と `updatedRows`・`RAW` の保存のされ方 | 19・20・22 | `C19a`・`C19b`・`Z02` → `C20a`〜`C20e`・`C22a` |
+| 10 | `Live/` の書き込みのテスト (`Set-GoogleTestEnvironment -AllowWrite`) | | (相手は `ClbLive`) |
+| 11 | エラーの応答の形・認証の失敗の形 | 6・40〜42・56 | `A06a`〜`A06c`・`E40a`・`E41a`〜`E41f`・`E42a`・`E42b`・`G56a`・`G56b` |
+| 12 | Chat (設定・DM・`requestId`・`messageId`) | 55・46・49・50 | `F55a`・`F46a`〜`F46c`・`F49a`〜`F49c`・`F50a`〜`F50f` |
 
-ほかの項目は、その後に番号の順で確かめます。Example を実物につないで画面で確かめるのは、7 の後です ([Example.md](Example.md))。
+- 4〜7 は、要求を数回送るだけで決まり、違っていたときの直しが大きい所です (REQ-01-PreparationReply.md の 5 章の順)
+- 表の「キットの要求」の並びは、キットのコメントの読みです。送る前に、その要求のコメント (前の要求で決まる変数) を読み直します
+- ほかの項目は、その後に 05 の 6 章の表の順で確かめます。Example を実物につないで画面で確かめるのは、10 の後です ([Example.md](Example.md))
+- 最後に、キットの片付け (`Z05`・`Z06` で `Requests` の使い捨ての行を消す・`Z01` で `Lab` を空にする・`H73d` で目印を消す) を送ります
 
-実測で送る要求をまとめた検証キットは、まだありません (用意を [REQ-01-PreparationRequest.md](REQ-01-PreparationRequest.md) で頼んでいる)。届くまでは、REQ-01 の各項目の要求を Claude Code が `Invoke-GoogleApi` で送ります。
+### 会社の組織では送らない要求
+
+用意していない条件の要求は、`Invoke-GoogleKit` が送る前に断ります (変数かトークンが入っていないため)。「確認できず」として、理由と一緒に記録します。
+
+| キットの要求 | 送らない理由 |
+|---|---|
+| `E44b`・`E45a` | 組織のポリシー・共有の設定を切り替えないと作れない条件 |
+| `F46d` | ほかの組織の利用者・アプリをブロックした利用者が要る |
+| `E41c`・`E41d` | 検証用のサービス アカウントを無効にする・鍵を消す操作が要る (検証の最後に、片付けと合わせてなら送れる) |
+| `F52a`〜`F52e` のうち、アプリのいないスペース・外したスペース | テスト用に新しく作ったスペースでだけ行う (業務のスペースを使わない) |
+| `G60a`・`G60b`・`D39a` | 管理者の承認の要るスコープ・Drive API が要る (任意) |
 
 ### 記録
 
-- 1 件ごとに、REQ-01 の番号・日付・「実測」の別・要求 (メソッド・URL・本文)・応答 (ステータス・本文) を記録します。生の応答はリポジトリの外 (`$HOME\.clb-google-test\REQ-01\`) に置きます
+- 1 件ごとに、REQ-01 の番号・日付・「実測」の別・要求 (メソッド・URL・本文)・応答 (ステータス・本文) を記録します。生の応答はリポジトリの外 (`$HOME\.clb-google-test\REQ-01\`) に置きます (`Invoke-GoogleKit` が書く記録。画面で行った操作と判定は、担当者と確かめて書き足す。書式は 05 の 4.4)
 - リポジトリの文書に貼るときは、ID・名前を伏せます (REQ-01 の「回答の形」の置き換え: `<spreadsheet-id>`・`users/000000000000000000001`・`example.com` など)。同じ値には同じ伏せ字を当てます。`Authorization` ヘッダー・トークン・鍵は書きません
 - 記録は「実物で確かめたこと」「公開資料で前提どおりと分かったこと」「まだ見ていないこと」を分けて書きます
 - 前提と違った所は、担当者に伝えてから CLAUDE.md と TODO.md に番号で反映し、コード・モック・文書を直す作業に移ります
@@ -506,6 +704,7 @@ function Invoke-GoogleApi([ValidateSet('SheetsRead', 'Sheets', 'Chat')][string]$
 - ブックの ID (URL の `/d/` の後) と、タブの ID (`#gid=` の後) は別の値です。接続文字列の `Sheets` に書くのはタブの ID です
 - 書式なしテキストにする前に入れた `000031` は、数値の 31 になります。入れ直すときは、書式を付けてから入れます
 - タブを消して作り直すと、タブの ID が変わります (REQ-01 の 3)。5 章のファイルの ID を直します
+- 検証キットの `REPLACE-…` を、リポジトリの中のファイルで書き換えません。書き換えたまま置くと、実物の ID がコミットに入ります (値は 5 章のファイルの `Kit` に置く)
 - 実測用の `Projects` は、コネクターでは読めません (見出しの無い列に値がある・エラーのセルがある)。コネクターでつなぐのは Live 用のブックです
 
 ### Chat

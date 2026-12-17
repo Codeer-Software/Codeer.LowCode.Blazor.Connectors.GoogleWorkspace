@@ -1,0 +1,1323 @@
+# Google Sheets API v4 / Google Chat API v1　REQ-01 の検証キット (VS Code の REST Client 用)
+#
+# - 要求は 1 つずつ「Send Request」で送る。上から続けて流さない
+# - 番号は 05-GoogleWorkspace-REQ-01.md の「決着」の行・6 章の表と同じ (章の文字 + 依頼書 04 の番号 + 枝番)。Z で始まるものは準備と片付けの補助
+# - このファイルを作った時点では、どの要求も実物の Google に送っていない (書式の誤りが残っているかもしれない)
+# - トークン・鍵・実物の ID をこのファイルに書いて保存しない。トークンは環境変数から読む (取り方は 05 の 4.3)。
+#   下の REPLACE-… は手元でだけ置き換え、置き換えたものをコミットしない
+# - 行を変える要求の相手は、使い捨ての行 (A 列が clb-live- で始まる行) と、検証専用のタブ Lab・Load だけ。
+#   Projects の元の行は読むだけ。Requests には clb-live- の行を足して、最後に消す
+# - 「# 画面で:」は、次の要求を送る前に Google スプレッドシートの画面で行う操作
+# - 「# 見る:」は、応答のどこを記録するか。「# 前提:」は、コードがいま置いている前提 (違えば直す所)
+#
+# 準備するもの (05 の 4.2)
+#   検証用のブック: タブ Projects・Requests (依頼書 04 のとおり)・Lab (空)・Load (A1:T5000 に固定の値。A 列は clb-live-00001〜)
+#   検証用のコピー (ファイル > コピーを作成 で作ったもの。@copyBook): 画面の設定を変える実測 (タイムゾーン・非表示・フィルター) と、
+#     Projects の L2 に =ARRAYFORMULA(D2:D7*2)、M2 に書式を設定せずに入力した日付、N2 に 25% を足したもの
+#   タブ「O'Brien !東京🦌」を 1 つ (A05 用。コピーの側でよい)
+
+# ---------------------------------------------------------------- 変数
+
+@sheets = https://sheets.googleapis.com/v4/spreadsheets
+@chat = https://chat.googleapis.com/v1
+@tokenUrl = https://oauth2.googleapis.com/token
+@drive = https://www.googleapis.com/drive/v3
+
+# ブック
+@book = REPLACE-TEST-SPREADSHEET-ID
+@copyBook = REPLACE-COPIED-SPREADSHEET-ID
+@unsharedBook = REPLACE-UNSHARED-SPREADSHEET-ID
+@missingBook = REPLACE-ABSENT-SPREADSHEET-ID
+@trashedBook = REPLACE-TRASHED-SPREADSHEET-ID
+@orgBook = REPLACE-ORG-OWNED-SPREADSHEET-ID
+
+# タブ (A01b の応答から入れる)。last は Projects の rowCount
+@projectsId = REPLACE-PROJECTS-SHEET-ID
+@requestsId = REPLACE-REQUESTS-SHEET-ID
+@testId = REPLACE-LAB-SHEET-ID
+@loadId = REPLACE-LOAD-SHEET-ID
+@last = 1000
+
+# A1 記法のタブの名前 (コードと同じく ' で囲み、URL のパスとしてエンコードしたもの)
+@qProjects = %27Projects%27
+@qRequests = %27Requests%27
+@qLab = %27Lab%27
+@qLoad = %27Load%27
+
+# 使い捨ての行と目印。r は相手にする行の番号 (1 始まり)、start = r - 1、end = r、nextEnd = r + 1
+@key = clb-live-0001
+@r = 2
+@start = 1
+@end = 2
+@nextEnd = 3
+# mid は D27b か H66a の応答の metadataId。guid は目印の値 (要求ごとに変えるときは書き換える)
+@mid = REPLACE-METADATA-ID
+@guid = 00000000000000000000000000000001
+@anchorKey = codeer.lowcode.row
+# Requests の使い捨ての行を消すときの行番号 (Z05 で確かめてから入れる)。reqStart = 行番号 - 1、reqEnd = 行番号
+@reqStart = REPLACE-ROW-MINUS-1
+@reqEnd = REPLACE-ROW
+
+# Chat (検証用のスペースと検証用の利用者だけ)
+@user = users/REPLACE-TEST-USER-ID
+@userNoDm = users/REPLACE-USER-WITHOUT-DM-ID
+@userAbsent = users/999999999999999999999
+@userOther = users/REPLACE-OTHER-ORG-OR-BLOCKED-USER-ID
+@userEmail = users/tester@example.invalid
+# space は F46a の応答の name から spaces/ を除いたもの
+@space = REPLACE-DM-SPACE-ID
+@teamSpace = REPLACE-TEAM-SPACE-ID
+@notMemberSpace = REPLACE-SPACE-APP-NOT-IN
+@removedSpace = REPLACE-SPACE-APP-REMOVED-FROM
+@requestId = 00000000-0000-4000-8000-000000000001
+@messageId = client-req01-0001
+@pageToken = REPLACE-NEXT-PAGE-TOKEN
+
+# トークン (環境変数。05 の 4.3 のスクリプトが入れる)
+@rw = {{$processEnv CLB_GOOGLE_SHEETS_TOKEN}}
+@ro = {{$processEnv CLB_GOOGLE_SHEETS_READONLY_TOKEN}}
+@chatToken = {{$processEnv CLB_GOOGLE_CHAT_TOKEN}}
+@assertion = {{$processEnv CLB_GOOGLE_ASSERTION_JWT}}
+# 任意の条件 (用意できたものだけ。入れていない条件の要求は送らない)
+@driveToken = {{$processEnv CLB_GOOGLE_DRIVE_TOKEN}}
+@chatListToken = {{$processEnv CLB_GOOGLE_CHAT_LIST_TOKEN}}
+@otherSaToken = {{$processEnv CLB_GOOGLE_OTHER_SA_TOKEN}}
+@otherProjectToken = {{$processEnv CLB_GOOGLE_OTHER_PROJECT_TOKEN}}
+@expiredToken = {{$processEnv CLB_GOOGLE_EXPIRED_TOKEN}}
+@revokedToken = {{$processEnv CLB_GOOGLE_REVOKED_TOKEN}}
+@disabledApiToken = {{$processEnv CLB_GOOGLE_DISABLED_API_TOKEN}}
+@policyToken = {{$processEnv CLB_GOOGLE_POLICY_TOKEN}}
+@externalToken = {{$processEnv CLB_GOOGLE_EXTERNAL_TOKEN}}
+@assertionKid = {{$processEnv CLB_GOOGLE_ASSERTION_KID_JWT}}
+@assertionExp3601 = {{$processEnv CLB_GOOGLE_ASSERTION_EXP3601_JWT}}
+@assertionWrongKey = {{$processEnv CLB_GOOGLE_ASSERTION_WRONGKEY_JWT}}
+@assertionWrongIss = {{$processEnv CLB_GOOGLE_ASSERTION_WRONGISS_JWT}}
+@assertionDisabledSa = {{$processEnv CLB_GOOGLE_ASSERTION_DISABLED_SA_JWT}}
+@assertionDeletedKey = {{$processEnv CLB_GOOGLE_ASSERTION_DELETED_KEY_JWT}}
+@assertionBadScope = {{$processEnv CLB_GOOGLE_ASSERTION_BADSCOPE_JWT}}
+@assertionLongExp = {{$processEnv CLB_GOOGLE_ASSERTION_LONGEXP_JWT}}
+@selfSignedSheets = {{$processEnv CLB_GOOGLE_SELF_SIGNED_SHEETS_JWT}}
+@selfSignedChat = {{$processEnv CLB_GOOGLE_SELF_SIGNED_CHAT_JWT}}
+
+# ================================================================ A　ブックとタブ
+
+### A01a タブの一覧 (コードが送る形: GetSheetsAsync)
+# 見る: 応答の全文。sheetType の値。最初のタブに sheetId があるか
+GET {{sheets}}/{{book}}?fields=sheets.properties(sheetId,title,sheetType,gridProperties(rowCount))
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### A01b 依頼書 04 の fields。応答から projectsId・requestsId・testId・loadId・last を変数に入れる
+# 見る: 応答の全文。columnCount・timeZone
+GET {{sheets}}/{{book}}?fields=spreadsheetId,properties(timeZone),sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)))
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### A02a 0 の値が省かれるか
+# 前提: sheetId が応答に無ければ 0 として扱う
+# 見る: 最初に作ったタブの sheetId (0 と出るか・項目が無いか)。index 0・merges の startRowIndex 0 / startColumnIndex 0 が省かれるか。
+#       空のタブ Lab の rowCount。Lab の A1:B1 を結合してから送ると startRowIndex 0 を見られる (見たら結合を解く)
+GET {{sheets}}/{{book}}?fields=sheets(properties(sheetId,title,index,gridProperties(rowCount,columnCount,frozenRowCount)),merges)
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### A03a タブの ID (操作の前)
+# 見る: 各タブの sheetId と title を控える
+GET {{sheets}}/{{copyBook}}?fields=spreadsheetId,sheets.properties(sheetId,title,index)
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### A03b タブの ID (操作の後)。操作 1 つごとに送る
+# 画面で (コピーの側で 1 つずつ): ① タブの名前を変える ② タブを消して同じ名前で作り直す ③ タブを複製する
+# 見る: ① で sheetId が変わらないか ② で前の sheetId が使い回されるか ③ で複製の sheetId
+# ④ ファイル > コピーを作成 の結果は、@book と @copyBook の A03a を比べる (同じ名前のタブの sheetId が同じか)
+GET {{sheets}}/{{copyBook}}?fields=spreadsheetId,sheets.properties(sheetId,title,index)
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### A05a タイトルに ' のあるタブ: ' を重ねる (コードの書き方: QuoteTitle)
+# 前提: 'O''Brien !東京🦌'!A1 で読める
+# 見る: ステータス。応答の range のタイトルの書き方
+GET {{sheets}}/{{copyBook}}/values/%27O%27%27Brien%20%21%E6%9D%B1%E4%BA%AC%F0%9F%A6%8C%27%21A1?valueRenderOption=UNFORMATTED_VALUE
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### A05b 同じタブ: ' を重ねない (公式資料の例の書き方)
+# 見る: ステータス (400 か 200 か)。A05a との違い
+GET {{sheets}}/{{copyBook}}/values/%27O%27Brien%20%21%E6%9D%B1%E4%BA%AC%F0%9F%A6%8C%27%21A1?valueRenderOption=UNFORMATTED_VALUE
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### A06a サービスアカウントに共有していないブック
+# 見る: ステータス (403 か 404 か)・error.status・error.message (ID が入るか)。共有した後に同じ要求が通ること
+GET {{sheets}}/{{unsharedBook}}?fields=spreadsheetId
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### A06b 存在しない ID
+GET {{sheets}}/{{missingBook}}?fields=spreadsheetId
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### A06c ゴミ箱に入れたブック (入れた直後と、元に戻した後)
+GET {{sheets}}/{{trashedBook}}?fields=spreadsheetId
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+# ================================================================ B　値の読み出し (values.get。コードは使っていない。グリッドとの比較用)
+
+### B07a タブ全体
+# 見る: 行の数・行ごとの配列の長さ。途中の空のセル ("" か)・途中の空の行 ([] か)・末尾の空の行・離れた下の注記までの行がどう返るか
+GET {{sheets}}/{{book}}/values/{{qProjects}}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER&majorDimension=ROWS
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### B08a 型 (D〜H 列)
+# 見る: 数値・通貨・日付・日時・時刻・経過時間の JSON の型と値。チェックボックスが true / false か。文字で入れた TRUE
+GET {{sheets}}/{{book}}/values/{{qProjects}}%21D1%3AH{{last}}?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### B09a 先頭ゼロ (A 列。表示の値)。B07a の A 列と比べる
+GET {{sheets}}/{{book}}/values/{{qProjects}}%21A1%3AA{{last}}?valueRenderOption=FORMATTED_VALUE
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### B10a 桁の多い数値 (D 列)
+# 見る: 15 桁を超える整数・桁の多い小数が、応答の本文でどんな字面か (指数表記・丸め)。画面で入れた字面と並べて控える
+GET {{sheets}}/{{book}}/values/{{qProjects}}%21D1%3AD{{last}}?valueRenderOption=UNFORMATTED_VALUE
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### B11a 空の見分け (C 列。値)
+# 見る: 数式 ="" のセル・空白だけのセル・何も入れていないセルの返り方
+GET {{sheets}}/{{book}}/values/{{qProjects}}%21C1%3AC{{last}}?valueRenderOption=UNFORMATTED_VALUE
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### B11b 空の見分け (C 列。グリッド)
+# 見る: 同じ 3 つのセルの userEnteredValue・effectiveValue (項目が無い・{}・stringValue "")
+GET {{sheets}}/{{book}}?ranges={{qProjects}}%21C1%3AC{{last}}&fields=sheets(data(startRow,startColumn,rowData(values(userEnteredValue,effectiveValue))))
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### B12a エラーのセル (I 列。値)
+# 見る: =1/0・=NA()・=VLOOKUP(…) と、文字で入れた #N/A がそれぞれどんな文字で返るか (見分けられないこと)
+GET {{sheets}}/{{book}}/values/{{qProjects}}%21I1%3AI{{last}}?valueRenderOption=UNFORMATTED_VALUE
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### B12b エラーのセル (グリッド。依頼書 04 の fields)
+# 見る: effectiveValue.errorValue の形 (type・message)。文字の #N/A は stringValue か
+GET {{sheets}}/{{book}}?ranges={{qProjects}}%21I1%3AI{{last}}&fields=sheets(data(rowData(values(effectiveValue,userEnteredValue,effectiveFormat(numberFormat)))))
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### B13a 数式 (I 列。FORMULA)
+# 見る: 数式のセルが = で始まる文字で返るか
+GET {{sheets}}/{{book}}/values/{{qProjects}}%21I1%3AI{{last}}?valueRenderOption=FORMULA
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### B13b 数式 (グリッドの formulaValue)
+GET {{sheets}}/{{book}}?ranges={{qProjects}}%21I1%3AI{{last}}&fields=sheets(data(rowData(values(userEnteredValue,effectiveValue))))
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### B13c 配列数式が流し込んだ先のセル (コピーの L 列)
+# 前提: formulaValue があれば数式の列 (読み取り専用)
+# 見る: L2 (起点) と L3 以降 (流し込み先) の userEnteredValue・effectiveValue。流し込み先に formulaValue が無いか
+GET {{sheets}}/{{copyBook}}?ranges={{qProjects}}%21L1%3AL10&fields=sheets(data(rowData(values(userEnteredValue,effectiveValue))))
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### B14a 表示形式の type (コピーの全部の列)
+# 前提: numberFormat.type が DATE → 日付、DATE_TIME → 日時
+# 見る: 列ごとの type。書式を設定せずに入力した日付 (M2) が DATE か。numberFormat の無いセルはどれか
+GET {{sheets}}/{{copyBook}}?ranges={{qProjects}}%211%3A10&fields=sheets(data(rowData(values(effectiveValue,effectiveFormat(numberFormat)))))
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### B15a シリアル値とタイムゾーン (コピーの E〜G 列)
+# 前提: 壁時計の時刻。ブックのタイムゾーンを変えてもシリアル値は変わらない
+# 画面で (コピーの側): 空いたセルに =NOW() を足す → この要求 → ファイル > 設定 でタイムゾーンをロンドンに変える → もう一度この要求
+# 見る: 入力した日付・日時の numberValue が変わるか。=NOW() の値がどれだけ変わるか。秒・ミリ秒の小数部
+GET {{sheets}}/{{copyBook}}?ranges={{qProjects}}%21E1%3AN10&fields=properties(timeZone),sheets(data(rowData(values(effectiveValue,userEnteredValue))))
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### B16a 結合したセル
+# 見る: merges の範囲と、その中のセルの値 (左上だけに値があるか)。values.get (B07a) での同じ範囲
+GET {{sheets}}/{{book}}?ranges={{qProjects}}&fields=sheets(merges,data(rowData(values(effectiveValue))))
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### B16b 非表示の行・列、フィルターで隠れた行 (コピーの側)
+# 画面で: ① 3 行目を非表示にする ② B 列を非表示にする ③ フィルターを作って 1 つのキーだけを表示する。それぞれの後に送る
+# 見る: 隠した行・列・フィルターで隠れた行のキーが応答に残るか
+GET {{sheets}}/{{copyBook}}/values/{{qProjects}}?valueRenderOption=UNFORMATTED_VALUE
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### B17a 5,000 行 × 20 列を 1 回で読む (values.get)
+# 見る: 応答の時間 (3 回の中央値)・本文の大きさ (バイト)
+GET {{sheets}}/{{book}}/values/{{qLoad}}%21A1%3AT5000?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### B18a 読んでいる途中の編集
+# 画面で: Load の先頭の行と最後の行の同じ列に、同じ番号 (世代) を入れる操作を繰り返しながら、この要求を何度か送る
+# 見る: 1 つの応答の中で、先頭と最後の世代が食い違うことがあるか (あれば一貫した時点ではない。無くても保証にはならない)
+GET {{sheets}}/{{book}}/values/{{qLoad}}%21A1%3AT5000?valueRenderOption=UNFORMATTED_VALUE
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+# ================================================================ C　追加 (values:append)
+
+### C19a Requests に 1 行足す (コードが送る形: AppendAsync。範囲は見出しの行のセル)
+# 前提: updates.updatedRows が 1。表の最後の行の下に入る
+# 見る: 応答の全文 (tableRange・updates.updatedRange・updatedRows・updatedColumns・updatedCells)。null と "" の列があるときの updatedCells
+POST {{sheets}}/{{book}}/values/{{qRequests}}%21A1%3AF1:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"range":"'Requests'!A1:F1","majorDimension":"ROWS","values":[["{{key}}","000031","REQ-01 検証",null,"",46370]]}
+
+### C19b 足した行を読む (C19a の updatedRange の行を r に入れてから)
+# 見る: null の列・"" の列がどう保存されたか (項目なし・{}・stringValue "")
+GET {{sheets}}/{{book}}?ranges={{qRequests}}%21{{r}}%3A{{r}}&fields=sheets(data(startRow,rowData(values(userEnteredValue,effectiveValue,effectiveFormat(numberFormat)))))
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### Z01 Lab を空にする (C20・D28・D29 の前に)
+POST {{sheets}}/{{book}}/values/{{qLab}}:clear
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{}
+
+### Z02 Lab に見出しと 2 行を置く (C20 の初期状態)
+PUT {{sheets}}/{{book}}/values/{{qLab}}%21A1%3AF3?valueInputOption=RAW
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"range":"'Lab'!A1:F3","majorDimension":"ROWS","values":[["Key","B","C","D","E","F"],["clb-live-c20-01","b",1,2,3,4],["clb-live-c20-02","b",1,2,3,4]]}
+
+### C20a append の位置: 見出しと 2 行だけの表 (基準)
+# 見る: tableRange と updates.updatedRange (4 行目に入るか)
+POST {{sheets}}/{{book}}/values/{{qLab}}%21A1%3AF1:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"range":"'Lab'!A1:F1","majorDimension":"ROWS","values":[["clb-live-c20-a","x",1,2,3,4]]}
+
+### C20b 途中に全部が空の行があるとき
+# 画面で: Z01 → Z02 の後、3 行目の上に空の行を 1 行挿入する (データの途中が空になる)
+# 見る: tableRange が空の行の上までか・下までか。空の行に入ることがあるか
+POST {{sheets}}/{{book}}/values/{{qLab}}%21A1%3AF1:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"range":"'Lab'!A1:F1","majorDimension":"ROWS","values":[["clb-live-c20-b","x",1,2,3,4]]}
+
+### C20c 表の下に離れた注記があるとき
+# 画面で: Z01 → Z02 の後、A7 (表の末尾から 3 行空けた下) に注記の文字を入れる
+# 見る: 表のすぐ下 (4 行目) に入るか・注記の下に入るか。注記の行が下へずれるか
+POST {{sheets}}/{{book}}/values/{{qLab}}%21A1%3AF1:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"range":"'Lab'!A1:F1","majorDimension":"ROWS","values":[["clb-live-c20-c","x",1,2,3,4]]}
+
+### C20d 結合したセル・見出しのない列に値があるとき
+# 画面で: Z01 → Z02 の後、① B2:C2 を結合して送る ② 結合を解き、見出しのない H 列の H6 に値を 1 つ入れて送る (片方ずつ)
+# 見る: tableRange と updatedRange。H の値の行まで表が伸びるか
+POST {{sheets}}/{{book}}/values/{{qLab}}%21A1%3AF1:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"range":"'Lab'!A1:F1","majorDimension":"ROWS","values":[["clb-live-c20-d","x",1,2,3,4]]}
+
+### C20e 末尾に、A 列が空で B 列以降に値のある行があるとき
+# 画面で: Z01 → Z02 の後、B4 に印の文字を入れる (A4 は空のまま)
+# 見る: 5 行目に入るか・4 行目の A に入って B を上書きするか (上書きされたら前提が崩れる)
+POST {{sheets}}/{{book}}/values/{{qLab}}%21A1%3AF1:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"range":"'Lab'!A1:F1","majorDimension":"ROWS","values":[["clb-live-c20-e","x",1,2,3,4]]}
+
+### C22a RAW で送った値の保存のされ方 (Lab)
+# 見る: 送った後に C19b の形 (範囲を Lab の足した行に変える) で読み、文字が数値・日付・数式に変わっていないか
+POST {{sheets}}/{{book}}/values/{{qLab}}%21A1%3AH1:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"range":"'Lab'!A1:H1","majorDimension":"ROWS","values":[["clb-live-c22","000034","=1+1","2026-12-14","TRUE",12.5,true,null]]}
+
+### C23a 日付: RAW でシリアル値の数値 (コードの送り方)
+# 画面で: 先に Lab の E 列全体を日付の書式にしておく
+# 見る: 足した行の E が日付として見えるか (C19b の形で numberFormat.type を読む)
+POST {{sheets}}/{{book}}/values/{{qLab}}%21A1%3AF1:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"range":"'Lab'!A1:F1","majorDimension":"ROWS","values":[["clb-live-c23-a","raw",1,2,46370,4]]}
+
+### C23b 日付: USER_ENTERED で文字 (比較用)。= で始まる文字が数式になることも見る
+# 見る: E が日付の数値になるか。B の "=1+1" が数式になるか
+POST {{sheets}}/{{book}}/values/{{qLab}}%21A1%3AF1:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"range":"'Lab'!A1:F1","majorDimension":"ROWS","values":[["clb-live-c23-b","=1+1",1,2,"2026-12-14",4]]}
+
+### C24a 足した行が上の行の書式・入力規則・チェックボックスを引き継ぐか
+# 画面で: Z01 → Z02 の後、3 行目 (最後の行) だけに、D = 通貨の書式・E = 入力規則 (リスト)・F = チェックボックス を付けてから C20a を送る
+# 見る: 足した 4 行目の effectiveFormat.numberFormat と dataValidation
+GET {{sheets}}/{{book}}?ranges={{qLab}}%213%3A4&fields=sheets(data(startRow,rowData(values(effectiveValue,effectiveFormat(numberFormat),dataValidation))))
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### C25a 同時の append (1 つ目)。C25b と同時に送る
+# 手順: VS Code のウィンドウを 2 つ開き、C25a と C25b をできるだけ同時に送る。キーの番号を変えて 20 回繰り返す (大量に送る道具は使わない)
+# 見る: 2 行とも別の行に入るか (updatedRange が重ならないか)。後で Lab を読んで、キーの欠け・重なりが無いか
+POST {{sheets}}/{{book}}/values/{{qLab}}%21A1%3AF1:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"range":"'Lab'!A1:F1","majorDimension":"ROWS","values":[["clb-live-c25-a-01","a",1,2,3,4]]}
+
+### C25b 同時の append (2 つ目)
+POST {{sheets}}/{{book}}/values/{{qLab}}%21A1%3AF1:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"range":"'Lab'!A1:F1","majorDimension":"ROWS","values":[["clb-live-c25-b-01","b",1,2,3,4]]}
+
+# ================================================================ D　更新・削除と行の特定 (Developer Metadata)
+
+### D28a Lab に使い捨ての 3 行を置く (D27・D28・H66〜H73 の初期状態。見出しなし)。先に Z01 と H73d (残った目印の片付け) を送る
+# この後は r = 2・start = 1・end = 2・nextEnd = 3 (2 行目 = clb-live-d28-2 を相手にする)
+PUT {{sheets}}/{{book}}/values/{{qLab}}%21A1%3AE3?valueInputOption=RAW
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"range":"'Lab'!A1:E3","majorDimension":"ROWS","values":[["clb-live-d28-1","one",1,10,"x"],["clb-live-d28-2","two",2,20,"y"],["clb-live-d28-3","three",3,30,"z"]]}
+
+### D27a 目印を付ける: metadataId を自分で決める
+# 見る: 応答の全文。決めた ID がそのまま返るか。location の形
+POST {{sheets}}/{{book}}:batchUpdate
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"requests":[{"createDeveloperMetadata":{"developerMetadata":{"metadataId":910001,"metadataKey":"{{anchorKey}}","metadataValue":"d27a","location":{"dimensionRange":{"sheetId":{{testId}},"dimension":"ROWS","startIndex":{{start}},"endIndex":{{end}}}},"visibility":"DOCUMENT"}}}]}
+
+### D27b 目印を付ける: metadataId を指定しない。応答の metadataId を mid に入れる
+# 見る: 自動で付いた ID の大きさ (桁)
+POST {{sheets}}/{{book}}:batchUpdate
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"requests":[{"createDeveloperMetadata":{"developerMetadata":{"metadataKey":"{{anchorKey}}","metadataValue":"d27b","location":{"dimensionRange":{"sheetId":{{testId}},"dimension":"ROWS","startIndex":{{start}},"endIndex":{{end}}}},"visibility":"PROJECT"}}}]}
+
+### D27c 同じ metadataId をもう一度 (D27a の後)
+# 見る: ステータスと error.status・error.message
+POST {{sheets}}/{{book}}:batchUpdate
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"requests":[{"createDeveloperMetadata":{"developerMetadata":{"metadataId":910001,"metadataKey":"{{anchorKey}}","metadataValue":"d27c","location":{"dimensionRange":{"sheetId":{{testId}},"dimension":"ROWS","startIndex":{{start}},"endIndex":{{end}}}},"visibility":"DOCUMENT"}}}]}
+
+# ---- D28 目印が行と一緒に動くか。操作 1 種類ごとに「Z01 → H73d → D28a → 目印を付ける → 画面の操作 → 読む」をやり直す
+# 目印は 2 行目 (clb-live-d28-2) に、値 guid で付ける。読む要求は、目印の行の値 (A 列のキーが clb-live-d28-2 のままか) と range (今の行番号) を返す。
+# 目印が複製される・消えるかを見る操作では developerMetadata:search (件数と location) で読む
+# 前提: 目印は行と一緒に動く (挿入・並べ替え・上の行の削除の後も同じ行を指す)。行を消すと目印も消える
+
+### D28b 目印を付ける (上に行を挿入する前)
+POST {{sheets}}/{{book}}:batchUpdate
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"requests":[{"createDeveloperMetadata":{"developerMetadata":{"metadataKey":"{{anchorKey}}","metadataValue":"{{guid}}","location":{"dimensionRange":{"sheetId":{{testId}},"dimension":"ROWS","startIndex":1,"endIndex":2}},"visibility":"PROJECT"}}}]}
+
+### D28c 読む (上に行を挿入した後)
+# 画面で: 1 行目と 2 行目の間に空の行を 1 行挿入する
+# 見る: range が 3 行目になり、A 列が clb-live-d28-2 か
+POST {{sheets}}/{{book}}/values:batchGetByDataFilter
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"dataFilters":[{"developerMetadataLookup":{"metadataKey":"{{anchorKey}}","metadataValue":"{{guid}}"}}],"majorDimension":"ROWS","valueRenderOption":"FORMULA"}
+
+### D28d 目印を付ける (上の行を消す前)
+POST {{sheets}}/{{book}}:batchUpdate
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"requests":[{"createDeveloperMetadata":{"developerMetadata":{"metadataKey":"{{anchorKey}}","metadataValue":"{{guid}}","location":{"dimensionRange":{"sheetId":{{testId}},"dimension":"ROWS","startIndex":1,"endIndex":2}},"visibility":"PROJECT"}}}]}
+
+### D28e 読む (上の行を消した後)
+# 画面で: 1 行目を行ごと削除する
+# 見る: range が 1 行目になり、A 列が clb-live-d28-2 か
+POST {{sheets}}/{{book}}/values:batchGetByDataFilter
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"dataFilters":[{"developerMetadataLookup":{"metadataKey":"{{anchorKey}}","metadataValue":"{{guid}}"}}],"majorDimension":"ROWS","valueRenderOption":"FORMULA"}
+
+### D28f 目印を付ける (範囲の並べ替えの前)
+POST {{sheets}}/{{book}}:batchUpdate
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"requests":[{"createDeveloperMetadata":{"developerMetadata":{"metadataKey":"{{anchorKey}}","metadataValue":"{{guid}}","location":{"dimensionRange":{"sheetId":{{testId}},"dimension":"ROWS","startIndex":1,"endIndex":2}},"visibility":"PROJECT"}}}]}
+
+### D28g 読む (範囲の並べ替えの後)
+# 画面で: A1:E3 を選び、データ > 範囲を並べ替え (見出しなし・C 列の降順) を行う (clb-live-d28-2 は 2 行目のまま、1 行目と 3 行目が入れ替わる)。
+#         次に B 列の昇順 (one・three・two) で並べ替える (clb-live-d28-2 が 3 行目に動く)
+# 見る: range の行と、その行の A 列。目印がキーに付いて動く (3 行目・clb-live-d28-2) か、位置に残る (2 行目・別のキー) か
+POST {{sheets}}/{{book}}/values:batchGetByDataFilter
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"dataFilters":[{"developerMetadataLookup":{"metadataKey":"{{anchorKey}}","metadataValue":"{{guid}}"}}],"majorDimension":"ROWS","valueRenderOption":"FORMULA"}
+
+### D28h 目印を付ける (フィルターの並べ替えの前)
+# 画面で (D28a の前に): 1 行目の上に見出しの行を足しておく (Key・B・C・D・E)。このとき clb-live-d28-2 は 3 行目なので、下の startIndex は 2
+POST {{sheets}}/{{book}}:batchUpdate
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"requests":[{"createDeveloperMetadata":{"developerMetadata":{"metadataKey":"{{anchorKey}}","metadataValue":"{{guid}}","location":{"dimensionRange":{"sheetId":{{testId}},"dimension":"ROWS","startIndex":2,"endIndex":3}},"visibility":"PROJECT"}}}]}
+
+### D28i 読む (フィルターの並べ替えの後)
+# 画面で: フィルターを作り、A 列を降順 (Z → A) に並べ替える。読んだ後にフィルターを外して、もう一度読む
+# 見る: range の行と、その行の A 列 (D28g と同じ見方)
+POST {{sheets}}/{{book}}/values:batchGetByDataFilter
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"dataFilters":[{"developerMetadataLookup":{"metadataKey":"{{anchorKey}}","metadataValue":"{{guid}}"}}],"majorDimension":"ROWS","valueRenderOption":"FORMULA"}
+
+### D28j 目印を付ける (行の切り取りと貼り付けの前)
+POST {{sheets}}/{{book}}:batchUpdate
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"requests":[{"createDeveloperMetadata":{"developerMetadata":{"metadataKey":"{{anchorKey}}","metadataValue":"{{guid}}","location":{"dimensionRange":{"sheetId":{{testId}},"dimension":"ROWS","startIndex":1,"endIndex":2}},"visibility":"PROJECT"}}}]}
+
+### D28k 読む (行の切り取りと貼り付けの後)
+# 画面で: 2 行目を行ごと切り取り、空の 5 行目に貼り付ける
+# 見る: 目印が 5 行目 (キーと一緒) か、空になった 2 行目に残るか
+POST {{sheets}}/{{book}}/developerMetadata:search
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"dataFilters":[{"developerMetadataLookup":{"metadataKey":"{{anchorKey}}","metadataValue":"{{guid}}"}}]}
+
+### D28l 目印を付ける (行のドラッグの前)
+POST {{sheets}}/{{book}}:batchUpdate
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"requests":[{"createDeveloperMetadata":{"developerMetadata":{"metadataKey":"{{anchorKey}}","metadataValue":"{{guid}}","location":{"dimensionRange":{"sheetId":{{testId}},"dimension":"ROWS","startIndex":1,"endIndex":2}},"visibility":"PROJECT"}}}]}
+
+### D28m 読む (行のドラッグの後)
+# 画面で: 2 行目の行見出しをつかんで、1 行目の上へドラッグする
+# 見る: range が 1 行目になり、A 列が clb-live-d28-2 か
+POST {{sheets}}/{{book}}/values:batchGetByDataFilter
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"dataFilters":[{"developerMetadataLookup":{"metadataKey":"{{anchorKey}}","metadataValue":"{{guid}}"}}],"majorDimension":"ROWS","valueRenderOption":"FORMULA"}
+
+### D28n 目印を付ける (行のコピーと貼り付けの前)
+POST {{sheets}}/{{book}}:batchUpdate
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"requests":[{"createDeveloperMetadata":{"developerMetadata":{"metadataKey":"{{anchorKey}}","metadataValue":"{{guid}}","location":{"dimensionRange":{"sheetId":{{testId}},"dimension":"ROWS","startIndex":1,"endIndex":2}},"visibility":"PROJECT"}}}]}
+
+### D28o 読む (行のコピーと貼り付けの後)
+# 画面で: 2 行目を行ごとコピーし、空の 5 行目に貼り付ける
+# 見る: matchedDeveloperMetadata の件数 (1 のままか・複製されて 2 になるか) と、それぞれの location
+POST {{sheets}}/{{book}}/developerMetadata:search
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"dataFilters":[{"developerMetadataLookup":{"metadataKey":"{{anchorKey}}","metadataValue":"{{guid}}"}}]}
+
+### D28p 目印を付ける (その行を消す前)
+POST {{sheets}}/{{book}}:batchUpdate
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"requests":[{"createDeveloperMetadata":{"developerMetadata":{"metadataKey":"{{anchorKey}}","metadataValue":"{{guid}}","location":{"dimensionRange":{"sheetId":{{testId}},"dimension":"ROWS","startIndex":1,"endIndex":2}},"visibility":"PROJECT"}}}]}
+
+### D28q 読む (その行を消した後)
+# 画面で: 2 行目を行ごと削除する
+# 見る: 件数が 0 か (応答が {} か・空の配列か)
+POST {{sheets}}/{{book}}/developerMetadata:search
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"dataFilters":[{"developerMetadataLookup":{"metadataKey":"{{anchorKey}}","metadataValue":"{{guid}}"}}]}
+
+### D28r 目印を付ける (タブの複製の前)
+POST {{sheets}}/{{book}}:batchUpdate
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"requests":[{"createDeveloperMetadata":{"developerMetadata":{"metadataKey":"{{anchorKey}}","metadataValue":"{{guid}}","location":{"dimensionRange":{"sheetId":{{testId}},"dimension":"ROWS","startIndex":1,"endIndex":2}},"visibility":"PROJECT"}}}]}
+
+### D28s 読む (タブの複製の後)
+# 画面で: Lab のタブを複製する (読んだ後に、複製したタブを消す)
+# 見る: 件数と、それぞれの location.dimensionRange.sheetId (複製のタブにも目印が付くか)
+POST {{sheets}}/{{book}}/developerMetadata:search
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"dataFilters":[{"developerMetadataLookup":{"metadataKey":"{{anchorKey}}","metadataValue":"{{guid}}"}}]}
+
+### D28t 目印を付ける (ブックのコピーの前)。visibility の違いも見るので DOCUMENT と PROJECT を 1 つずつ
+POST {{sheets}}/{{book}}:batchUpdate
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"requests":[{"createDeveloperMetadata":{"developerMetadata":{"metadataKey":"{{anchorKey}}","metadataValue":"{{guid}}","location":{"dimensionRange":{"sheetId":{{testId}},"dimension":"ROWS","startIndex":1,"endIndex":2}},"visibility":"PROJECT"}}},{"createDeveloperMetadata":{"developerMetadata":{"metadataKey":"{{anchorKey}}","metadataValue":"{{guid}}-doc","location":{"dimensionRange":{"sheetId":{{testId}},"dimension":"ROWS","startIndex":1,"endIndex":2}},"visibility":"DOCUMENT"}}}]}
+
+### D28u 読む (ブックのコピーの後。コピーの側を読む)
+# 画面で: ファイル > コピーを作成 → できたブックを同じサービスアカウントに共有 → その ID を copyBook に入れる
+# 見る: コピーに目印があるか (PROJECT と DOCUMENT のそれぞれ)。metadataId は同じか
+POST {{sheets}}/{{copyBook}}/developerMetadata:search
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"dataFilters":[{"developerMetadataLookup":{"metadataKey":"{{anchorKey}}"}}]}
+
+### D28v 目印を付ける (上書きの貼り付けの前)。2 行目と 3 行目に、値を変えて 1 つずつ
+POST {{sheets}}/{{book}}:batchUpdate
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"requests":[{"createDeveloperMetadata":{"developerMetadata":{"metadataKey":"{{anchorKey}}","metadataValue":"{{guid}}-src","location":{"dimensionRange":{"sheetId":{{testId}},"dimension":"ROWS","startIndex":1,"endIndex":2}},"visibility":"PROJECT"}}},{"createDeveloperMetadata":{"developerMetadata":{"metadataKey":"{{anchorKey}}","metadataValue":"{{guid}}-dst","location":{"dimensionRange":{"sheetId":{{testId}},"dimension":"ROWS","startIndex":2,"endIndex":3}},"visibility":"PROJECT"}}}]}
+
+### D28w 読む (上書きの貼り付けの後)
+# 画面で: 2 行目を行ごとコピーし、3 行目に上書きで貼り付ける
+# 見る: -src と -dst の目印がそれぞれどの行にあるか (3 行目の目印が -dst のままか・-src に替わるか・2 つになるか)
+POST {{sheets}}/{{book}}/developerMetadata:search
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"dataFilters":[{"developerMetadataLookup":{"metadataKey":"{{anchorKey}}"}}]}
+
+# ---- D29・H71 途中の null (書き込みの実測で最初に見る所)
+
+### D29a 準備: Lab の 5 行目に、数式を挟んだ使い捨ての行を置く。この後 r = 5・start = 4・end = 5 にして H66a で目印を付け、mid を入れる
+# 画面で: 置いた後、C5 と E5 に太字と背景色を付ける (書式が保たれるかを見るため)
+PUT {{sheets}}/{{book}}/values/{{qLab}}%21A5%3AE5?valueInputOption=USER_ENTERED
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"range":"'Lab'!A5:E5","majorDimension":"ROWS","values":[["clb-live-d29","b0","=B5&\"-x\"",1,"=D5*2"]]}
+
+### D29b 目印の行に書く: 書かない列は null (コードが送る形: UpdateAnchoredRowAsync)
+# 前提: null のセルは書かれない (既存の値・数式が残る)
+# 見る: 応答の全文 (totalUpdatedRows・totalUpdatedColumns・totalUpdatedCells・responses)。その後 H71b で A・C・E の数式と書式が残っているか
+POST {{sheets}}/{{book}}/values:batchUpdateByDataFilter
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"valueInputOption":"RAW","data":[{"dataFilter":{"developerMetadataLookup":{"metadataId":{{mid}}}},"majorDimension":"ROWS","values":[[null,"b1",null,2,null]]}]}
+
+### D29c 目印の行に書く: null のかわりに "" (比較用)。C 列だけ "" にする
+# 見る: H71b で C の数式が消えるか (null との違い)。A・E は残るか
+POST {{sheets}}/{{book}}/values:batchUpdateByDataFilter
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"valueInputOption":"RAW","data":[{"dataFilter":{"developerMetadataLookup":{"metadataId":{{mid}}}},"majorDimension":"ROWS","values":[[null,"b2","",3,null]]}]}
+
+### D30a 目印に合う行が無いとき (H67a で目印を外した後か、Z04 で行を消した後に、その mid で送る)
+# 前提: エラーにならず、totalUpdatedCells が 0 か無い
+# 見る: ステータス。応答の全文 (totalUpdatedCells・responses の有無)。エラーなら error.status と error.message
+POST {{sheets}}/{{book}}/values:batchUpdateByDataFilter
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"valueInputOption":"RAW","data":[{"dataFilter":{"developerMetadataLookup":{"metadataId":{{mid}}}},"majorDimension":"ROWS","values":[[null,"d30a"]]}]}
+
+### D30b 目印に合う行が 2 つのとき
+# 準備: D28a の後、D28v を送る (2 行目と 3 行目に、同じキーで値の違う目印が付く)。ここではキーだけで指すので両方に合う
+# 見る: 2 行とも書かれるか・エラーか。応答の件数
+POST {{sheets}}/{{book}}/values:batchUpdateByDataFilter
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"valueInputOption":"RAW","data":[{"dataFilter":{"developerMetadataLookup":{"metadataKey":"{{anchorKey}}"}},"majorDimension":"ROWS","values":[[null,"d30b"]]}]}
+
+### D31a 2 段: 目印の位置を引く (この応答の行番号を r に入れる)
+POST {{sheets}}/{{book}}/developerMetadata:search
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"dataFilters":[{"developerMetadataLookup":{"metadataId":{{mid}}}}]}
+
+### D31b 2 段: 引いた行番号で書く
+# 画面で: D31a の後、これを送る前に、目印の行の上に 1 行挿入する
+# 見る: 書かれた行のキー (別の行に書かれること = 2 段の隙間)
+PUT {{sheets}}/{{book}}/values/{{qLab}}%21B{{r}}?valueInputOption=RAW
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"range":"'Lab'!B{{r}}","majorDimension":"ROWS","values":[["d31b"]]}
+
+### D31c 1 段: 目印で指して書く
+# 画面で: 送る直前に、目印の行の上に 1 行挿入する (要求の途中に操作を挟むことは手ではできないので、前後の操作で見る)
+# 見る: 目印の行 (同じキー) に書かれるか
+POST {{sheets}}/{{book}}/values:batchUpdateByDataFilter
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"valueInputOption":"RAW","data":[{"dataFilter":{"developerMetadataLookup":{"metadataId":{{mid}}}},"majorDimension":"ROWS","values":[[null,"d31c"]]}]}
+
+### D33a 目印の数と読み出しの時間 (目印が 0 のときと、数十個付けたときに送って比べる)
+# 見る: 応答の時間。5,000 行に 1 つずつは付けない (タブごとの 30,000 文字の上限に当たる)
+GET {{sheets}}/{{book}}?ranges={{qLab}}%211%3A50&fields=sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(effectiveValue))))
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### D34a 目印が画面から見えるか・別のプロジェクトから見えるか
+# 画面で: 目印の付いた行を画面で見て、目印を見る・消す手段があるかを探す (データ > 名前付き範囲 / 保護 / 拡張機能 など)
+# 見る: 同じ要求を rw (付けたサービスアカウント) と otherProjectToken (別の Cloud プロジェクトのサービスアカウント) で送り、
+#       PROJECT の目印と DOCUMENT の目印 (D27a) がそれぞれ見えるか
+POST {{sheets}}/{{book}}/developerMetadata:search
+Authorization: Bearer {{otherProjectToken}}
+Content-Type: application/json
+
+{"dataFilters":[{"developerMetadataLookup":{"metadataKey":"{{anchorKey}}"}}]}
+
+### D35a 読むだけのトークンで: グリッド (コードが読むだけの設定で送る唯一の形)
+# 前提: spreadsheets.readonly で通る
+GET {{sheets}}/{{book}}?ranges={{qProjects}}%211%3A{{last}}&fields=sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(effectiveValue))))
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### D35b 読むだけのトークンで: values:batchGetByDataFilter
+# 見る: 403 か (資料では spreadsheets.readonly は許可の一覧に無い)。error.status と error.details
+POST {{sheets}}/{{book}}/values:batchGetByDataFilter
+Authorization: Bearer {{ro}}
+Content-Type: application/json
+
+{"dataFilters":[{"developerMetadataLookup":{"metadataKey":"{{anchorKey}}"}}],"majorDimension":"ROWS","valueRenderOption":"FORMULA"}
+
+### D35c 読むだけのトークンで: developerMetadata:search
+POST {{sheets}}/{{book}}/developerMetadata:search
+Authorization: Bearer {{ro}}
+Content-Type: application/json
+
+{"dataFilters":[{"developerMetadataLookup":{"metadataKey":"{{anchorKey}}"}}]}
+
+### D35d 読むだけのトークンで: developerMetadata の GET
+GET {{sheets}}/{{book}}/developerMetadata/{{mid}}
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### D38a 保護された範囲: 警告だけの保護
+# 画面で: Lab の B10:B14 にそれぞれ値を入れ、B10 を「警告を表示」で保護する
+# 見る: ステータス。書けたか (後で読む)
+PUT {{sheets}}/{{book}}/values/{{qLab}}%21B10?valueInputOption=RAW
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"range":"'Lab'!B10","majorDimension":"ROWS","values":[["d38a"]]}
+
+### D38b 保護された範囲: サービスアカウントを編集できる人に入れた保護
+# 画面で: B11 を「編集できるユーザーを制限」で保護し、サービスアカウントを許可する
+PUT {{sheets}}/{{book}}/values/{{qLab}}%21B11?valueInputOption=RAW
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"range":"'Lab'!B11","majorDimension":"ROWS","values":[["d38b"]]}
+
+### D38c 保護された範囲: サービスアカウントを許可していない保護
+# 画面で: B12 を「編集できるユーザーを制限」で保護し、自分だけにする
+# 見る: ステータス・error.status・error.message
+PUT {{sheets}}/{{book}}/values/{{qLab}}%21B12?valueInputOption=RAW
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"range":"'Lab'!B12","majorDimension":"ROWS","values":[["d38c"]]}
+
+### D38d 入力規則: 「入力を拒否」のセルに、合わない値 (RAW)
+# 画面で: B13 に入力規則 (リスト: A,B,C・無効なデータは入力を拒否) を付ける
+# 見る: 断られるか・書かれるか
+PUT {{sheets}}/{{book}}/values/{{qLab}}%21B13?valueInputOption=RAW
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"range":"'Lab'!B13","majorDimension":"ROWS","values":[["not-in-list"]]}
+
+### D38e 入力規則: 「警告を表示」のセルに、合わない値 (RAW)
+# 画面で: B14 に同じ入力規則 (無効なデータは警告を表示) を付ける
+PUT {{sheets}}/{{book}}/values/{{qLab}}%21B14?valueInputOption=RAW
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"range":"'Lab'!B14","majorDimension":"ROWS","values":[["not-in-list"]]}
+
+### D39a (任意) Drive API でブックの版と更新日時 (Drive API を有効にし、drive.metadata.readonly のトークンを入れたときだけ)
+# 見る: version・modifiedTime が返るか。headRevisionId が無いこと。書き込みの前後で version が変わるか
+GET {{drive}}/files/{{book}}?fields=id,version,modifiedTime,headRevisionId&supportsAllDrives=true
+Authorization: Bearer {{driveToken}}
+Accept: application/json
+
+# ================================================================ E　認証 (サービスアカウント)
+
+### E40a トークンの要求 (コードが送る形。JWT のヘッダーに kid なし)
+# 注意: 05 の 4.3 の gcloud の署名は kid が付く。kid なしの JWT は、コードと同じ署名の処理 (Live テストの接続) で作ったものを使う
+# 見る: 応答の全文 (access_token は伏せる)。expires_in・token_type・ほかの項目
+POST {{tokenUrl}}
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion={{assertion}}
+
+### E40b kid 付きの JWT
+POST {{tokenUrl}}
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion={{assertionKid}}
+
+### E40c exp を iat + 3601 秒にした JWT (上限の境目)
+# 見る: 通るか・invalid_grant か。iat を数分だけ過去・未来にずらした JWT でも送り、時計のずれの許容を見る
+POST {{tokenUrl}}
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion={{assertionExp3601}}
+
+### E41a 失敗: 別の鍵で署名した JWT
+# 見る (E41a〜f 共通): ステータス・error・error_description の全文
+POST {{tokenUrl}}
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion={{assertionWrongKey}}
+
+### E41b 失敗: iss (サービスアカウントのメールアドレス) が違う
+POST {{tokenUrl}}
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion={{assertionWrongIss}}
+
+### E41c 失敗: 無効にしたサービスアカウント (検証用のものを無効にできるときだけ)
+POST {{tokenUrl}}
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion={{assertionDisabledSa}}
+
+### E41d 失敗: 消した鍵 (検証用の鍵を消せるときだけ)
+POST {{tokenUrl}}
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion={{assertionDeletedKey}}
+
+### E41e 失敗: スコープの綴りが違う
+POST {{tokenUrl}}
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion={{assertionBadScope}}
+
+### E41f 失敗: exp が長すぎる (iat + 2 時間)
+POST {{tokenUrl}}
+Content-Type: application/x-www-form-urlencoded
+
+grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion={{assertionLongExp}}
+
+### E42a 期限の切れたトークンで API を呼ぶ (1 時間以上前に取ったトークン)
+# 前提: 401 (コードは 1 回だけトークンを取り直す)
+# 見る: ステータス・error.status・WWW-Authenticate ヘッダーの全文
+GET {{sheets}}/{{book}}?fields=spreadsheetId
+Authorization: Bearer {{expiredToken}}
+Accept: application/json
+
+### E42b 取り消されたトークンで API を呼ぶ (https://oauth2.googleapis.com/revoke で取り消せたときだけ)
+GET {{sheets}}/{{book}}?fields=spreadsheetId
+Authorization: Bearer {{revokedToken}}
+Accept: application/json
+
+### E43a 自前の JWT をそのまま Bearer に使う: Sheets (aud = https://sheets.googleapis.com/ の JWT。推測の aud)
+# 見る: 通るか。失敗しても「使えない」の証明にはならないので、応答をそのまま控える
+GET {{sheets}}/{{book}}?fields=spreadsheetId
+Authorization: Bearer {{selfSignedSheets}}
+Accept: application/json
+
+### E43b 自前の JWT をそのまま Bearer に使う: Chat (aud = https://chat.googleapis.com/ の JWT。推測の aud)
+GET {{chat}}/spaces
+Authorization: Bearer {{selfSignedChat}}
+Accept: application/json
+
+### E44a Sheets API を有効にしていないプロジェクトのサービスアカウントのトークン
+# 見る: ステータス・error.status・error.details[].reason と domain・metadata (コードはこれらを見分けたい)
+GET {{sheets}}/{{book}}?fields=spreadsheetId
+Authorization: Bearer {{disabledApiToken}}
+Accept: application/json
+
+### E44b 組織のポリシーで拒否されるとき (そういう条件を用意できたときだけ)
+GET {{sheets}}/{{orgBook}}?fields=spreadsheetId
+Authorization: Bearer {{policyToken}}
+Accept: application/json
+
+### E45a 組織の外への共有を禁じている組織のブックを、別のプロジェクトのサービスアカウントで読む
+# 画面で: 組織のブックの共有にサービスアカウントのメールアドレスを足せるか (断られるか) を先に見る。共有ドライブのブックでも同じ
+# 見る: 共有の操作の結果と、この要求の結果
+GET {{sheets}}/{{orgBook}}?fields=spreadsheetId
+Authorization: Bearer {{externalToken}}
+Accept: application/json
+
+# ================================================================ F　Google Chat (アプリ認証 chat.bot。検証用のスペース・利用者だけ)
+
+### F55a アプリが入っているスペースの一覧 (Chat アプリの設定を保存し、検証者がアプリを追加した後)
+# 画面で (05 の 4.1 の 4): 対話の機能をオフにした設定で保存できるか。検証者が Chat の画面でアプリを見つけて追加できるか
+# 見る: 対話の受け口なしで DM のスペースができるか (spaceType が DIRECT_MESSAGE のものがあるか)
+GET {{chat}}/spaces
+Authorization: Bearer {{chatToken}}
+Accept: application/json
+
+### F46a DM を引く: アプリとの DM がある利用者 (コードが送る形: FindDirectMessageAsync)。応答の name から space を入れる
+# 前提: 応答の name が spaces/…
+# 見る: 応答の全文
+GET {{chat}}/spaces:findDirectMessage?name={{user}}
+Authorization: Bearer {{chatToken}}
+Accept: application/json
+
+### F46b DM を引く: アプリとの DM を開いていない利用者
+# 前提: 404 (コードは DirectMessageNotFound にする)
+# 見る: ステータス・error.status・error.message
+GET {{chat}}/spaces:findDirectMessage?name={{userNoDm}}
+Authorization: Bearer {{chatToken}}
+Accept: application/json
+
+### F46c DM を引く: 存在しない利用者
+GET {{chat}}/spaces:findDirectMessage?name={{userAbsent}}
+Authorization: Bearer {{chatToken}}
+Accept: application/json
+
+### F46d DM を引く: 別の組織の利用者 / アプリをブロックした利用者 (userOther を入れ替えて 1 つずつ)
+GET {{chat}}/spaces:findDirectMessage?name={{userOther}}
+Authorization: Bearer {{chatToken}}
+Accept: application/json
+
+### F48a users/{メールアドレス} で DM を引く
+# 見る: 403 か (資料ではアプリ認証では使えない)。数字の ID は、管理コンソール / Directory API の users.id と見比べる
+GET {{chat}}/spaces:findDirectMessage?name={{userEmail}}
+Authorization: Bearer {{chatToken}}
+Accept: application/json
+
+### F48b 本文のメンションに users/{メールアドレス} を使う (検証用のスペース)
+# 見る: 通るか。画面でメンションになるか・文字のままか
+POST {{chat}}/spaces/{{teamSpace}}/messages?requestId={{$guid}}
+Authorization: Bearer {{chatToken}}
+Content-Type: application/json
+
+{"text":"REQ-01 検証 F48b <{{userEmail}}>"}
+
+### F49a 投稿 (コードが送る形: SendAsync)。requestId と messageId は変数のまま
+# 見る: 応答の全文 (name・createTime・sender・space・text・formattedText)
+POST {{chat}}/spaces/{{space}}/messages?requestId={{requestId}}&messageId={{messageId}}
+Authorization: Bearer {{chatToken}}
+Content-Type: application/json
+
+{"text":"REQ-01 検証 F49a\n<https://example.com/x|記録を開く>"}
+
+### F49b 同じ requestId・同じ messageId・同じ本文でもう一度
+# 前提: 前の投稿が返る (重ならない)
+# 見る: ステータス。name が F49a と同じか。応答に欠けている項目。画面で投稿が 1 つか。数分後・1 時間後・翌日にも送って、効く期間を見る
+POST {{chat}}/spaces/{{space}}/messages?requestId={{requestId}}&messageId={{messageId}}
+Authorization: Bearer {{chatToken}}
+Content-Type: application/json
+
+{"text":"REQ-01 検証 F49a\n<https://example.com/x|記録を開く>"}
+
+### F49c 同じ requestId・同じ messageId・違う本文
+# 見る: 応答の text はどちらか。F50b で読んだ保存の本文はどちらか
+POST {{chat}}/spaces/{{space}}/messages?requestId={{requestId}}&messageId={{messageId}}
+Authorization: Bearer {{chatToken}}
+Content-Type: application/json
+
+{"text":"REQ-01 検証 F49c (本文を変えた)"}
+
+### F50a 同じ messageId・別の requestId
+# 前提: 409 (コードは 409 のとき、F50b の形で読んで確かめる)
+# 見る: ステータス・error.status (ALREADY_EXISTS か)・error.message
+POST {{chat}}/spaces/{{space}}/messages?requestId={{$guid}}&messageId={{messageId}}
+Authorization: Bearer {{chatToken}}
+Content-Type: application/json
+
+{"text":"REQ-01 検証 F50a"}
+
+### F50b client-… の ID で投稿を読む (コードが送る形: ConfirmAsync)
+# 前提: アプリ認証で、自分の投稿を client-… の ID で読める
+# 見る: ステータス。name (client-… のままか・サーバーの ID か)。text が F49a のものか
+GET {{chat}}/spaces/{{space}}/messages/{{messageId}}
+Authorization: Bearer {{chatToken}}
+Accept: application/json
+
+### F50c messageId が 63 文字ちょうど (client- を含む)
+POST {{chat}}/spaces/{{space}}/messages?requestId={{$guid}}&messageId=client-req01-63-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Authorization: Bearer {{chatToken}}
+Content-Type: application/json
+
+{"text":"REQ-01 検証 F50c"}
+
+### F50d messageId が 64 文字
+# 見る: ステータス・error.message
+POST {{chat}}/spaces/{{space}}/messages?requestId={{$guid}}&messageId=client-req01-64-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+Authorization: Bearer {{chatToken}}
+Content-Type: application/json
+
+{"text":"REQ-01 検証 F50d"}
+
+### F50e messageId に使えない文字 (大文字・下線)
+POST {{chat}}/spaces/{{space}}/messages?requestId={{$guid}}&messageId=client-REQ01_Upper
+Authorization: Bearer {{chatToken}}
+Content-Type: application/json
+
+{"text":"REQ-01 検証 F50e"}
+
+### F50f スペース (DM でない) への投稿を client-… の ID で読む。先に同じ messageId で teamSpace に投稿しておく (F49a の space を teamSpace に替えて送る)
+GET {{chat}}/spaces/{{teamSpace}}/messages/{{messageId}}
+Authorization: Bearer {{chatToken}}
+Accept: application/json
+
+### F51a リンクの書式
+# 見る: 画面で「記録を開く」と表示され、押すと URL が開くか
+POST {{chat}}/spaces/{{space}}/messages?requestId={{$guid}}
+Authorization: Bearer {{chatToken}}
+Content-Type: application/json
+
+{"text":"REQ-01 検証 F51a\n<https://example.com/records/1?tab=detail&id=000031|記録を開く>"}
+
+### F51b URL に | > 空白 日本語 があるとき (そのまま / エンコード)
+# 見る: 1 行目 (そのまま) と 2 行目 (%7C・%3E・%20・UTF-8 のエンコード) のそれぞれで、リンクの範囲と飛び先
+POST {{chat}}/spaces/{{space}}/messages?requestId={{$guid}}
+Authorization: Bearer {{chatToken}}
+Content-Type: application/json
+
+{"text":"REQ-01 検証 F51b\n<https://example.com/a|b>c d/日本語?q=1|そのまま>\n<https://example.com/a%7Cb%3Ec%20d/%E6%97%A5%E6%9C%AC%E8%AA%9E?q=1|エンコード>"}
+
+### F51c 本文の大きさの境目
+# 手順: text の REPLACE-… を、UTF-8 で 31,990 バイト・32,000 バイト・32,001 バイトになる文字に置き換えて 1 回ずつ送る
+#       (text だけで数えた場合と、要求の本文の全体で数えた場合のどちらが境目かを見る)
+# 見る: 通る最大のバイト数。超えたときのステータス・error.status・error.message
+POST {{chat}}/spaces/{{space}}/messages?requestId={{$guid}}
+Authorization: Bearer {{chatToken}}
+Content-Type: application/json
+
+{"text":"REPLACE-WITH-TEXT-OF-THE-SIZE-UNDER-TEST"}
+
+### F52a アプリが参加していないスペースへの投稿
+# 見る (F52a〜c): ステータス・error.status (コードは 404 を SpaceNotFound、403 を Forbidden にする)
+POST {{chat}}/spaces/{{notMemberSpace}}/messages?requestId={{$guid}}
+Authorization: Bearer {{chatToken}}
+Content-Type: application/json
+
+{"text":"REQ-01 検証 F52a"}
+
+### F52b 存在しないスペースへの投稿
+POST {{chat}}/spaces/AAAAclbreq01absent/messages?requestId={{$guid}}
+Authorization: Bearer {{chatToken}}
+Content-Type: application/json
+
+{"text":"REQ-01 検証 F52b"}
+
+### F52c アプリが外されたスペースへの投稿
+POST {{chat}}/spaces/{{removedSpace}}/messages?requestId={{$guid}}
+Authorization: Bearer {{chatToken}}
+Content-Type: application/json
+
+{"text":"REQ-01 検証 F52c"}
+
+### F52d スペースのメンバーでない利用者へのメンション
+# 見る: 通るか。画面でメンションになるか。その利用者に通知が出るか
+POST {{chat}}/spaces/{{teamSpace}}/messages?requestId={{$guid}}
+Authorization: Bearer {{chatToken}}
+Content-Type: application/json
+
+{"text":"REQ-01 検証 F52d <{{userNoDm}}>"}
+
+### F52e 全員へのメンション
+POST {{chat}}/spaces/{{teamSpace}}/messages?requestId={{$guid}}
+Authorization: Bearer {{chatToken}}
+Content-Type: application/json
+
+{"text":"REQ-01 検証 F52e <users/all>"}
+
+### F53a 通知の出方
+# 画面で: 検証者の端末で、① ふつうの状態 ② アプリの DM をミュート ③ 通知をオフ (応答不可) にして、1 回ずつ送る
+# 見る: それぞれで端末に通知が出るか。応答に違いがあるか (無ければ、成功と通知は API では見分けられない)
+POST {{chat}}/spaces/{{space}}/messages?requestId={{$guid}}
+Authorization: Bearer {{chatToken}}
+Content-Type: application/json
+
+{"text":"REQ-01 検証 F53a"}
+
+### F54a 上限 (わざと超えさせない。実測の途中で 429 が出たら、そのときの応答を控える)
+# 見る: 429 の本文 (error.status・error.details)・Retry-After ヘッダーの有無
+POST {{chat}}/spaces/{{space}}/messages?requestId={{$guid}}
+Authorization: Bearer {{chatToken}}
+Content-Type: application/json
+
+{"text":"REQ-01 検証 F54a"}
+
+# ================================================================ G　上限とエラーの形
+
+### G56a 400: 範囲の誤り
+# 見る (G56a・b): error.code・error.status・error.message・error.details。message にブックの ID・範囲が入るか (コードは文言をそのまま利用者に見せる)
+GET {{sheets}}/{{book}}/values/{{qProjects}}%21A0%3AZZZZ0
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### G56b 400: 存在しないタブ
+GET {{sheets}}/{{book}}/values/%27NoSuchTab%27%21A1
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### G57a 429 (わざと超えさせない。実測の途中で出たら、そのときの応答を控える)
+# 見る: Retry-After の有無。error.status (RESOURCE_EXHAUSTED か)・error.details[].reason・metadata (どの枠か)
+GET {{sheets}}/{{book}}?fields=spreadsheetId
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### G58a 書き込みが 500・503・タイムアウトで終わったとき: 書こうとしたキーがあるかを読む
+# 見る: 失敗した要求のキー (clb-live-…) が A 列にあるか (あれば「失敗の応答でも書けていた」)
+GET {{sheets}}/{{book}}/values/{{qLab}}%21A1%3AA200?valueRenderOption=UNFORMATTED_VALUE
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### G59a リダイレクト
+# 準備: VS Code の設定で "rest-client.followredirect": false にしてから、このファイルの要求を送る
+# 見る: 実測の途中で 3xx が返ることがあるか。あれば Location のホスト (ID は伏せる)
+GET {{sheets}}/{{book}}?fields=spreadsheetId
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### G60a (任意) Chat の一覧のページ (管理者が承認した chat.app.messages.readonly のトークンがあるときだけ)
+# 見る: nextPageToken。messages が空のページに nextPageToken が付くことがあるか
+GET {{chat}}/spaces/{{teamSpace}}/messages?pageSize=1
+Authorization: Bearer {{chatListToken}}
+Accept: application/json
+
+### G60b (任意) 次のページ (G60a の nextPageToken を pageToken に入れる)
+GET {{chat}}/spaces/{{teamSpace}}/messages?pageSize=1&pageToken={{pageToken}}
+Authorization: Bearer {{chatListToken}}
+Accept: application/json
+
+# ================================================================ H　グリッドの読み出しと、書くときだけ付ける目印 (いまのコードの作り)
+
+### H61a 行の読み出し (コードが送る形: ReadGridAsync。見出しの行から rowCount まで)
+# 前提: startRow・startColumn は無ければ 0。行の末尾の空のセルは省かれる。全部が空の行は values が無い。stringValue "" は空と同じ
+# 見る: 応答の全文。data[0] に startRow・startColumn があるか。途中の空のセル ({} か)・全部が空の行 ({} か)・
+#       行の末尾の空のセル・タブの末尾の空の行が省かれるか。rowData の添字と行番号 (A 列のキー) の対応
+GET {{sheets}}/{{book}}?ranges={{qProjects}}%211%3A{{last}}&fields=sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(effectiveValue))))
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### H61b 型の推定で送る形 (InferColumnsAsync)
+# 見る: 書式を足すと、行の末尾・タブの末尾の省かれ方が H61a と変わるか (配列の長さ)
+GET {{sheets}}/{{book}}?ranges={{qProjects}}%211%3A{{last}}&fields=sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(effectiveValue,effectiveFormat/numberFormat/type,userEnteredValue/formulaValue))))
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### H61c 依頼書 04 の fields
+GET {{sheets}}/{{book}}?ranges={{qProjects}}%211%3A{{last}}&fields=sheets(data(startRow,startColumn,rowData(values(effectiveValue,userEnteredValue,effectiveFormat(numberFormat)))))
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### H61d 2 行目から読む (startRow が 1 で返るか)
+# 前提: startRow が「見出しの行 - 1」でなければ例外にしている
+GET {{sheets}}/{{book}}?ranges={{qProjects}}%212%3A{{last}}&fields=sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(effectiveValue))))
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### H61e B2 から読む (startRow・startColumn が 1 で返るか)
+GET {{sheets}}/{{book}}?ranges={{qProjects}}%21B2%3AJ{{last}}&fields=sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(effectiveValue))))
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### H62a エラーの種類 (I 列)
+# 前提: type は NULL_VALUE・DIVIDE_BY_ZERO・VALUE・REF・NAME・NUM・N_A・LOADING (ほかは #ERROR! として扱う)
+# 画面で (コピーの側でよい): #REF!・#VALUE!・#NAME?・#NUM!・#NULL!・#ERROR! になる数式も足しておく
+# 見る: type ごとの errorValue.message と formattedValue (画面の文字。0 除算が #DIV/0! か)
+GET {{sheets}}/{{copyBook}}?ranges={{qProjects}}%21I1%3AI{{last}}&fields=sheets(data(rowData(values(effectiveValue,formattedValue,userEnteredValue))))
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### H63a 値の入る項目 (C〜H 列)
+# 見る: 日付・日時・時刻・経過時間・通貨が numberValue か。チェックボックスが boolValue か (オフのとき boolValue: false が出るか・省かれるか)。
+#       0 の数値で numberValue: 0 が出るか。数式 ="" が stringValue: "" で返るか
+GET {{sheets}}/{{book}}?ranges={{qProjects}}%21C1%3AH{{last}}&fields=sheets(data(rowData(values(effectiveValue,userEnteredValue))))
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### H64a 5,000 行 × 20 列: values.get (比較の基準。B17a と同じ)
+# 見る (H64a〜c): 応答の時間 (3 回の中央値)・本文の大きさ (バイト)
+GET {{sheets}}/{{book}}/values/{{qLoad}}%21A1%3AT5000?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=SERIAL_NUMBER
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### H64b 5,000 行 × 20 列: グリッド (コードの形)
+GET {{sheets}}/{{book}}?ranges={{qLoad}}%211%3A5000&fields=sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(effectiveValue))))
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### H64c グリッドを行で分けて読む (前の半分。後の半分は 2501:5000 に変えて送る)
+GET {{sheets}}/{{book}}?ranges={{qLoad}}%211%3A2500&fields=sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(effectiveValue))))
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### H66a 目印を付ける (コードが送る形: CreateRowAnchorAsync)。応答の metadataId を mid に入れる
+# 前提: replies[0].createDeveloperMetadata.developerMetadata.metadataId が数値で返る
+# 見る: 応答の全文 (metadataId・location.locationType・location.dimensionRange)
+POST {{sheets}}/{{book}}:batchUpdate
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"requests":[{"createDeveloperMetadata":{"developerMetadata":{"metadataKey":"{{anchorKey}}","metadataValue":"{{guid}}","location":{"dimensionRange":{"sheetId":{{testId}},"dimension":"ROWS","startIndex":{{start}},"endIndex":{{end}}}},"visibility":"PROJECT"}}}]}
+
+### H66b 2 行を指して目印を付ける
+# 見る: ステータス・error.status・error.message
+POST {{sheets}}/{{book}}:batchUpdate
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"requests":[{"createDeveloperMetadata":{"developerMetadata":{"metadataKey":"{{anchorKey}}","metadataValue":"{{guid}}-2rows","location":{"dimensionRange":{"sheetId":{{testId}},"dimension":"ROWS","startIndex":{{start}},"endIndex":{{nextEnd}}}},"visibility":"PROJECT"}}}]}
+
+### H68a 目印の行を読む (コードが送る形: ReadAnchoredRowAsync)
+# 前提: valueRanges[0].valueRange.range が 'Lab'!A5:Z5 か 'Lab'!5:5 の形で、そこから行番号を取れる。数式は = で始まる文字。合う行が無ければ valueRanges が無いか空
+# 見る: range の字面 (引用符・列の範囲・末尾の空の列を含むか)。values の長さ。目印を外した後に送ったときの応答 (0 件の形)
+POST {{sheets}}/{{book}}/values:batchGetByDataFilter
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"dataFilters":[{"developerMetadataLookup":{"metadataId":{{mid}}}}],"majorDimension":"ROWS","valueRenderOption":"FORMULA"}
+
+### H68b 目印の位置を数値で読む (developerMetadata:search)
+# 見る: matchedDeveloperMetadata[0].developerMetadata.location.dimensionRange (sheetId・startIndex・endIndex)。0 件のときの応答
+POST {{sheets}}/{{book}}/developerMetadata:search
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"dataFilters":[{"developerMetadataLookup":{"metadataId":{{mid}}}}]}
+
+### H71a 行の一部の列だけを書く (B と D だけ。D29b と同じ形)
+# 準備: D29a → H66a (r = 5)。H71b を先に 1 回送って、書く前の姿を控える
+# 前提: null の A・C・E は書かれない
+POST {{sheets}}/{{book}}/values:batchUpdateByDataFilter
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"valueInputOption":"RAW","data":[{"dataFilter":{"developerMetadataLookup":{"metadataId":{{mid}}}},"majorDimension":"ROWS","values":[[null,"h71",null,71,null]]}]}
+
+### H71b 書いた行の数式と書式を読む (書く前と後に送る)
+# 見る: A のキー・C と E の formulaValue が残っているか。C と E の太字・背景色が残っているか。B と D が変わったか
+GET {{sheets}}/{{book}}?ranges={{qLab}}%21{{r}}%3A{{r}}&fields=sheets(data(startRow,rowData(values(userEnteredValue,effectiveValue,userEnteredFormat(textFormat/bold,backgroundColor)))))
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### H67a 目印を外す (コードが送る形: DeleteRowAnchorAsync)。続けて同じ要求をもう一度送る (合う目印が無いとき)
+# 見る: 1 回目の replies[0].deleteDeveloperMetadata.deletedDeveloperMetadata (件数が分かるか)。2 回目のステータスと応答 (エラーか・空の replies か)
+POST {{sheets}}/{{book}}:batchUpdate
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"requests":[{"deleteDeveloperMetadata":{"dataFilter":{"developerMetadataLookup":{"metadataId":{{mid}}}}}}]}
+
+### H67b 目印を外す: キーと値で指す (比較用)。続けてもう一度送る
+POST {{sheets}}/{{book}}:batchUpdate
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"requests":[{"deleteDeveloperMetadata":{"dataFilter":{"developerMetadataLookup":{"metadataKey":"{{anchorKey}}","metadataValue":"{{guid}}"}}}}]}
+
+### H69a 目印があるかを読む (コードが送る形: RowAnchorExistsAsync)。Z04 の前と後に送る
+# 前提: 行を消すと目印も消え、この GET が 404 になる (コードは 404 以外のエラーを失敗として扱う)
+# 見る: 消す前の応答の全文。消した後のステータス・error.status・error.message
+GET {{sheets}}/{{book}}/developerMetadata/{{mid}}
+Authorization: Bearer {{rw}}
+Accept: application/json
+
+### Z04 目印の行を消す (コードが送る形: DeleteRowAsync)。相手は Lab の使い捨ての行だけ (start・end を H68b で確かめてから)
+POST {{sheets}}/{{book}}:batchUpdate
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"requests":[{"deleteDimension":{"range":{"sheetId":{{testId}},"dimension":"ROWS","startIndex":{{start}},"endIndex":{{end}}}}}]}
+
+### H69b 目印が残っていないかを検索で読む (Z04 の後)。上書きの貼り付けの後は D28v → D28w で見る
+# 見る: 0 件か。応答の形
+POST {{sheets}}/{{book}}/developerMetadata:search
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"dataFilters":[{"developerMetadataLookup":{"metadataKey":"{{anchorKey}}","metadataValue":"{{guid}}"}}]}
+
+### H70a 同じ Cloud プロジェクトの別のサービスアカウントから、PROJECT の目印を検索する (ブックをそのサービスアカウントにも共有しておく)
+# 見る: H66a で付けた目印が見えるか
+POST {{sheets}}/{{book}}/developerMetadata:search
+Authorization: Bearer {{otherSaToken}}
+Content-Type: application/json
+
+{"dataFilters":[{"developerMetadataLookup":{"metadataKey":"{{anchorKey}}"}}]}
+
+### H73a 残った目印を探す (キーだけで検索)
+# 準備: D28a の後、H66a を guid を変えて 3 回送り、目印を 3 つ残す (外しそこねた状態)
+# 見る: 3 つとも返るか。作った日時など「古い目印」を見分けられる項目があるか
+POST {{sheets}}/{{book}}/developerMetadata:search
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"dataFilters":[{"developerMetadataLookup":{"metadataKey":"{{anchorKey}}"}}]}
+
+### H73b 残った目印を 1 つだけ消す (mid に H73a の 1 つを入れる)
+POST {{sheets}}/{{book}}:batchUpdate
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"requests":[{"deleteDeveloperMetadata":{"dataFilter":{"developerMetadataLookup":{"metadataId":{{mid}}}}}}]}
+
+### H73c もう一度探す (ほかの 2 つが残っているか)
+# 画面で: 目印が残った行を画面で並べ替える・コピーする・消すなどして、利用者の操作に変わった所が無いかを見る
+POST {{sheets}}/{{book}}/developerMetadata:search
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"dataFilters":[{"developerMetadataLookup":{"metadataKey":"{{anchorKey}}"}}]}
+
+### H73d このキーの目印を全部消す (片付け。検証用のブックでだけ送る)
+# 見る: deletedDeveloperMetadata の件数。1 つも無いときの応答
+POST {{sheets}}/{{book}}:batchUpdate
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"requests":[{"deleteDeveloperMetadata":{"dataFilter":{"developerMetadataLookup":{"metadataKey":"{{anchorKey}}"}}}}]}
+
+# ================================================================ 片付け
+
+### Z05 Requests の使い捨ての行を探す (A 列)。clb-live- で始まる行の番号を控える
+GET {{sheets}}/{{book}}/values/{{qRequests}}%21A1%3AA200?valueRenderOption=UNFORMATTED_VALUE
+Authorization: Bearer {{ro}}
+Accept: application/json
+
+### Z06 Requests の使い捨ての行を 1 行消す
+# 送る前に: Z05 で、その行の A 列が clb-live- で始まることを確かめ、reqStart (行番号 - 1) と reqEnd (行番号) を入れる。
+#           下の行から順に消す (上を消すと下の行番号がずれる)。消した後に Z05 でもう一度確かめる
+POST {{sheets}}/{{book}}:batchUpdate
+Authorization: Bearer {{rw}}
+Content-Type: application/json
+
+{"requests":[{"deleteDimension":{"range":{"sheetId":{{requestsId}},"dimension":"ROWS","startIndex":{{reqStart}},"endIndex":{{reqEnd}}}}}]}
+
+### Z07 最後に: Z01 (Lab を空にする) と H73d (目印を全部消す) を送り、コピーのブックと Chat の検証の投稿は画面で片付ける
+GET {{sheets}}/{{book}}?fields=sheets.properties(sheetId,title)
+Authorization: Bearer {{ro}}
+Accept: application/json
