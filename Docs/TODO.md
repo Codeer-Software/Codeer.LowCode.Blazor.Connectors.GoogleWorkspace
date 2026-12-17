@@ -7,6 +7,7 @@
 
 **揃うもの**: 検証用の Google Cloud のプロジェクト (Sheets API・Chat API を有効) とサービス アカウントの鍵、業務のデータの無いスプレッドシート、Chat を試すなら Workspace の組織と Chat アプリの設定。
 外部の調査者への依頼書 `Docs/04-GoogleWorkspace-ResearchRequest.md` の回答があれば先に読む。
+環境の作り方と進み具合は `Docs/TestEnvironment.md` (2026-12-16 に書いた。まだ通していない)。
 
 **手順**:
 
