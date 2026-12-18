@@ -397,6 +397,30 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         [Test]
+        public void Chatの無いスペースは形が合えば403で合わなければ400()
+        {
+            //REQ-01 の 52 (F52b)。2026-12-18 の実測: 実在の ID の 1 文字を替えた ID は 403、キットの作り物の ID は 400。404 ではない。投稿でも読み出しでも同じ
+            const string denied = "{\"code\":403,\"message\":\"Permission denied to perform the requested action on the specified resource, or the resource doesn't exist.\",\"status\":\"PERMISSION_DENIED\"}";
+            const string malformed = "{\"code\":400,\"message\":\"Missing or malformed space resource name in the request. Make sure the space resource name follows this format: spaces/{space}\",\"status\":\"INVALID_ARGUMENT\"}";
+            Assert.That(Text(Post("spaces/AAAAshapeZZ", "x", "r1", null, "MARKUP_SYNTAX_CHAT")!["error"]), Is.EqualTo(denied));
+            Assert.That(Text(Chat("GET", "/v1/spaces/AAAAshapeZZ/messages/client-absent")!["error"]), Is.EqualTo(denied));
+            Assert.That(Text(Post("spaces/AAAAclbreq01absent", "x", "r2", null, "MARKUP_SYNTAX_CHAT")!["error"]), Is.EqualTo(malformed));
+            Assert.That(Text(Chat("GET", "/v1/spaces/AAAAclbreq01absent/messages/client-absent")!["error"]), Is.EqualTo(malformed));
+        }
+
+        [Test]
+        public void Chatの本文は32000バイトまで通る()
+        {
+            //REQ-01 の 51 (F51c)。2026-12-18 の実測: 半角だけでも日本語でも、UTF-8 で 32,000 バイトまで通り、32,001 バイトで 400 (文字数でなくバイト数)
+            Post("spaces/shape-dm", new string('a', 32000), "r1", null, "MARKUP_SYNTAX_CHAT");
+            Assert.That(_status, Is.EqualTo(200));
+            Post("spaces/shape-dm", new string('あ', 10666) + "aa", "r2", null, "MARKUP_SYNTAX_CHAT");
+            Assert.That(_status, Is.EqualTo(200));
+            var large = Post("spaces/shape-dm", new string('あ', 10667), "r3", null, "MARKUP_SYNTAX_CHAT")!;
+            Assert.That(Text(large["error"]), Is.EqualTo("{\"code\":400,\"message\":\"After markup processing, the total message size (text and cards) is too large.\",\"status\":\"INVALID_ARGUMENT\"}"));
+        }
+
+        [Test]
         public void Chatの本文は書式を指定しなければMarkdownで読まれて1つの改行が空白になる()
         {
             //キットに無い要求 (2026-12-18 の実測。新しく作った Chat アプリの既定)。Markdown のほかの解釈は、モックは再現しない

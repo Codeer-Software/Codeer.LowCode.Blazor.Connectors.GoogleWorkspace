@@ -84,6 +84,8 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
 | 別の `requestId` で同じ `messageId` | 400 `INVALID_ARGUMENT` (`Failed to create a message with the specified request id ... and thread key ...`)。409 ではない |
 | `messageId` の形の誤り (64 文字・大文字・下線) | 400 `INVALID_ARGUMENT` (`Client assigned message IDs must be less than 64 characters ...`) |
 | 無い投稿を読む | 403 `PERMISSION_DENIED` (`... or the resource doesn't exist.`)。404 ではない |
+| 無いスペースへの投稿・無いスペースの投稿を読む | 404 ではない。形の合う ID は 403 `PERMISSION_DENIED` (無い投稿と同じ文言)、形の合わない ID は 400 `INVALID_ARGUMENT` (`Missing or malformed space resource name in the request. ...`)。モックは、登録していないスペースのうち、11 文字の英数字・`_`・`-` の ID を「形が合う」として分ける (実物の決まりは分からない。見た ID が 11 文字だった) |
+| 大きすぎる本文 | UTF-8 で 32,000 バイトまで通り、32,001 バイトで 400 `INVALID_ARGUMENT` (`After markup processing, the total message size (text and cards) is too large.`) |
 | 本文の書式 | `markupSyntax` を付けなければ `MARKUP_SYNTAX_MARKDOWN` (1 つだけの改行は空白。続けた 2 つの改行と、行末の空白 2 つ + 改行は残る)。`MARKUP_SYNTAX_CHAT` を付けると `text` は送ったまま |
 
 ## 実物との違い (モックが再現していない所)

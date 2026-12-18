@@ -120,6 +120,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// 送る前の確かめ (宛先の形・許可したスペース・リンク・本文の大きさ・ID の形) に合わなければ Failed。DM が無ければ Failed (DirectMessageNotFound。共有のスペースへ回さない)。
         /// 429 は待ってやり直す。投稿を送ったあと応答を受け取れなかった・5xx なら、messageId で投稿を読んで確かめ、あれば Sent、無い / 確かめられなければ Unknown。
         /// 400 で断られたときも投稿を読む (同じ MessageId の投稿が既にあると、実物は 400 を返す)。あれば Sent、無ければ Failed (Rejected)。
+        /// 無いスペース・Chat アプリのいないスペースは、実物では 404 でなく 403 なので Failed (Forbidden)。スペースの ID の形が合わなければ Failed (Rejected)。
         /// </summary>
         public async Task<GoogleChatNotificationResult> SendAsync(GoogleChatNotification notification, CancellationToken cancellationToken = default)
         {
@@ -206,7 +207,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         }
 
         //messageId で投稿を読む。あれば Sent、読めなければ Unknown。投稿が無いと分かったときは absent (null なら Unknown)。
-        //実物は、無い投稿を読むと 404 でなく 403 を返す (実測。権限が無いときと同じ応答)
+        //実物は、無い投稿を読むと 404 でなく 403 を返す (実測。権限が無いときと同じ応答)。
+        //スペースの ID の形が合わないときは、投稿も読み出しも 400 で断られる (実測)。断られた宛先に投稿はできていないので、これも「無い」
         async Task<GoogleChatNotificationResult> ConfirmAsync(string space, string messageId, GoogleChatNotificationResult? absent, CancellationToken cancellationToken)
         {
             try
@@ -215,7 +217,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 var name = json != null && json.RootElement.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() : null;
                 return new GoogleChatNotificationResult(GoogleChatNotificationStatus.Sent, name, null, false);
             }
-            catch (GoogleWorkspaceException e) when (absent != null && e.Kind is GoogleWorkspaceErrorKind.NotFound or GoogleWorkspaceErrorKind.Forbidden)
+            catch (GoogleWorkspaceException e) when (absent != null &&
+                (e.Kind is GoogleWorkspaceErrorKind.NotFound or GoogleWorkspaceErrorKind.Forbidden || (e.Kind == GoogleWorkspaceErrorKind.InvalidRequest && (int?)e.StatusCode == 400)))
             {
                 return absent;
             }

@@ -55,7 +55,7 @@ Source/
 │   └── SpecDocs/GoogleSheets.md         # AI がスプレッドシートのモジュールを設計するための仕様 (デザイン側のことだけ。Chat は書かない)
 ├── Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test/    # NUnit
 │   ├── Harness/                         # MockHarness (TestServer のモック + コネクター + ModuleDataIO)・FakeHandler (偽物の HTTP)・TestKeys (実行ごとに作る RSA の鍵)
-│   └── Live/                            # 実物の Google を相手にするテスト (環境変数が無ければ Ignore。Sheets の 3 件は 2026-12-17、Chat の 1 件は 2026-12-18 に実物で成功)
+│   └── Live/                            # 実物の Google を相手にするテスト (環境変数が無ければ Ignore。Sheets の 3 件は 2026-12-17、Chat の 2 件は 2026-12-18 に実物で成功)
 ├── Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest/ # Example のサーバー + モックをテストの中で起動してブラウザで操作 (.NET 10)
 ├── Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.DesignerTest/ # Example のデザイナを起動して Friendly で操作 (WPF・.NET 8。モックはテストのプロセスの中に Kestrel で立てる)
 ├── Example/                             # サンプルアプリ (Web アプリ・デザイナ・デザイン・UpdateMetadata)。Docs/Example.md
@@ -75,7 +75,7 @@ dotnet build-server shutdown
   (`"C:/Program Files/Microsoft Visual Studio/<版>/<エディション>/MSBuild/Current/Bin/MSBuild.exe" <csproj> -restore -m:1 -v:m -p:UseSharedCompilation=false -nodeReuse:false`)
 - dotnet CLI は `MSBUILDDISABLENODEREUSE=1` と `-m:1`。終わったら `dotnet build-server shutdown`
 - ソース (`.cs`・`.csproj`・`.md`・`.json`) は CRLF・UTF-8
-- `.Test` は 151 件・2 秒ほど (ほかに Live の 4 件は環境変数が無ければ Ignore)
+- `.Test` は 155 件・2 秒ほど (ほかに Live の 5 件は環境変数が無ければ Ignore)
   - `SettingsTest`: 接続文字列の読み取りと誤り・鍵が文言に出ないこと
   - `ConnectionTest`: 偽物の HTTP (`FakeHandler`) で、JWT の形と署名・トークンの持ち回り・401 / 429 / 5xx・書き込みを送り直さないこと・リダイレクト
   - `DefinitionTest`: 型の推定・見出しの誤り・メタ情報のファイル (書き出し・KeepType・読めないファイル)
@@ -152,6 +152,7 @@ dotnet build-server shutdown
 - 投稿は `POST v1/{space}/messages?requestId=<UUID>&messageId=client-...` に `{text, markupSyntax: MARKUP_SYNTAX_CHAT}`。本文は Topic + 改行 + リンク (`AllowedLinkOrigins` の https だけ)。Topic に制御文字 (改行以外) と `< >` は不可。32,000 バイトを超えたら送らない
 - `SendAsync` は例外を投げず `Sent` / `Failed` / `Unknown` で返す (作るときの設定の誤りだけ例外)。やり直すのは 429 だけ。応答なし・5xx・409 は `GET v1/{space}/messages/client-...` で確かめ、あれば `Sent`、無い / 確かめられなければ `Unknown` (`NotConfirmed`)
   - 400 で断られたときも投稿を読む (実物は、別の `requestId` で同じ `messageId` を送ると 409 でなく 400 を返す)。あれば `Sent`、無ければ `Failed` (`Rejected`)、確かめられなければ `Unknown`。無い投稿の GET は、実物では 404 でなく 403
+  - 読む要求も 400 で断られたら (スペースの ID の形が合わない)、投稿は無いので `Failed` (`Rejected`)。無いスペースは、実物では 404 でなく 403 なので `Failed` (`Forbidden`。`SpaceNotFound` は 404 のときだけで、実物では見ていない)
 - 書式は投稿ごとに Chat 構文を指定する (Chat アプリの構成の「マークアップ構文」の既定は、新しいアプリでは Markdown。指定しないと、改行 1 つが空白になり、題の `[文字](URL)` が宛先の見えないリンクになる)。
   Chat 構文でも、題の `*` `_` `~` `` ` `` は書式になり、URL らしい文字はリンクになる (`Docs/GoogleChat.md` の「制限」)
 - **Extras のメンションへの結線はしていない。** Connectors.M365 の Teams の通知と同じ状況 (M365 の CLAUDE.md の「設計: Teams の通知」と `Docs/ExtrasNotifierRequest.md`)。Extras の届け方の口 (`IPersonalNotifier` など。ブランチ `feature/mention`・未公開) が公開されたら、別のパッケージに届け方を作る (`Docs/TODO.md` の 3)
@@ -237,7 +238,9 @@ dotnet build-server shutdown
   - `findDirectMessage`: DM があれば 200、無ければ 404 `NOT_FOUND` (作り物の ID の値によっては 400)
   - 投稿: 同じ `requestId` は、本文を変えても初めの投稿が返る。別の `requestId` で同じ `messageId` は 400 `INVALID_ARGUMENT` (409 でない)。`client-...` の ID で読める (応答の `name` はサーバーの ID)。無い投稿の GET は 403。`messageId` は 63 文字まで
   - 本文の書式: 指定しなければ Markdown (改行 1 つは空白・記号は書式・`[文字](URL)` はリンク)。`markupSyntax: MARKUP_SYNTAX_CHAT` を付けると送ったまま (メンション `<users/数字>` も効く)
-  - **コードを直した**: 投稿に `markupSyntax` を付ける・400 で断られたときに投稿を読んで確かめる。Live テストの Chat の 1 件が成功
+  - 本文は UTF-8 で 32,000 バイトまで通り、32,001 バイトで 400 (文字数でなくバイト数。コードの上限と同じ)。リンクの URL は、`_` `*` `~`・クエリを含んでも全体が 1 つのリンクになる (画面で確かめた)
+  - 無いスペースへの投稿は 404 でない: 形の合う ID (実在の ID の 1 文字を替えたもの) は 403 `PERMISSION_DENIED`、形の合わない ID は 400 `INVALID_ARGUMENT`。投稿を読む要求でも同じ
+  - **コードを直した**: 投稿に `markupSyntax` を付ける・400 で断られたときに投稿を読んで確かめる・その読む要求も 400 で断られたら「投稿は無い」とする (形の合わないスペースの ID で `Unknown` になっていた)。Live テストの Chat の 2 件が成功
 - エラーの応答の形 (2026-12-18。`Docs/TestEnvironment.md` の 6 章の順 11。前提どおりで、コードもモックも直していない):
   - Sheets API: 存在しない ID は 404 `NOT_FOUND`、共有していないサービスアカウントは 403 `PERMISSION_DENIED`、範囲の誤り・無いタブは 400 `INVALID_ARGUMENT` (文言にタブの名前と範囲が入る。ブックの ID は入らない)、
     壊れたトークンは 401 `UNAUTHENTICATED`、読み取りのトークンでの書き込みは 403 (`Request had insufficient authentication scopes.`)。どれも `error.code`・`error.message`・`error.status` の形
@@ -252,7 +255,7 @@ dotnet build-server shutdown
 - 本体の `ModuleDataIO` を通して: 一覧 (先頭ゼロ・0 円・日本語・日付)、条件 (一致・大小・部分一致・空・and / or・否定)、並び・2 ページ目・総件数、Id での 1 件、リンクの結合とリンク越しの条件・並び、一覧の項目での条件 (exists)、集計 (合計 23,000・U01 かつ進行中 2 件・軸)
 - 追加 (RAW・INSERT_ROWS・シリアル値・途中に空の行があるタブ)・GUID の採番・キーの重なり・更新 (書く列だけ・書式が残る)・削除・タブの ID が 0 のタブ・AllowWrite=false・キーの無い表・数式の列・行のずれの検出・倍精度で表せない数
 - キーの重複 / 空・見出しの変更・MaxRows 超え・セルのエラー・型に合わない値の例外、タブの名前を変えても読めること、途中の空行
-- Chat: DM・DM なし・スペース (許可 / 不許可)・宛先 / リンク / 題 / messageId の誤り・大きすぎる本文・429・応答なしからの確かめ (Sent / Unknown)・送り直しで重ならないこと・書式の指定・400 で断られたときの確かめ (Sent / Failed / Unknown)
+- Chat: DM・DM なし・スペース (許可 / 不許可)・宛先 / リンク / 題 / messageId の誤り・大きすぎる本文・429・応答なしからの確かめ (Sent / Unknown)・送り直しで重ならないこと・書式の指定・400 で断られたときの確かめ (Sent / Failed / Unknown)・無いスペース (Forbidden)・形の合わないスペースの ID (Rejected)
 - 行の目印: 目印を付ける前・確かめた後の行の挿入・並べ替え・削除 (モックの目印は行と一緒に動く。実物でも同じだった)。削除の後の目印の残りで別の行を消したことに気づくこと
 - セルのエラー (`errorValue`) とエラーの文字を入力したセルの区別
 - モックの応答の形が実測と同じこと (`MockShapeTest`)
@@ -261,7 +264,7 @@ dotnet build-server shutdown
 
 ### 未確認 (実物の Google で見ていない。`Docs/TODO.md` の 1・`Docs/TestEnvironment.md` の 6 章の順 11 より後)
 
-- Chat の残り: アプリを入れていない実在の利用者・別の組織の利用者への `findDirectMessage`、アプリのいないスペース・外されたスペースへの投稿 (403 / 404 の形)、本文の大きさの境目、429、通知の出方、インタラクティブ機能をオフにした Chat アプリでの投稿
+- Chat の残り: アプリを入れていない実在の利用者・別の組織の利用者への `findDirectMessage`、アプリのいるはずのスペースからアプリを外したとき・アプリを入れていない実在のスペースへの投稿 (無いスペースと同じ 403 かどうか)、メンションつきの本文の大きさの境目、メールアドレスでの宛先の指定、429、通知の出方、インタラクティブ機能をオフにした Chat アプリでの投稿
 - エラーの残り: 429・5xx の本文と `Retry-After`、1 時間たって期限の切れたトークン・取り消したトークン、無効にしたサービスアカウント・消した鍵、ゴミ箱に入れたブック。`HttpRequestError` による「つながる前の失敗」の分類。
   実測したエラー (下の「実物の Google で確かめたこと」) も、要求を直接送って応答を見ただけで、コネクターを通した例外の文言は実物で見ていない
 - セルのエラーのほかの種類 (`VALUE`・`NAME`・`NUM`・`NULL_VALUE` など)、結合したセル (`merges`)、足した行が列の書式をどう引き継ぐか、コピーのブックで見る項目

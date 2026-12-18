@@ -872,6 +872,8 @@ namespace GoogleWorkspace.Mock
         // ---------------------------------------------------------------- Chat
 
         static readonly Regex ClientIdPattern = new("^client-[a-z0-9-]{1,56}$", RegexOptions.CultureInvariant);
+        //実物のスペースの ID の形 (見た ID は 11 文字の英数字・_・-)。実物の決まりは分からないので、無いスペースの応答を分けるためだけに使う
+        static readonly Regex RealSpaceIdPattern = new("^[A-Za-z0-9_-]{11}$", RegexOptions.CultureInvariant);
 
         MockResponse Chat(string method, string path, Dictionary<string, string> query, string body)
         {
@@ -885,7 +887,12 @@ namespace GoogleWorkspace.Mock
             var parts = path["/v1/".Length..].Split('/');
             if (parts.Length < 3 || parts[0] != "spaces" || parts[2] != "messages") throw new MockError(404, "Not found.");
             var spaceName = "spaces/" + parts[1];
-            if (!_spaces.Contains(spaceName)) throw new MockError(404, "Space not found.");
+            if (!_spaces.Contains(spaceName))
+            {
+                //実物は、無いスペースに 404 を返さない (実測): 形の合う ID は 403 (権限が無いときと同じ)、形の合わない ID は 400。投稿でも読み出しでも同じ
+                if (RealSpaceIdPattern.IsMatch(parts[1])) throw new MockError(403, "Permission denied to perform the requested action on the specified resource, or the resource doesn't exist.");
+                throw new MockError(400, "Missing or malformed space resource name in the request. Make sure the space resource name follows this format: spaces/{space}");
+            }
             if (parts.Length == 3 && method == "POST")
             {
                 var requestId = query.GetValueOrDefault("requestId");
@@ -903,7 +910,7 @@ namespace GoogleWorkspace.Mock
                 var json = JsonNode.Parse(body) as JsonObject;
                 var text = json?["text"]?.GetValue<string>() ?? string.Empty;
                 if (text.Length == 0) throw new MockError(400, "Message is empty.");
-                if (32000 < Encoding.UTF8.GetByteCount(text)) throw new MockError(400, "Message text is too long.");
+                if (32000 < Encoding.UTF8.GetByteCount(text)) throw new MockError(400, "After markup processing, the total message size (text and cards) is too large.");   //文言は実物のもの (実測。32,000 バイトまで通る)
                 //書式の種類。指定が無ければ Chat アプリの構成の既定 (新しく作ったアプリは Markdown。実測)
                 var markup = json?["markupSyntax"]?.GetValue<string>() ?? "MARKUP_SYNTAX_MARKDOWN";
                 if (markup != "MARKUP_SYNTAX_MARKDOWN" && markup != "MARKUP_SYNTAX_CHAT") throw new MockError(400, "Invalid value at 'message.markup_syntax'.");

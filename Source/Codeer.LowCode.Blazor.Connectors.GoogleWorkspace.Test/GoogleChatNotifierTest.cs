@@ -261,6 +261,35 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         [Test]
+        public async Task 形の合わないスペースのIDは確かめの要求も断られてFailed()
+        {
+            //設定の書き誤り。実物は投稿も投稿の読み出しも 400 で断る (実測。モックも同じ)。断られた宛先に投稿はできていないので、Unknown にしない
+            var notifier = _h.CreateNotifier(e => e.AllowedSpaces = ["spaces/mock-team-typo"]);
+
+            var result = await notifier.SendAsync(Notification(new ChatSpace("spaces/mock-team-typo")));
+
+            Assert.That(result.Status, Is.EqualTo(GoogleChatNotificationStatus.Failed));
+            Assert.That(result.ReasonCode, Is.EqualTo(GoogleChatReasonCodes.Rejected));
+            Assert.That(result.Retryable, Is.False);
+            Assert.That(ChatRequests.Select(e => e.Method), Is.EqualTo(new[] { "POST", "GET" }));
+            Assert.That(_h.Mock.Messages, Is.Empty);
+        }
+
+        [Test]
+        public async Task 無いスペースは権限が無いときと同じFailed()
+        {
+            //実物は、形の合う無いスペースに 404 でなく 403 を返す (実測。モックも同じ)。無いスペースと、Chat アプリのいないスペースは見分けられない
+            var notifier = _h.CreateNotifier(e => e.AllowedSpaces = ["spaces/AAAAmockZZZ"]);
+
+            var result = await notifier.SendAsync(Notification(new ChatSpace("spaces/AAAAmockZZZ")));
+
+            Assert.That(result.Status, Is.EqualTo(GoogleChatNotificationStatus.Failed));
+            Assert.That(result.ReasonCode, Is.EqualTo(GoogleChatReasonCodes.Forbidden));
+            Assert.That(result.Retryable, Is.False);
+            Assert.That(ChatRequests.Select(e => e.Method), Is.EqualTo(new[] { "POST" }));
+        }
+
+        [Test]
         public async Task 権限が無ければFailed()
         {
             _h.Mock.AddFault(new MockFault { Method = "GET", PathContains = "findDirectMessage", Status = 403 });
