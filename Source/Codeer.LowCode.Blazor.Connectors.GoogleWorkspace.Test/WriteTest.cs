@@ -323,6 +323,60 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(h.WriteRequests, Is.Empty);
         }
 
+        //Projects の G 列を、配列数式の列にする (起点は originRow。それより下の行は流し込んだ値)。数値は decimal で渡す (int の JsonValue は、モックが値として読めない)
+        static void AddArrayColumn(MockSheet s, int originRow)
+        {
+            s.SetCell(1, 6, MockHarness.Cell(originRow == 1 ? new JsonObject { ["formula"] = "={\"Double\";ARRAYFORMULA(E2:E*2)}", ["value"] = "Double" } : "Double"));
+            if (originRow == 2) s.SetCell(2, 6, MockHarness.Cell(new JsonObject { ["formula"] = "=ARRAYFORMULA(E2:E*2)", ["value"] = 30000m }));
+            for (var r = originRow + 1; r <= 4; r++) s.SetCell(r, 6, MockHarness.Cell(new JsonObject { ["spill"] = r == 2 ? 30000m : r == 3 ? 0m : 16000m }));
+        }
+
+        [TestCase(2)]
+        [TestCase(1)]
+        public async Task 配列数式の列がある表に行を足しても配列数式は壊れない(int originRow)
+        {
+            //実物では、配列数式の流し込み先に "" を書くと、起点が #REF! になって列の値が全部消える (2026-12-18 の実測。モックも同じ)。
+            //流し込み先には数式の印が無いので、「値があるのに入力が無いセル」の列を読み取り専用と推定し、追加では null を送る (書かない)
+            await using var h = await MockHarness.StartAsync(editMock: m => m.EditSheet(MockHarness.SpreadsheetId, MockHarness.ProjectsSheet, s => AddArrayColumn(s, originRow)));
+
+            AssertSucceeded(await h.AddAsync("Project", "000034", FillProject));
+
+            var sheet = h.Mock.GetSheet(MockHarness.SpreadsheetId, MockHarness.ProjectsSheet);
+            Assert.That(sheet.Cell(originRow, 6)!.Error, Is.Null);
+            Assert.That(sheet.Cell(4, 6)!.Value, Is.EqualTo(16000m));
+            //配列数式の列 (7 列目) は null (書かない)
+            Assert.That(h.WriteRequests.Single().Body, Does.EndWith(",46419,null]]}"));
+            //足した後も読める (壊れていれば、起点のセルのエラーで例外になる)
+            Assert.That((await h.ListAsync("Project", null)).Select(Id), Is.EquivalentTo(new[] { "000031", "000032", "000033", "000034" }));
+        }
+
+        [Test]
+        public async Task 配列数式が流し込んだ列は更新できない()
+        {
+            await using var h = await MockHarness.StartAsync(editMock: m => m.EditSheet(MockHarness.SpreadsheetId, MockHarness.ProjectsSheet, s =>
+            {
+                //金額の列を、見出しの行に起点を置いた配列数式にする (データの行には数式の印が無い)
+                s.SetCell(1, 4, MockHarness.Cell(new JsonObject { ["formula"] = "={\"Amount\";ARRAYFORMULA(H2:H*2)}", ["value"] = "Amount" }));
+                for (var r = 2; r <= 4; r++) s.SetCell(r, 4, MockHarness.Cell(new JsonObject { ["spill"] = 1000m * r }));
+            }));
+
+            var result = await h.UpdateAsync("Project", "000031", d => d.Fields["Amount"] = new NumberFieldData { Value = 1m });
+            Assert.That(result.ExceptionMessage, Does.Contain("formulas"));
+            Assert.That(h.WriteRequests, Is.Empty);
+        }
+
+        [Test]
+        public async Task 追加で値の無い列は空の文字でなくnullを送る()
+        {
+            //"" を送ると、見えない空の文字がセルに入る (実物では ISBLANK が FALSE になる。2026-12-18 の実測)
+            AssertSucceeded(await _h.AddAsync("Project", "000034", d => d.Fields["Name"] = new TextFieldData { Value = "名前だけ" }));
+
+            var body = _h.WriteRequests.Single().Body;
+            Assert.That(body, Does.Not.Contain("\"\""));
+            Assert.That(body, Does.EndWith(",null,null,null,null]]}"));
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet)[4].Take(2), Is.EqualTo(new object?[] { "000034", "名前だけ" }));
+        }
+
         [Test]
         public async Task 数式の列は読み取り専用で更新できない()
         {

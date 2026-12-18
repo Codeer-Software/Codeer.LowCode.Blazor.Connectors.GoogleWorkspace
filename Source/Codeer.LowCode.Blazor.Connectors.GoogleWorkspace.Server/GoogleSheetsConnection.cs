@@ -182,7 +182,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// 表の列の定義を、見出しの行とデータの行のセルの値・書式から作る (メタ情報の更新)。
         /// 見出し = 見出しの行の A 列から最後の空でないセルまで (空・重複・列名に使えない見出しはエラー)。
         /// 型 = データの行のセル: 数値 (日付の書式 → Date・日時の書式 → DateTime・ほか → Number)・文字 → String・真偽 → Bool。型が混ざる・値が 1 つも無い列は String。
-        /// 数式のある列は読み取り専用。セルのエラーはエラー。previous (表名 → 前の列) の KeepType の列は、前の型をそのまま使う。
+        /// 数式のある列と、配列数式が値を流し込んでいる列は読み取り専用。セルのエラーはエラー。previous (表名 → 前の列) の KeepType の列は、前の型をそのまま使う。
         /// </summary>
         internal async Task<List<SheetsTableDefinition>> InferTableDefinitionsAsync(IEnumerable<string>? tables, Func<string, IReadOnlyList<SheetsColumnDefinition>?>? previous)
         {
@@ -208,11 +208,13 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
 
         async Task<List<SheetsColumnDefinition>> InferColumnsAsync(string table, SheetProperties sheet, IReadOnlyList<SheetsColumnDefinition>? previous)
         {
-            using var grid = await ReadGridAsync(table, sheet, "values(effectiveValue,effectiveFormat/numberFormat/type,userEnteredValue/formulaValue)");
+            using var grid = await ReadGridAsync(table, sheet, "values(effectiveValue,effectiveFormat/numberFormat/type,userEnteredValue)");
             var rows = grid.Rows;
 
             static JsonElement? Effective(JsonElement cell)
                 => cell.ValueKind == JsonValueKind.Object && cell.TryGetProperty("effectiveValue", out var e) && e.ValueKind == JsonValueKind.Object ? e : null;
+            static bool HasFormula(JsonElement cell)
+                => cell.ValueKind == JsonValueKind.Object && cell.TryGetProperty("userEnteredValue", out var entered) && entered.ValueKind == JsonValueKind.Object && entered.TryGetProperty("formulaValue", out _);
 
             //見出し
             var headerCells = rows.Count == 0 ? new List<JsonElement>() : Cells(rows[0]);
@@ -234,6 +236,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             var types = new SheetsColumnType?[headers.Count];
             var mixed = new bool[headers.Count];
             var readOnly = new bool[headers.Count];
+            //見出しが数式の列 (見出しの行に起点を置いた配列数式 ={"見出し";ARRAYFORMULA(...)} など) は、データの行が無くても読み取り専用
+            for (var c = 0; c < headers.Count; c++) readOnly[c] = HasFormula(headerCells[c]);
             var count = 0;
             for (var r = 1; r < rows.Count; r++)
             {
@@ -243,9 +247,11 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 {
                     var cell = cells[c];
                     if (cell.ValueKind != JsonValueKind.Object) continue;
-                    if (cell.TryGetProperty("userEnteredValue", out var entered) && entered.ValueKind == JsonValueKind.Object && entered.TryGetProperty("formulaValue", out _))
-                        readOnly[c] = true;
+                    if (HasFormula(cell)) readOnly[c] = true;
                     if (Effective(cell) is not { } value) continue;
+                    //値があるのに入力が無いセルは、配列数式が流し込んだ値 (実測: 起点のセルだけに formulaValue があり、流し込み先には userEnteredValue が無い)。
+                    //ここに書くと配列数式が #REF! になるので、読み取り専用
+                    if (!cell.TryGetProperty("userEnteredValue", out _)) readOnly[c] = true;
                     SheetsColumnType? type = null;
                     if (value.TryGetProperty("errorValue", out _))
                         throw new GoogleWorkspaceException($"{Owner}: the cell of row {(Settings.HeaderRow + r).ToString(CultureInfo.InvariantCulture)}, column '{headers[c]}' of table '{table}' is an error. Fix the cell in the spreadsheet.",

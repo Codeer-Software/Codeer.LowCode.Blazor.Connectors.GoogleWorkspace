@@ -500,7 +500,8 @@ namespace GoogleWorkspace.Mock
             };
             if (!cell.IsEmpty)
             {
-                if (fields.UserEntered)
+                //配列数式が流し込んだ値のセルは、入力が無い (実測: fields が userEnteredValue でも userEnteredValue/formulaValue でも、userEnteredValue は無い)
+                if (fields.UserEntered && !cell.Spill)
                 {
                     if (cell.Formula != null) o["userEnteredValue"] = new JsonObject { ["formulaValue"] = cell.Formula };
                     else if (fields.FormulaOnly) o["userEnteredValue"] = new JsonObject();
@@ -620,6 +621,9 @@ namespace GoogleWorkspace.Mock
                 while (sheet.Rows.Count < at - 1) sheet.Rows.Add(new());
                 sheet.Rows.Insert(at - 1 + count, newRow);
                 sheet.RowCount++;
+                //"" も、配列数式の流し込みを邪魔する (実測)。null は邪魔しない
+                for (var c = 0; c < cells.Count; c++)
+                    if (cells[c] != null) sheet.BlockArrays(at + count, firstColumn - 1 + c);
                 count++;
             }
             result["updates"] = new JsonObject
@@ -649,6 +653,7 @@ namespace GoogleWorkspace.Mock
                     foreach (var value in row as JsonArray ?? new())
                     {
                         sheet.SetCell(r, c - 1, RawCell(value));
+                        if (value != null) sheet.BlockArrays(r, c - 1);
                         c++;
                         cellsUpdated++;
                     }
@@ -843,6 +848,7 @@ namespace GoogleWorkspace.Mock
                         var cell = RawCell(cells[c]);
                         if (metadata.Sheet.Cell(row, c)?.Format is { } format) (cell ??= new MockCell()).Format = format;
                         metadata.Sheet.SetCell(row, c, cell);
+                        metadata.Sheet.BlockArrays(row, c);
                         columnsUpdated.Add((metadata.Sheet, c));
                     }
                     cellsUpdated += written.Count;

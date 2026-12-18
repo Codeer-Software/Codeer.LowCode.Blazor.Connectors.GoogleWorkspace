@@ -132,6 +132,30 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         [Test]
+        public async Task 配列数式が流し込んだ列と見出しが数式の列は読み取り専用()
+        {
+            //実物では、配列数式の起点のセルだけに数式の印があり、流し込み先は値だけで入力が無い (2026-12-18 の実測。モックも同じ)
+            _h.EditSheet(MockHarness.ProjectsSheet, s =>
+            {
+                //G: 起点がデータの 1 行目 / H: 起点が見出しの行 / I: 見出しが数式でデータがまだ無い / J: ほかの列から横に流し込まれた値だけ / K: ふつうの値
+                s.SetCell(1, 6, MockHarness.Cell("InData"));
+                s.SetCell(2, 6, MockHarness.Cell(new JsonObject { ["formula"] = "=ARRAYFORMULA(E2:E*2)", ["value"] = 30000m }));
+                s.SetCell(3, 6, MockHarness.Cell(new JsonObject { ["spill"] = 0m }));
+                s.SetCell(1, 7, MockHarness.Cell(new JsonObject { ["formula"] = "={\"InHeader\";ARRAYFORMULA(E2:E*3)}", ["value"] = "InHeader" }));
+                s.SetCell(2, 7, MockHarness.Cell(new JsonObject { ["spill"] = 45000m }));
+                s.SetCell(1, 8, MockHarness.Cell(new JsonObject { ["formula"] = "={\"NoData\";ARRAYFORMULA(IF(A2:A=\"\",,1))}", ["value"] = "NoData" }));
+                s.SetCell(1, 9, MockHarness.Cell("Sideways"));
+                s.SetCell(2, 9, MockHarness.Cell(new JsonObject { ["spill"] = "x" }));
+                s.SetCell(1, 10, MockHarness.Cell("Plain"));
+                s.SetCell(2, 10, MockHarness.Cell(1m));
+            });
+
+            var definition = await _h.Connector.GetDefinitionAsync("Projects");
+
+            Assert.That(definition.SheetColumns.Where(e => e.IsReadOnly).Select(e => e.Name), Is.EqualTo(new[] { "InData", "InHeader", "NoData", "Sideways" }));
+        }
+
+        [Test]
         public void 数式の列はキーにできない()
         {
             _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(2, 0, MockHarness.Cell(new JsonObject { ["formula"] = "=\"000031\"", ["value"] = "000031" })));

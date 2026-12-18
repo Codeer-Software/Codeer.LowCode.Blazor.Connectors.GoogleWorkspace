@@ -34,7 +34,7 @@ Provider=GoogleSheets;SpreadsheetId=mock-spreadsheet-0001;Sheets=Projects:101:Pr
 
 Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` → `spaces/mock-dm-0002`、スペース `spaces/mock-team-0001`・`spaces/mock-team-0002`。
 
-セルの書き方: 文字・数値・真偽はそのまま。`{"value": 46376, "format": "DATE"}` (書式つきの数値。`DATE`・`DATE_TIME`・`TIME` など)、`{"formula": "=A1*2", "value": 10}` (数式)、`{"error": "#DIV/0!"}` (エラー値)、`{"format": "DATE"}` (値が無く書式だけのセル)。
+セルの書き方: 文字・数値・真偽はそのまま。`{"value": 46376, "format": "DATE"}` (書式つきの数値。`DATE`・`DATE_TIME`・`TIME` など)、`{"formula": "=A1*2", "value": 10}` (数式)、`{"error": "#DIV/0!"}` (エラー値)、`{"format": "DATE"}` (値が無く書式だけのセル)、`{"spill": 30000}` (配列数式が流し込んだ値。入力の無いセル。起点は、同じ列の上にある、数式に `ARRAYFORMULA` を含むセル)。
 
 ## 受け付ける要求
 
@@ -67,6 +67,7 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
 | グリッドの `data[].startRow`・`startColumn` | 0 のとき無い。1 以上のとき入る |
 | グリッドのセル | `numberValue: 0`・`boolValue: false` は入る。計算の結果が空の数式 (`=""`) は `effectiveValue` が無い。エラーの `N_A` は `message` が無い |
 | グリッドの `fields` | セルの項目は `fields` で求めたものだけ返す。書式 (`effectiveFormat`) を求めると、値が無く書式だけのセル (とその行) も返る。`userEnteredValue/formulaValue` を求めると、数式でないセルは `userEnteredValue: {}` |
+| 配列数式 (2026-12-18) | 起点のセルだけに `userEnteredValue.formulaValue` があり、流し込んだセルは `effectiveValue` だけ (`userEnteredValue` が無い。`fields` が `userEnteredValue` でも `userEnteredValue/formulaValue` でも)。流し込み先のセルに値か `""` が書かれると (`values:append`・`values:batchUpdate`・`values:batchUpdateByDataFilter`)、起点が `errorValue` の `REF` になり、流し込んだ値が消える。`null` (書かない) なら壊れない。`""` を書いたセルは、読んでも見えない |
 | `createDeveloperMetadata` の応答 | `replies[].createDeveloperMetadata.developerMetadata` (`metadataId`・`metadataKey`・`metadataValue`・`location`・`visibility`)。位置 `dimensionRange` の `sheetId` は、タブの ID が 0 のとき無い (`startIndex: 0` は入る)。応答の最上位に `commentUpdateState` |
 | 2 行以上を指す `createDeveloperMetadata` | 400 `INVALID_ARGUMENT` (`Invalid requests[0].createDeveloperMetadata: DimensionRange must represent a single row or column.`) |
 | `deleteDeveloperMetadata` の応答 | 外した目印が `deletedDeveloperMetadata` に入る。合う目印が無ければ `{"deleteDeveloperMetadata": {}}` |
@@ -94,8 +95,10 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
 
 - `POST .../developerMetadata:search` は受け付けません (コネクターは使いません。実物は、合う目印が無ければ `{}` を返します)
 - グリッドの `fields` は、セルの 3 つの項目 (`effectiveValue`・`effectiveFormat`・`userEnteredValue`) を求めたかどうかしか見ません。ほかの項目 (`formattedValue`・`numberFormat.pattern` など) は返しません。タブの一覧は `fields` に関わらず同じ項目を返します
-- エラーの `message` の文言は実物と違います (実物は `Function DIVIDE parameter 2 cannot be zero.` のような文)。実物で見たエラーの種類は `DIVIDE_BY_ZERO`・`N_A`・`REF` だけです
+- エラーの `message` の文言は実物と違います (実物は `Function DIVIDE parameter 2 cannot be zero.` のような文)。実物で見たエラーの種類は `DIVIDE_BY_ZERO`・`N_A`・`REF`・`VALUE`・`NAME`・`NUM`・`ERROR`・`NULL_VALUE` です (`LOADING` は見ていません)
 - タブの幅は 26 列 (それより右に値があればその列まで) として扱います。結合したセル・フィルター・列全体の書式 (行を足したときの書式の引き継ぎ) はありません。追加した行のセルには書式が付きません
+- 配列数式は計算しません。流し込んだ値はデータに書いたものだけで、足した行には流し込まれません。壊れた配列数式 (`#REF!`) は、邪魔をしている値を消しても戻りません (実物は戻ります)。
+  モックは、起点より下の同じ列の全部を流し込み先として扱います (実物は、数式の範囲と結果の大きさで決まります)。横に流し込む配列数式は、`spill` のセルを置けば読み出しの形だけ再現できます (書いたときに壊れる動きは無い)
 - 引用符の要るタブの名前は「英数字と `_` 以外を含む名前」としています (実物で引用符が付くのを見たのは、空白を含む名前だけです)
 - 値のある行が 1 つも無いタブへの `values:append` (範囲の始まりの行に挿し込み、`tableRange` を返さない) と、書くセルが 1 つも無い `values:batchUpdateByDataFilter` (合う目印が無いときと同じ応答) は、実物で見ていません。コネクターはどちらも送りません
 - Markdown として読む本文は、実測した改行の扱いだけを再現します (記号の書式・`[文字](URL)` のリンク・一覧は再現しません)。メンションの解釈 (`annotations`)・`formattedText`・`thread` も返しません

@@ -6,6 +6,7 @@ namespace GoogleWorkspace.Mock
     /// セル 1 つ。Value は計算後の値 (string / decimal / bool。空は null)。Formula があれば数式のセル (値は Value)。Error があればエラーのセル (#DIV/0! など)。
     /// Format は数値の書式の種類 (DATE / DATE_TIME / TIME / NUMBER / CURRENCY / TEXT など。Sheets API の numberFormat.type)。
     /// 値が無く Format だけのセルは、書式だけのセル (値としては空。グリッドの読み出しで fields に書式があるときだけ返る)。
+    /// Spill は、配列数式が流し込んだ値のセル (入力は無く、値だけがある。実物ではグリッドに userEnteredValue が無い)。起点は、同じ列の上にある、Formula に ARRAYFORMULA を含むセル。
     /// </summary>
     public sealed class MockCell
     {
@@ -13,6 +14,10 @@ namespace GoogleWorkspace.Mock
         public string? Formula { get; set; }
         public string? Error { get; set; }
         public string? Format { get; set; }
+        public bool Spill { get; set; }
+
+        /// <summary>配列数式の起点 (モックは、下の行の全部を流し込み先として扱う)。</summary>
+        public bool IsArrayOrigin => Formula != null && Formula.Contains("ARRAYFORMULA", StringComparison.OrdinalIgnoreCase);
 
         public bool IsEmpty => Value == null && Formula == null && Error == null;
 
@@ -20,7 +25,8 @@ namespace GoogleWorkspace.Mock
 
         /// <summary>
         /// mock-data.json のセルの書き方: null・"" = 空 / 文字 / 数値 / 真偽 /
-        /// {"value": 46376, "format": "DATE"} / {"formula": "=E2*2", "value": 30000} / {"error": "#DIV/0!"} / {"format": "DATE"} (書式だけのセル)。
+        /// {"value": 46376, "format": "DATE"} / {"formula": "=E2*2", "value": 30000} / {"error": "#DIV/0!"} / {"format": "DATE"} (書式だけのセル) /
+        /// {"spill": 30000} (配列数式が流し込んだ値)。
         /// </summary>
         public static MockCell? FromJson(JsonNode? node)
         {
@@ -32,7 +38,8 @@ namespace GoogleWorkspace.Mock
                     {
                         var cell = new MockCell
                         {
-                            Value = ToValue(o["value"]),
+                            Value = ToValue(o["spill"] ?? o["value"]),
+                            Spill = o["spill"] != null,
                             Formula = o["formula"]?.GetValue<string>(),
                             Error = o["error"]?.GetValue<string>(),
                             Format = o["format"]?.GetValue<string>(),
@@ -81,6 +88,25 @@ namespace GoogleWorkspace.Mock
         }
 
         public bool IsEmptyRow(int row) => row < 1 || Rows.Count < row || Rows[row - 1].All(e => e == null || e.IsEmpty);
+
+        /// <summary>
+        /// セルに値 ("" も含む) が書かれた後に呼ぶ。同じ列の上に配列数式の起点があれば、流し込みを邪魔されるので、起点を #REF! にして、流し込んだ値を消す。
+        /// 実物 (2026-12-18 の実測): 流し込み先に RAW で値や "" を書くと、起点が errorValue REF (Array result was not expanded because it would overwrite data in ...) になり、列の値が全部消える。
+        /// "" は、グリッドを読んでも見えない空の文字としてセルに残る。null (書かない) なら壊れない。
+        /// </summary>
+        public void BlockArrays(int row, int column)
+        {
+            for (var r = Math.Min(row - 1, Rows.Count); 1 <= r; r--)
+            {
+                var origin = Cell(r, column);
+                if (origin == null || !origin.IsArrayOrigin) continue;
+                origin.Error = "#REF!";
+                origin.Value = null;
+                for (var below = r + 1; below <= Rows.Count; below++)
+                    if (Cell(below, column) is { Spill: true }) Rows[below - 1][column] = null;
+                return;
+            }
+        }
 
         public MockSheet Clone() => new() { SheetId = SheetId, Title = Title, RowCount = RowCount, Rows = Rows.Select(r => r.Select(c => c?.Clone()).ToList()).ToList() };
     }

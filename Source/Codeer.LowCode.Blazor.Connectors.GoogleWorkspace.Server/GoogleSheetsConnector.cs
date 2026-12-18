@@ -91,7 +91,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
 
         /// <summary>
         /// 行を足す。タブを読んでキーが重ならないことを確かめてから、見出しの全部の列の値を 1 行にして末尾に足す (values:append)。
-        /// キーが空なら、文字の列のときだけ GUID を採番する。読み取り専用の列 (数式) には値を書かない (空にする)。
+        /// キーが空なら、文字の列のときだけ GUID を採番する。読み取り専用の列 (数式・配列数式の流し込み先) と値の無い列は、書かない (null を送る)。
         /// </summary>
         public async Task<ConnectorInsertResult> InsertAsync(ConnectorInsertCommand command)
         {
@@ -109,9 +109,14 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             if (!SheetsValues.TryConvert(key.Type, keyValue, out var keyConverted))
                 throw new GoogleWorkspaceException($"The key '{SheetsValues.Shorten(Convert.ToString(keyValue, CultureInfo.InvariantCulture))}' cannot be written to the key column '{key.Name}' of table '{definition.Name}'.", GoogleWorkspaceErrorKind.InvalidRequest);
 
+            //書かない列は null。"" を送ると、見えない空の文字がセルに入る (ISBLANK が FALSE になる)。配列数式の流し込み先に入ると、配列数式が #REF! になって列の値が全部消える (実測)
             var row = new JsonArray();
             foreach (var column in definition.SheetColumns)
-                row.Add(column.IsReadOnly ? JsonValue.Create(string.Empty) : SheetsValues.ToCell(definition.Name, column, values.GetValueOrDefault(column.Name)));
+            {
+                var value = column.IsReadOnly ? null : values.GetValueOrDefault(column.Name);
+                var cell = value == null ? null : SheetsValues.ToCell(definition.Name, column, value);
+                row.Add(cell is JsonValue text && text.TryGetValue<string>(out var s) && s.Length == 0 ? null : cell);
+            }
 
             await _connection.WriteLock.WaitAsync();
             try

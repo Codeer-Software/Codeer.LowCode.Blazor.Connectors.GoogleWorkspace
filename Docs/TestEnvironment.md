@@ -23,7 +23,7 @@ REQ-01 への公開資料による回答は [05-GoogleWorkspace-REQ-01.md](05-Go
 | 3.4 サービス アカウントと鍵 | 済み (2026-12-17。鍵を作れた。読み取り・読み書きのスコープでトークンを取得できた) |
 | 3.5 ブックを 2 つ作って共有する | 済み (2026-12-17。2 つとも 200・`Asia/Tokyo`・タブが揃っている。REQ-01 の 1・2 は `A01a`・`A01b` を送った: タブの ID が 0 のタブでも `sheetId: 0` が応答に入っていた。モックは省いていたので、2026-12-18 に実物に合わせた。コードは「無ければ 0」で読むので、直していない) |
 | 3.6 実測用のタブ | 済み (2026-12-17。入った値は [Details/Req01Rows.md](Details/Req01Rows.md)。D8 の 19 桁の数だけ、数値でなく文字で入った) |
-| 6 最初に確かめること (REQ-01 の実測) | 途中 (順 1〜10 は 2026-12-17、順 12 (Chat) は 2026-12-18 に済ませた。結果は 6 章「実測の結果」。順 12 で、前提と違う所が出た: 本文が Markdown として読まれる・同じ `messageId` の重なりは 409 でなく 400。同じ日に、コード・モック・テスト・文書を直した。コピーのブック `ClbReq01Copy` も作った。順 11 (エラーの応答の形) も 2026-12-18 に済ませた (前提どおり)。コピーのブックで見る項目と、Chat の残りはまだ) |
+| 6 最初に確かめること (REQ-01 の実測) | 途中 (順 1〜10 は 2026-12-17、順 12 (Chat) は 2026-12-18 に済ませた。結果は 6 章「実測の結果」。順 12 で、前提と違う所が出た: 本文が Markdown として読まれる・同じ `messageId` の重なりは 409 でなく 400。同じ日に、コード・モック・テスト・文書を直した。コピーのブック `ClbReq01Copy` も作った。順 11 (エラーの応答の形) も 2026-12-18 に済ませた (前提どおり)。コピーのブックで見る項目も 2026-12-18 に済ませ、配列数式の列で問題が 2 つ見つかり、同じ日にコード・モック・テスト・文書を直した (配列数式の列がある表への `Live/` のテストも成功)。Chat の残りのうち協力者の要るものと、5,000 行のタブはまだ) |
 | 3.7 Live 用のタブ | 済み (2026-12-17。書式を付けてから「値のみ貼り付け」で入れた。グリッドで読むと、`ProjectId` は文字 (`TEXT`)・金額は数値・日付は `DATE` のシリアル値。範囲が 1 行目・A 列から始まる応答に `startRow`・`startColumn` は無かった) |
 | 3.8 コネクターの要求で確かめる | 済み (2026-12-17。`Live/` の読み出しの 2 件が成功: 表の定義の推定・一覧の読み出し。書き込みの 1 件 (追加・更新・削除) も、同じ日に順 10 として流して成功。Chat の 1 件は、2026-12-18 に流して成功) |
 | 4 Chat の準備 | 済み (2026-12-18。Chat アプリの構成 (受け口は届かない URL)・Chat 用の鍵・利用者 A との DM・テスト用のスペース。Chat 用の鍵でトークンが取れ、利用者 A との DM を引けた。見たことは 4 章の「「構成」の画面で見たこと」と「準備の後に API で確かめたこと」。利用者 B は未定。投稿の実測 (6 章の順 12) と Live の Chat の 1 件も、同じ日に済ませた) |
@@ -413,6 +413,7 @@ Microsoft 365 のときとの違い: 秘密は鍵のファイルにあり、Powe
 |---|---|
 | `ConnectionStrings__GoogleSheetsLive` | コネクターの接続文字列の全体 (Live 用のブック。鍵はパスで指す) |
 | `GoogleWorkspaceTest__AllowWrite` | `1` のとき、行の追加・更新・削除のテストも動く (`-AllowWrite`。接続文字列も `AllowWrite=true` になる) |
+| `ConnectionStrings__GoogleSheetsLiveArray` | 配列数式の列がある表のテスト (`LiveArrayFormulaTest`) の接続文字列。`Set-GoogleTestEnvironment` は入れないので、流すときに手で入れる (コピーのブックの ID・`Sheets=ArrayLab:<AppendLab のタブの ID>:Key`・`AllowWrite=true`)。無ければ飛ばされる |
 | `GoogleWorkspaceTest__ChatKeyFile`・`GoogleWorkspaceTest__ChatSpace` | Chat の投稿のテストの鍵とスペース |
 | `GoogleWorkspaceTest__AllowSend` | `1` のとき、Chat へ投稿するテストも動く (`-AllowSend`) |
 
@@ -871,6 +872,42 @@ Claude Code が、キットの番号で 1 つずつ送ります (5 章の `Invok
 - この実測のために、5 章のスクリプトに JWT の一部を変える口 (`New-GoogleAssertion` の `-Variant`)・トークンの口の応答を見る `Invoke-GoogleTokenRequest`・`Invoke-GoogleApi` の `-Variant` / `-Bearer` を足しました
 - **実測の途中で、`E41e` の応答の `id_token` が伏せられずに、Claude Code の画面に 1 回表示されました** (伏せる処理が `access_token` だけを見ていたため。すぐに `id_token` も伏せるように直した)。
   表示されたのは、宛先 (`aud`) が綴りを誤ったスコープの文字になっている ID トークンで、有効なのは 1 時間。サービス アカウントの鍵ではなく、Google の API を呼べるアクセス トークンでもありません。リポジトリと記録フォルダには書かれていません
+
+2026-12-18 (コピーのブック `ClbReq01Copy` で見る項目。画面では入れず、API で用意した: タブ `CopyLab`・`AppendLab`・`O'Brien !東京🦌` を足し、値と数式は `USER_ENTERED` (画面で打つのと同じ解釈) で入れ、結合・非表示・フィルター・書式・入力規則は `batchUpdate` で付けた):
+
+| REQ-01 | キット | 結果 | 前提との違い |
+|---|---|---|---|
+| 62 | `H62a` の形 | エラーの種類: `="a"+1` は `VALUE`、`=NOSUCHFUNC()` は `NAME`、`=SQRT(-1)` は `NUM`、解析できない数式 (`=A1:A2 B1:B2`) は `ERROR` (表示 `#ERROR!`)、自分を指す数式は `REF` (`Circular dependency detected. ...`)。どれも `effectiveValue.errorValue` に `type` と `message`。`=IFERROR(1/0,"")` は `effectiveValue` が無い (空) | なし (コードは `errorValue` があれば、種類を問わず例外)。`LOADING` は見ていない |
+| 62 | (キットに無い) | **エラーの文字 (`#N/A`・`#VALUE!`・`#REF!`・`#NAME?`・`#NUM!`・`#NULL!`・`#ERROR!`・`#DIV/0!`) を `USER_ENTERED` で書式なしのセルに入れると、文字でなくエラーの値になる** (`userEnteredValue` も `effectiveValue` も `errorValue`。`type` だけで `message` は無い。`#NULL!` は `NULL_VALUE`)。`'#REF!` (先頭にアポストロフィ) と、`RAW` で入れたものは `stringValue` | 順 2 の記録「文字で入れた `#N/A` は `stringValue`」は、**貼り付けで入れたセル** (`Projects` の I7。書式なし) の結果。入れ方で変わる。画面で直に打ったときは見ていない。コードは `RAW` で書くので、コネクターが書いた `#N/A` は文字のまま |
+| 13 | `B13c` | 配列数式 (`Projects` の L2 に `=ARRAYFORMULA(D2:D7*2)`): 起点の L2 だけ `userEnteredValue.formulaValue` があり、**流し込み先 (L3〜L7) は `userEnteredValue` が無く `effectiveValue` だけ** | 前提どおり (`formulaValue` があれば数式の列)。ただし、起点がデータの行に無い配列数式 (見出しの行に起点を置く書き方・ほかの列から横に流し込む書き方) の列は、数式の列と推定されていなかった (下の「見つかった問題」。直した) |
+| 14 | `B14a` | 書式を付けずに入れた `2026-12-14` は `numberValue: 46370`・`numberFormat.type: DATE` (`pattern: yyyy-mm-dd`)。`25%` は `0.25`・`PERCENT` (`0%`) | なし (日付は Date、`PERCENT` はほかの数値と同じ Number) |
+| 15 | `B15a` | ブックのタイムゾーンを `Asia/Tokyo` → `America/New_York` に変えても、入力した日付・日時の `numberValue` は変わらない。`=NOW()` は、ブックのタイムゾーンの壁時計の時刻に変わる (14 時間ずれた)。戻した | なし (壁時計の時刻) |
+| 16・2 | `B16a`・`A02a` | 結合 (A1:B2 を `MERGE_ALL`): 左上のほかのセルの値は消える。グリッドでは `{}`、`values.get` では `""`。`merges` には `startRowIndex: 0`・`startColumnIndex: 0` が入る (0 でも省かれない)。タブの ID が 0 のタブの `merges` には `sheetId` が無い | なし (コードは `merges` を読まない。結合で消えたセルは空として読む) |
+| 16 | `B16b` | 非表示の行・非表示の列・フィルターで隠れた行は、グリッドにも `values.get` にも、そのまま返る (`rowMetadata` の `hiddenByUser`・`hiddenByFilter` で分かるが、コードは見ない) | なし。**コネクターは、画面で隠れている行も読む** |
+| 5 | `A05a`・`A05b` | タブ名 `O'Brien !東京🦌` は、`'O''Brien !東京🦌'!A1` で読める (グリッドの `ranges` でも `values.get` でも)。応答の `range` も同じ書き方。引用符を重ねない `'O'Brien !東京🦌'!A1` も 200 で通った | なし (コードは重ねて送る) |
+| 3 | `A03` | タブの ID は、改名しても変わらない。複製は新しい ID。消して同じ名前で作り直すと、別の新しい ID (使い回されない)。改名の後に古い名前で読むと 400 (`Unable to parse range`) | なし (タブを ID で結ぶ理由のとおり。作り直したタブは、接続文字列の ID を直す必要がある) |
+| 24・23 | `C24a`・`C23a` | 足した行は、すぐ上の行の書式 (`CURRENCY`・`DATE`)・入力規則 (リスト)・チェックボックスを引き継ぐ。`RAW` のシリアル値 46370 は、日付として表示される。**列全体に付けた `TEXT` の書式は、足した行のセルに付かない** (`000034` は文字のまま保存されるが、`numberFormat` が無い。すぐ下の空の行には `TEXT` が残っている)。「入力を拒否」のリストに無い値 (`zzz`) も、そのまま書かれる | 書式を引き継ぐかは前提に無かった。読み出しには影響しない。足した行のキーを、後から画面で打ち直すと、先頭のゼロが落ちる (`TEXT` の書式が無いため) |
+| 25 | `C25a`・`C25b` | 同時に 2 つずつ・10 回 (20 行) 足した。20 行とも別の行に入り、欠けも上書きも無い。**応答の `updatedRange` は、同時の 2 つで同じ行を指すことがある** (20 個のうちに重なりがあった) | なし (コードは `updatedRows` だけを見る)。応答の `updatedRange` を「足した行の位置」として使ってはいけない |
+
+- **見つかった問題 (2 つ。同じ日に、コード・モック・テスト・文書を直した)**:
+  1. **配列数式の列がある表に行を足すと、配列数式が壊れていた。** 直す前のコードは、数式の列 (読み取り専用) に空の文字 `""` を入れて足していた。足した行が配列数式の流し込み先に当たると、その `""` が邪魔をして、起点のセルが `#REF!` (`Array result was not expanded because it would overwrite data in H6.`) になり、列の全部の値が消える。
+     その後の読み出しは、起点のセルのエラーで例外になる (表が読めなくなる)。`""` は、グリッドを読んでも見えない (`userEnteredValue` が無い)。その列を `null` にして足すと、壊れずに、足した行にも流し込まれた (実測)。
+     **直し**: 追加では、読み取り専用の列と値の無い列に `null` を送る (書かない。`GoogleSheetsConnector.InsertAsync`)
+  2. **起点がデータの行に無い配列数式の列は、読み取り専用と推定されていなかった。** 流し込み先のセルに `formulaValue` が無いため。その列に値を書く (追加・更新) と、同じように配列数式が壊れる。
+     **直し**: 型の推定 (`GoogleSheetsConnection.InferColumnsAsync`) で `userEnteredValue` の全体を読み、「`effectiveValue` があって `userEnteredValue` が無いセル」のある列と、見出しのセルが数式の列を、読み取り専用にする。
+     応答の大きさは、ほとんど変わらない (`ClbReq01` の `Projects` の 1000 行で、725,680 → 729,077 文字)
+- 直すときに足した実測 (`AppendLab`。キットに無い要求):
+  - 見出しの行に起点を置いた配列数式 (I1 に `={"Arr2";ARRAYFORMULA(IF(A2:A="",,C2:C*3))}`): 見出しのセルに `formulaValue` があり、データの行は `effectiveValue` だけ (`userEnteredValue` が無い)
+  - `fields` が `userEnteredValue/formulaValue` のとき、入力のあるセルは `userEnteredValue: {}`、流し込み先は `userEnteredValue` 自体が無い。`userEnteredValue` の全体を求めても、流し込み先には無い
+  - 流し込み先に `values:batchUpdate` (`RAW`) で `""` を書いても、値 (`999`) を書いても、起点が `#REF!` になる。`""` で上書きし直しても戻らず、`values:clear` で消すと戻る
+  - **`RAW` の `""` を書いたセルは、空のセルにならない。** グリッドでは何も無いセルと同じに見える (`{}`) が、`ISBLANK` は FALSE・`COUNTA` は 1・`=J2=""` は TRUE (見えない空の文字が入る)。
+    コネクターが更新で値を消す (`""` を送る) と、空のセルでなく、空の文字のセルになる (読み出しは空として読む。**これは直していない**。`Docs/GoogleSheets.md` の「制限」に書いた)
+  - チェックボックス (`setDataValidation` の `BOOLEAN`) を付けたセルには、`userEnteredValue.boolValue: false` が入る (「値があって入力が無いセル」にはならない)。`ClbReq01` の `Projects` には、値があって入力が無いセルは 1 つも無い
+  - 直した後に、`Live/` の `LiveArrayFormulaTest` (配列数式の列がある `AppendLab` に、コネクターで行を足して消す) と、Sheets の 3 件が成功した。流した後の `AppendLab` に、エラーのセル・足した行・目印は残っていない。
+    モックと型の推定を変えたので、SeleniumTest (12 件) と DesignerTest (5 件) も流し直し、全部成功した
+- 直していない所 (制限として `Docs/GoogleSheets.md` に書いた): メタ情報を更新した後で配列数式を足した列は、読み取り専用にならない (更新の前の確かめは、目印の行を数式のまま読んで数式のセルを断るが、流し込み先は値として返るので見分けられない)
+- 用意したタブ (`CopyLab`・`AppendLab`・`O'Brien !東京🦌`) と、`Projects` の L1:N2 は、コピーのブックに残してある。タイムゾーンは `Asia/Tokyo` に戻した。目印は残っていない
+- まだのもの: 画面で直に打ったエラーの文字 (`#N/A`) がどう保存されるか、`LOADING` のエラー、5,000 行のタブ
 
 ### 会社の組織では送らない要求
 

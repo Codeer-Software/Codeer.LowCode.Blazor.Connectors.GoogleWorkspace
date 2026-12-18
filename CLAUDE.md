@@ -55,7 +55,7 @@ Source/
 │   └── SpecDocs/GoogleSheets.md         # AI がスプレッドシートのモジュールを設計するための仕様 (デザイン側のことだけ。Chat は書かない)
 ├── Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test/    # NUnit
 │   ├── Harness/                         # MockHarness (TestServer のモック + コネクター + ModuleDataIO)・FakeHandler (偽物の HTTP)・TestKeys (実行ごとに作る RSA の鍵)
-│   └── Live/                            # 実物の Google を相手にするテスト (環境変数が無ければ Ignore。Sheets の 3 件は 2026-12-17、Chat の 2 件は 2026-12-18 に実物で成功)
+│   └── Live/                            # 実物の Google を相手にするテスト (環境変数が無ければ Ignore。Sheets の 3 件は 2026-12-17、Chat の 2 件と配列数式の表の 1 件は 2026-12-18 に実物で成功)
 ├── Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest/ # Example のサーバー + モックをテストの中で起動してブラウザで操作 (.NET 10)
 ├── Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.DesignerTest/ # Example のデザイナを起動して Friendly で操作 (WPF・.NET 8。モックはテストのプロセスの中に Kestrel で立てる)
 ├── Example/                             # サンプルアプリ (Web アプリ・デザイナ・デザイン・UpdateMetadata)。Docs/Example.md
@@ -75,16 +75,18 @@ dotnet build-server shutdown
   (`"C:/Program Files/Microsoft Visual Studio/<版>/<エディション>/MSBuild/Current/Bin/MSBuild.exe" <csproj> -restore -m:1 -v:m -p:UseSharedCompilation=false -nodeReuse:false`)
 - dotnet CLI は `MSBUILDDISABLENODEREUSE=1` と `-m:1`。終わったら `dotnet build-server shutdown`
 - ソース (`.cs`・`.csproj`・`.md`・`.json`) は CRLF・UTF-8
-- `.Test` は 155 件・2 秒ほど (ほかに Live の 5 件は環境変数が無ければ Ignore)
+- `.Test` は 161 件・2 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
   - `SettingsTest`: 接続文字列の読み取りと誤り・鍵が文言に出ないこと
   - `ConnectionTest`: 偽物の HTTP (`FakeHandler`) で、JWT の形と署名・トークンの持ち回り・401 / 429 / 5xx・書き込みを送り直さないこと・リダイレクト
   - `DefinitionTest`: 型の推定・見出しの誤り・メタ情報のファイル (書き出し・KeepType・読めないファイル)
   - `ReadTest` / `WriteTest`: モック + 本物のコネクター + 本体の `ModuleDataIO` (`MockHarness`)。データはモックの `mock-data.json` (テストごとに作り直す)
   - `MockShapeTest`: モックの応答の形が、実物で見た形 (`Docs/TestEnvironment.md` の 6 章) と同じこと。コネクターを通さずにモックへ要求を渡して JSON を見る。実測した範囲だけ
   - `GoogleChatNotifierTest`: モックの Chat API
-  - `Live/`: 実物の Google (環境変数 `ConnectionStrings__GoogleSheetsLive`、書き込みは `GoogleWorkspaceTest__AllowWrite=1`、Chat は `GoogleWorkspaceTest__ChatKeyFile`・`ChatSpace`・`AllowSend=1`)。足す行のキーは `clb-live-` で始め、最後に消す
+  - `Live/`: 実物の Google (環境変数 `ConnectionStrings__GoogleSheetsLive`、書き込みは `GoogleWorkspaceTest__AllowWrite=1`、Chat は `GoogleWorkspaceTest__ChatKeyFile`・`ChatSpace`・`AllowSend=1`、配列数式の列がある表は `ConnectionStrings__GoogleSheetsLiveArray`)。足す行のキーは `clb-live-` で始め、最後に消す
 - SeleniumTest (12 件・45 秒ほど。Chrome が要る): `MSBUILDDISABLENODEREUSE=1 dotnet build Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest -m:1` → `dotnet test ... --no-build`。
   Example のサーバー (`LowCodeApp.Server` のビルド出力) を別プロセスで起動し、DB と App.zip は一時フォルダに作る。モックは同じテストのプロセスの中 (Kestrel)
+  - ほとんどのテストが 30 秒の時間切れになり、スクリーンショット (`bin/.../TestResults`) が読み込みの 98% と「An unhandled error has occurred.」のときは、
+    Example のクライアント (Blazor WebAssembly) のビルド出力の食い違い (`_framework` のファイルが 404)。`dotnet build Example/LowCodeApp.Server -m:1 --no-incremental` で作り直してから流す
 - DesignerTest (5 件・30 秒ほど): VS の MSBuild で `Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.DesignerTest` をビルド (Example のデザイナも一緒にビルドされる) → `dotnet test ... --no-build`。デザイナが画面に出る。
   1 回の起動に上限 (120 秒) があり、超えたら起動したプロセスだけを止める
 - モックは TestServer で立てる (ポートを開かない)。接続が切れたときの例外は `AbortAsHttpRequestExceptionHandler` で実物と同じ `HttpRequestException` にしている
@@ -104,7 +106,8 @@ dotnet build-server shutdown
 
 - タブは sheetId で選び、読むたびに今のタイトルを引いて A1 記法にする (`'` は重ねて引用符で囲む)
 - 列は見出しの行。見出しの検査は `SheetsTableDefinition.GetHeaderProblem`
-- 型はメタ情報の更新のときに推定する (`GoogleSheetsConnection.InferColumnsAsync`。グリッド (`ReadGridAsync`) の `effectiveValue`・`numberFormat.type`・`formulaValue`)。DATE → Date、DATE_TIME → DateTime、ほかの数値 → Number、真偽 → Bool、混在・空 → String。数式の列は ReadOnly
+- 型はメタ情報の更新のときに推定する (`GoogleSheetsConnection.InferColumnsAsync`。グリッド (`ReadGridAsync`) の `effectiveValue`・`numberFormat.type`・`userEnteredValue`)。DATE → Date、DATE_TIME → DateTime、ほかの数値 → Number、真偽 → Bool、混在・空 → String。
+  数式の列は ReadOnly。配列数式が値を流し込んでいる列 (値があるのに `userEnteredValue` が無いセルのある列) と、見出しのセルが数式の列も ReadOnly (流し込み先には `formulaValue` が無い。書くと配列数式が壊れる)
 - `DbColumnDefinition`: `RawDbTypeName` は `sheets_text`・`sheets_number`・`sheets_date`・`sheets_datetime`・`sheets_bool`・`sheets_row`。どの列も IsNullable。`IsUtcInstant` は立てない
 - キーの列を書いた表はその列がキー。書いていない表は `__row` (行番号・decimal) をキーにした読み取り専用の表 (`__row` はメタ情報のファイルに書かず、実行時に足す)
 
@@ -114,14 +117,15 @@ dotnet build-server shutdown
   応答の sheetId・startRow (見出しの行 - 1)・startColumn (0) を確かめる (`GridRows`)
 - 見出しがメタ情報と違えば例外 (メタ情報の更新を案内)。末尾の省略された空のセルは補う。全部空の行は飛ばす (打ち切らない)。空と `""` は null
 - MaxRows を超えたら例外 (切り捨てない)。キーの空・重なりは例外
-- セルのエラー (`effectiveValue.errorValue`。`SheetsValues.FromCell`) と型に合わない値は、行と列を示して例外。エラーの文字を入力したセルは `stringValue` なので文字のまま
+- セルのエラー (`effectiveValue.errorValue`。`SheetsValues.FromCell`) と型に合わない値は、行と列を示して例外。文字として入っているエラーの文字 (`RAW` で書いた・アポストロフィつき・値として貼り付けた `#N/A`) は `stringValue` なので文字のまま
+  (`USER_ENTERED` で書式なしのセルに入れたエラーの文字は、エラーの値になる)。非表示・フィルターで隠れた行も読む
 - 条件・並び・ページ・件数・結合・exists・集計は全部メモリ (`QueryExecutor`)。読んだ行にいつも条件の全体を当てる。並びの最後にキーを足す
 - 同じ要求の中では同じタブを 1 回だけ読む (`ReadSession`)。要求をまたいでは持たない
 
 ### 書き込み (`GoogleSheetsConnector`)
 
 - `AllowWrite=true` で、キーのある表だけ。ほかは例外
-- 追加: タブを読んでキーの重なりを確かめ (`Conflict`)、`values:append` (`RAW`・`INSERT_ROWS`・見出しの全部の列。数式の列は空)。キーが空なら文字の列だけ GUID を採番。応答の `updatedRows` が 1 でなければ結果不明。
+- 追加: タブを読んでキーの重なりを確かめ (`Conflict`)、`values:append` (`RAW`・`INSERT_ROWS`・見出しの全部の列。読み取り専用の列と値の無い列は `null` = 書かない。`""` を送ると、見えない空の文字が入り、配列数式の流し込み先では配列数式が `#REF!` になる)。キーが空なら文字の列だけ GUID を採番。応答の `updatedRows` が 1 でなければ結果不明。
   行が入る位置は Google が決める: 見出しから続く行のかたまりのすぐ下に挿し込まれ、途中に全部が空の行があるタブでは、その空の行の上に入って下の行がずれる (実測。上書きはしない。読み出しは空の行を飛ばすので、足した行は読める)
 - 更新 (`WriteLock` の中): タブを読んでキーで行を探す (無ければ IsUpdated=false)。ExpectedVersion と Where をメモリで確かめる。値を変換する (目印を付ける前に断る)。
   1. 目印を付ける: `createDeveloperMetadata` (key `codeer.lowcode.row`・value は GUID・`PROJECT`・位置は行の `dimensionRange`)。結果不明は「何も書いていない」`ServiceUnavailable` に変える
@@ -130,6 +134,8 @@ dotnet build-server shutdown
   4. `deleteDeveloperMetadata` で目印を外す (失敗は無視。目印が残るだけ)
 - 削除: 目印を付ける → 確かめる → 目印の今の行番号で `deleteDimension` → `GET developerMetadata/{id}` で目印が残っていないかを見る。残っていれば別の行を消したので `WriteResultUnknown` (版の履歴から戻すよう伝える)
 - 同じプロセスの書き込みは `WriteLock` で 1 つずつ
+- **制限**: メタ情報を更新した後で配列数式を足した列は、更新するまで読み取り専用にならない (書くと配列数式が壊れる。更新の前の確かめは、流し込み先を数式と見分けられない)。
+  更新で値を消すと `""` を送るので、何も無いセルでなく空の文字のセルになる (読み出しは空。`ISBLANK` は FALSE)
 - **制限**: 削除は行番号でしか指せないので、目印の位置を読んでから `deleteDimension` までの間 (続けて送る 2 つの要求の間) に行が動くと別の行を消す (消した後に気づいて伝える)。楽観ロックに使える版は無い
 
 ### 接続 (`GoogleClient`)
@@ -212,13 +218,14 @@ dotnet build-server shutdown
 ### 実物の Google で確かめたこと (2026-12-17・18。会社の Google Workspace の組織の設定での結果)
 
 相手は検証用のブックと、利用者 1 人・テスト用のスペースだけ。項目ごとの結果と送った要求は `Docs/TestEnvironment.md` の 6 章「実測の結果」(REQ-01 の番号つき)。
-スプレッドシートは、**コネクターのコードを直す所は出ていない** (違っていたのはモックの応答の形)。Chat は、コードを 2 か所直した (下の Chat の所)。
+スプレッドシートは、土台の実測 (順 1〜10) では**コネクターのコードを直す所は出なかった** (違っていたのはモックの応答の形)。コピーのブックの実測 (2026-12-18) で、配列数式の列の扱いを 2 か所直した (下の「コピーのブック」の所)。Chat は、コードを 2 か所直した (下の Chat の所)。
 
 - サービスアカウントの鍵 (JWT・RS256) で、読み取り・読み書きのスコープのトークンを取れる
 - タブの一覧: `sheetType` は `GRID`。タブの ID が 0 のタブでも `properties.sheetId: 0` が入る (省かれる前提だった。コードは「無ければ 0」で読むので、どちらでも動く)
 - グリッド: `startRow`・`startColumn` は 0 のとき無く、1 のとき入る。全部が空の行と途中の空のセルは `{}`、行の末尾の空のセルとタブの末尾の空の行は無い。`numberValue: 0`・`boolValue: false` は入る。
   日付・日時・時刻・通貨は `numberValue`、チェックボックスは `boolValue`。計算の結果が空の数式 (`=""`) は `effectiveValue` が無い
-- セルのエラー: `effectiveValue.errorValue` の `type` が `DIVIDE_BY_ZERO`・`N_A`・`REF` (`N_A` は `message` が無い)。エラーの文字を入力したセルは `stringValue`。ほかの種類は見ていない
+- セルのエラー: `effectiveValue.errorValue` の `type` が `DIVIDE_BY_ZERO`・`N_A`・`REF`・`VALUE`・`NAME`・`NUM`・`ERROR` (`N_A` は `message` が無い)。`LOADING` は見ていない。
+  エラーの文字は、入れ方で変わる: 値として貼り付けた `#N/A`・`RAW` で書いたもの・アポストロフィつきは `stringValue`。`USER_ENTERED` で書式なしのセルに入れると、エラーの値 (`type` だけ。`#NULL!` は `NULL_VALUE`)。画面で直に打ったときは見ていない
 - 型の推定に使う `numberFormat.type`: `TEXT`・`NUMBER`・`CURRENCY`・`DATE`・`DATE_TIME`・`TIME` (経過時間も `TIME`)。書式が自動のセルとチェックボックスには無い。数式はグリッドで `userEnteredValue.formulaValue`
   - `fields` に書式を入れると、値が無く書式だけのセルも返る。列全体に書式を付けたタブでは、型の推定 (メタ情報の更新) の応答がタブの全部の行になる (値 13 行・1000 行のタブで約 726 KB)
 - 更新 (`values:batchUpdateByDataFilter`・`RAW`): `null` の列は書かれない (キー・数式・書式が残る)。`""` は値と数式を消す (書式は残る)。応答は `totalUpdatedCells` と `responses[].updatedRange` (書いたセルだけを数える)
@@ -230,6 +237,17 @@ dotnet build-server shutdown
 - 追加 (`values:append`・`RAW`・`INSERT_ROWS`): 応答は `tableRange` と `updates` (`updatedRows: 1`。`null` の列は数えず `""` の列は数える)。位置は表のすぐ下で、途中に全部が空の行があれば最初のかたまりのすぐ下 (上書きはしない)。
   `RAW` の文字は文字のまま (`000034`・`=1+1`・`2026-12-14`・`TRUE`)、JSON の数値は数値、`true` は真偽
 - Live テスト (`Test/Live/`) の Sheets の 3 件 (表の定義・一覧・追加 → 更新 → 削除) が成功 (2026-12-17。流した後のブックに目印と足した行は残っていない)
+- コピーのブック (2026-12-18。API で用意したタブ。項目ごとの結果は `Docs/TestEnvironment.md` の 6 章):
+  - 配列数式: 起点のセルだけに `formulaValue` があり、流し込み先は `effectiveValue` だけで `userEnteredValue` が無い (見出しの行に起点を置いた形も同じ)。
+    流し込み先に値や `""` を書くと (追加・更新とも)、起点が `#REF!` になって列の値が全部消える。`null` なら壊れず、足した行にも流し込まれる。`""` で上書きしても戻らず、`values:clear` で戻る
+  - `RAW` の `""` を書いたセルは、グリッドでは何も無いセルと同じに見えるが、空の文字が入っている (`ISBLANK` は FALSE・`COUNTA` は数える)
+  - チェックボックスを付けたセルには `userEnteredValue.boolValue: false` が入る (値があって入力が無いセルにはならない)
+  - **コードを直した**: 追加で、読み取り専用の列と値の無い列に `""` でなく `null` を送る・型の推定で、流し込み先の列と見出しのセルが数式の列を読み取り専用にする。
+    Live テストの配列数式の表の 1 件 (行を足して消す) と、Sheets の 3 件が成功 (流した後のタブに、エラーのセル・足した行・目印は残っていない)
+  - 書式なしで入れた日付は `DATE`、`25%` は `PERCENT` (Number)。ブックのタイムゾーンを変えても、入力した日付・日時の値は変わらない
+  - 結合は左上のほかの値が消える (空として読める)。非表示・フィルターで隠れた行も、そのまま返る。タブの名前は引用符を重ねて読める。タブの ID は改名で変わらず、複製・作り直しは新しい ID
+  - 足した行は、すぐ上の行の書式・入力規則・チェックボックスを引き継ぐ。列全体の `TEXT` の書式は足した行に付かない (値は文字のまま)。「入力を拒否」のリストに無い値も書かれる
+  - 同時の追加 (2 つずつ 10 回) は 20 行とも別の行に入る (応答の `updatedRange` は重なることがあるので、行の位置として使えない)
 - 準備で分かったこと: 組織のブックをサービスアカウントに共有すると「組織に属していません」の警告が出る (そのまま共有できた)。19 桁の整数は、スプレッドシートが文字として入れる
 - Chat (2026-12-18。項目ごとの結果は `Docs/TestEnvironment.md` の 4 章と 6 章の順 12):
   - Chat アプリの構成: インタラクティブ機能をオフにすると公開設定ごと消える。受け口 (HTTP エンドポイント URL) にどこにもつながらない URL を入れた設定で、利用者がアプリをインストールして DM を開けた。
@@ -254,6 +272,7 @@ dotnet build-server shutdown
 - 型の推定 (数値・日付・日時・真偽・混在・空・書式だけのセルが続くタブ)・見出しの誤り・キーの列の誤り・メタ情報のファイル (書き出し・KeepType・読めないファイル・表が無い)
 - 本体の `ModuleDataIO` を通して: 一覧 (先頭ゼロ・0 円・日本語・日付)、条件 (一致・大小・部分一致・空・and / or・否定)、並び・2 ページ目・総件数、Id での 1 件、リンクの結合とリンク越しの条件・並び、一覧の項目での条件 (exists)、集計 (合計 23,000・U01 かつ進行中 2 件・軸)
 - 追加 (RAW・INSERT_ROWS・シリアル値・途中に空の行があるタブ)・GUID の採番・キーの重なり・更新 (書く列だけ・書式が残る)・削除・タブの ID が 0 のタブ・AllowWrite=false・キーの無い表・数式の列・行のずれの検出・倍精度で表せない数
+- 配列数式: 流し込み先の列と見出しのセルが数式の列を読み取り専用と推定すること・その列がある表に行を足しても配列数式が壊れないこと (モックは、流し込み先に値や `""` を書くと起点を `#REF!` にする)・値の無い列に `""` を送らないこと
 - キーの重複 / 空・見出しの変更・MaxRows 超え・セルのエラー・型に合わない値の例外、タブの名前を変えても読めること、途中の空行
 - Chat: DM・DM なし・スペース (許可 / 不許可)・宛先 / リンク / 題 / messageId の誤り・大きすぎる本文・429・応答なしからの確かめ (Sent / Unknown)・送り直しで重ならないこと・書式の指定・400 で断られたときの確かめ (Sent / Failed / Unknown)・無いスペース (Forbidden)・形の合わないスペースの ID (Rejected)
 - 行の目印: 目印を付ける前・確かめた後の行の挿入・並べ替え・削除 (モックの目印は行と一緒に動く。実物でも同じだった)。削除の後の目印の残りで別の行を消したことに気づくこと
@@ -267,7 +286,8 @@ dotnet build-server shutdown
 - Chat の残り: アプリを入れていない実在の利用者・別の組織の利用者への `findDirectMessage`、アプリのいるはずのスペースからアプリを外したとき・アプリを入れていない実在のスペースへの投稿 (無いスペースと同じ 403 かどうか)、メンションつきの本文の大きさの境目、メールアドレスでの宛先の指定、429、通知の出方、インタラクティブ機能をオフにした Chat アプリでの投稿
 - エラーの残り: 429・5xx の本文と `Retry-After`、1 時間たって期限の切れたトークン・取り消したトークン、無効にしたサービスアカウント・消した鍵、ゴミ箱に入れたブック。`HttpRequestError` による「つながる前の失敗」の分類。
   実測したエラー (下の「実物の Google で確かめたこと」) も、要求を直接送って応答を見ただけで、コネクターを通した例外の文言は実物で見ていない
-- セルのエラーのほかの種類 (`VALUE`・`NAME`・`NUM`・`NULL_VALUE` など)、結合したセル (`merges`)、足した行が列の書式をどう引き継ぐか、コピーのブックで見る項目
+- セルのエラーの `LOADING`、画面で直に打ったエラーの文字 (`#N/A`) がどう保存されるか
+- 配列数式のほかの形 (`QUERY`・`IMPORTRANGE`・`FILTER` などが流し込む列、ピボット テーブル)。流し込み先に入力が無いことは `ARRAYFORMULA` でしか見ていない
 - 値のある行が無いタブへの追加・書く列が 1 つも無い更新の応答 (コネクターは送らない)
 - MaxRows に近い大きさ (5,000 行) のタブの読み出しの時間と応答の大きさ
 - Example を実物につないだ画面の確かめ

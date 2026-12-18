@@ -55,6 +55,10 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
                     {
                       "sheetId": 11, "title": "Half",
                       "rows": [ [ "Key", "B", "C", "D", "E", "F" ], [ "h1", "b", 1, 2, 3, 4 ], [ null, "b" ] ]
+                    },
+                    {
+                      "sheetId": 12, "title": "Arr",
+                      "rows": [ [ "Key", "Num", "Twice" ], [ "r1", 1, { "formula": "=ARRAYFORMULA(IF(A2:A=\"\",,B2:B*2))", "value": 2 } ], [ "r2", 2, { "spill": 4 } ] ]
                     }
                   ]
                 }
@@ -394,6 +398,25 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(_status, Is.EqualTo(400));
             Post("spaces/shape-dm", "x", "r3", "client-" + new string('a', 56));
             Assert.That(_status, Is.EqualTo(200));
+        }
+
+        [Test]
+        public void 配列数式の流し込み先は入力が無く値や空の文字を書くと起点がREFになる()
+        {
+            //REQ-01 の 13 (B13c) と、キットに無い要求。2026-12-18 の実測: 起点のセルだけに formulaValue があり、流し込み先は effectiveValue だけ (userEnteredValue が無い)
+            JsonArray Column() => (JsonArray)Send("GET", Root, null, ("ranges", "'Arr'!C1:C5"), ("fields", "sheets(data(rowData(values(effectiveValue,userEnteredValue))))"))!["sheets"]![0]!["data"]![0]!["rowData"]!;
+            Assert.That(Text(Column()), Is.EqualTo("[{\"values\":[{\"userEnteredValue\":{\"stringValue\":\"Twice\"},\"effectiveValue\":{\"stringValue\":\"Twice\"}}]}," +
+                "{\"values\":[{\"userEnteredValue\":{\"formulaValue\":\"=ARRAYFORMULA(IF(A2:A=\\\"\\\",,B2:B*2))\"},\"effectiveValue\":{\"numberValue\":2}}]}," +
+                "{\"values\":[{\"effectiveValue\":{\"numberValue\":4}}]}]"));
+
+            //流し込み先の列を null にして足すと、壊れない
+            Append("Arr", "[\"r3\", 3, null]");
+            Assert.That(Column()[1]!["values"]![0]!["effectiveValue"]!["numberValue"]!.GetValue<decimal>(), Is.EqualTo(2));
+            //"" を入れて足すと、起点が #REF! になり、流し込んだ値が消える ("" のセルは、読んでも見えない)
+            Append("Arr", "[\"r4\", 4, \"\"]");
+            var broken = Column();
+            Assert.That(broken[1]!["values"]![0]!["effectiveValue"]!["errorValue"]!["type"]!.GetValue<string>(), Is.EqualTo("REF"));
+            Assert.That(broken, Has.Count.EqualTo(2));
         }
 
         [Test]
