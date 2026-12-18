@@ -49,11 +49,21 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             _apiBase = apiBase;
             _tokenUrl = tokenUrl;
             _service = service;
-            _http = handler == null
-                ? new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, PooledConnectionLifetime = TimeSpan.FromMinutes(5) })
-                : new HttpClient(handler, false);
+            _http = handler == null ? new HttpClient(CreateDefaultHandler()) : new HttpClient(handler, false);
             _http.Timeout = TimeSpan.FromSeconds(timeoutSeconds);
         }
+
+        /// <summary>
+        /// 既定の送信。リダイレクトに従わない・Cookie を使わない。応答は gzip で受け取って展開する (Accept-Encoding: gzip を付ける)。
+        /// タブを丸ごと読むグリッドの応答は大きい (実測: 5,000 行 × 20 列で 14.3 MB)。gzip なら約 1/49 になる。
+        /// </summary>
+        internal static SocketsHttpHandler CreateDefaultHandler() => new()
+        {
+            AllowAutoRedirect = false,
+            UseCookies = false,
+            PooledConnectionLifetime = TimeSpan.FromMinutes(5),
+            AutomaticDecompression = System.Net.DecompressionMethods.GZip,
+        };
 
         // ---------------------------------------------------------------- トークン
 

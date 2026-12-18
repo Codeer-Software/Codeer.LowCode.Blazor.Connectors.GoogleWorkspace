@@ -75,9 +75,9 @@ dotnet build-server shutdown
   (`"C:/Program Files/Microsoft Visual Studio/<版>/<エディション>/MSBuild/Current/Bin/MSBuild.exe" <csproj> -restore -m:1 -v:m -p:UseSharedCompilation=false -nodeReuse:false`)
 - dotnet CLI は `MSBUILDDISABLENODEREUSE=1` と `-m:1`。終わったら `dotnet build-server shutdown`
 - ソース (`.cs`・`.csproj`・`.md`・`.json`) は CRLF・UTF-8
-- `.Test` は 161 件・2 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
+- `.Test` は 162 件・2 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
   - `SettingsTest`: 接続文字列の読み取りと誤り・鍵が文言に出ないこと
-  - `ConnectionTest`: 偽物の HTTP (`FakeHandler`) で、JWT の形と署名・トークンの持ち回り・401 / 429 / 5xx・書き込みを送り直さないこと・リダイレクト
+  - `ConnectionTest`: 偽物の HTTP (`FakeHandler`) で、JWT の形と署名・トークンの持ち回り・401 / 429 / 5xx・書き込みを送り直さないこと・リダイレクト。既定の送信が応答を gzip で求めて展開すること (ループバックのサーバー)
   - `DefinitionTest`: 型の推定・見出しの誤り・メタ情報のファイル (書き出し・KeepType・読めないファイル)
   - `ReadTest` / `WriteTest`: モック + 本物のコネクター + 本体の `ModuleDataIO` (`MockHarness`)。データはモックの `mock-data.json` (テストごとに作り直す)
   - `MockShapeTest`: モックの応答の形が、実物で見た形 (`Docs/TestEnvironment.md` の 6 章) と同じこと。コネクターを通さずにモックへ要求を渡して JSON を見る。実測した範囲だけ
@@ -89,7 +89,7 @@ dotnet build-server shutdown
     Example のクライアント (Blazor WebAssembly) のビルド出力の食い違い (`_framework` のファイルが 404)。`dotnet build Example/LowCodeApp.Server -m:1 --no-incremental` で作り直してから流す
 - DesignerTest (5 件・30 秒ほど): VS の MSBuild で `Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.DesignerTest` をビルド (Example のデザイナも一緒にビルドされる) → `dotnet test ... --no-build`。デザイナが画面に出る。
   1 回の起動に上限 (120 秒) があり、超えたら起動したプロセスだけを止める
-- モックは TestServer で立てる (ポートを開かない)。接続が切れたときの例外は `AbortAsHttpRequestExceptionHandler` で実物と同じ `HttpRequestException` にしている
+- モックは TestServer で立てる (ポートを開かない)。`ConnectionTest` の gzip のテストだけは、既定の送信 (SocketsHttpHandler) を確かめるために、ループバック (`127.0.0.1` の空いたポート) にサーバーを立てる。接続が切れたときの例外は `AbortAsHttpRequestExceptionHandler` で実物と同じ `HttpRequestException` にしている
 - 製品のアセンブリへの InternalsVisibleTo は出さない (`.Server` の internal を見せるのはテストだけ)
 
 ## 設計: Google スプレッドシート
@@ -143,6 +143,7 @@ dotnet build-server shutdown
 - トークン: JWT (iss・scope・aud = トークンの URL・iat・exp = 1 時間) を jwt-bearer で送る。期限の 5 分前まで持ち回る。スコープは Sheets が `spreadsheets.readonly` (AllowWrite=false) / `spreadsheets`、Chat が `chat.bot`
 - 401 は 1 回だけトークンを取り直す。読み出しは 429・500 / 502 / 503 / 504・通信の失敗をやり直す (4 回まで。`Retry-After` が 60 秒を超えたら待たない)。書き込みは 429 だけ
 - 書き込みの 5xx・3xx と、つながった後の通信の失敗は `WriteResultUnknown` (送り直さない)。つながる前の失敗 (名前解決・接続・TLS) は `ServiceUnavailable`
+- 応答は gzip で受け取る (既定の送信 `GoogleClient.CreateDefaultHandler` の `AutomaticDecompression`。タブを丸ごと読むグリッドの応答が大きいため)
 - リダイレクトに従わない。Cookie を使わない。本文の無い POST を作らない (`{}` を付ける)
 - エラーの文言は Google の `error.message` (500 字まで)・HTTP の状態・`error.status`。秘密・ホスト名を入れない
 
@@ -248,6 +249,12 @@ dotnet build-server shutdown
   - 結合は左上のほかの値が消える (空として読める)。非表示・フィルターで隠れた行も、そのまま返る。タブの名前は引用符を重ねて読める。タブの ID は改名で変わらず、複製・作り直しは新しい ID
   - 足した行は、すぐ上の行の書式・入力規則・チェックボックスを引き継ぐ。列全体の `TEXT` の書式は足した行に付かない (値は文字のまま)。「入力を拒否」のリストに無い値も書かれる
   - 同時の追加 (2 つずつ 10 回) は 20 行とも別の行に入る (応答の `updatedRange` は重なることがあるので、行の位置として使えない)
+- 大きいタブ (2026-12-18。コピーのブックに API で作ったタブ。時間は担当者の PC からの目安):
+  - 5,000 行 × 20 列のグリッド (コードの形) は、1 回で全部返る (14.3 MB・約 0.9 秒。`values.get` は 1.7 MB・約 0.5 秒)。上限には当たらない
+  - 4,999 行 × 6 列の表: 読み出しのグリッドは 4.6 MB・約 0.5 秒。コネクターを通すと、タブを読むのに 0.7〜0.8 秒、一覧・1 件・集計も同じくらい (タブを丸ごと読む時間)。追加 1.1 秒・更新 2.0 秒・削除 2.1 秒。表の定義 (型の推定) は 2.0 秒
+  - 値のある行が 5,000 行なら読め、5,001 行で `MaxRows` の例外。`MaxRows=6000` で読める
+  - 応答の大きさ: `Accept-Encoding: gzip` で約 1/49 (14.3 MB → 0.29 MB)、`prettyPrint=false` で約 1/3 になる。**コードを直して**、応答を gzip で受け取るようにした (直す前は、整形された JSON を圧縮なしで受け取っていた)。
+    直した後も、Live テストの Sheets の 4 件が成功。4,999 行 × 6 列の読み出しの時間は 0.7〜0.8 秒で、この回線では変わらなかった (回線を通る量が減るだけ)
 - 準備で分かったこと: 組織のブックをサービスアカウントに共有すると「組織に属していません」の警告が出る (そのまま共有できた)。19 桁の整数は、スプレッドシートが文字として入れる
 - Chat (2026-12-18。項目ごとの結果は `Docs/TestEnvironment.md` の 4 章と 6 章の順 12):
   - Chat アプリの構成: インタラクティブ機能をオフにすると公開設定ごと消える。受け口 (HTTP エンドポイント URL) にどこにもつながらない URL を入れた設定で、利用者がアプリをインストールして DM を開けた。
@@ -289,7 +296,6 @@ dotnet build-server shutdown
 - セルのエラーの `LOADING`、画面で直に打ったエラーの文字 (`#N/A`) がどう保存されるか
 - 配列数式のほかの形 (`QUERY`・`IMPORTRANGE`・`FILTER` などが流し込む列、ピボット テーブル)。流し込み先に入力が無いことは `ARRAYFORMULA` でしか見ていない
 - 値のある行が無いタブへの追加・書く列が 1 つも無い更新の応答 (コネクターは送らない)
-- MaxRows に近い大きさ (5,000 行) のタブの読み出しの時間と応答の大きさ
 - Example を実物につないだ画面の確かめ
 - 会社の組織の設定と違う組織 (組織の外との共有を止めている・鍵の作成を止めている) での動き
 

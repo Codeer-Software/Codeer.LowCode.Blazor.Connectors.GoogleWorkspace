@@ -1,6 +1,11 @@
 using Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server;
 using Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test.Harness;
 using Codeer.LowCode.Blazor.SystemSettings;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
+using System.IO.Compression;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -208,6 +213,41 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(writes[0].Body, Is.EqualTo(writes[1].Body));
             Assert.That(writes[0].Uri.AbsolutePath, Is.EqualTo("/v4/spreadsheets/sheet-1:batchUpdate"));
             Assert.That(writes[0].ContentType, Is.EqualTo("application/json"));
+        }
+
+        [Test]
+        public async Task 既定の送信は応答をgzipで求めて展開する()
+        {
+            //偽物の HTTP (FakeHandler) を渡さずに、既定の送信 (SocketsHttpHandler) で確かめる。相手は、このテストの中で立てるループバックのサーバー (gzip で返す)。
+            //実物の Google は、Accept-Encoding: gzip を付けると gzip で返す (2026-12-18 の実測)
+            var builder = WebApplication.CreateSlimBuilder();
+            builder.WebHost.UseUrls("http://127.0.0.1:0");
+            builder.Logging.ClearProviders();
+            await using var app = builder.Build();
+            var accepted = new System.Collections.Concurrent.ConcurrentQueue<(string Path, string AcceptEncoding)>();
+            app.Run(async context =>
+            {
+                accepted.Enqueue((context.Request.Path, context.Request.Headers.AcceptEncoding.ToString()));
+                var json = context.Request.Path == "/token" ? "{\"access_token\":\"fake-token\",\"expires_in\":3599,\"token_type\":\"Bearer\"}" : SheetsJson;
+                context.Response.ContentType = "application/json; charset=UTF-8";
+                context.Response.Headers.ContentEncoding = "gzip";
+                await using var gzip = new GZipStream(context.Response.Body, CompressionLevel.Fastest, leaveOpen: true);
+                await gzip.WriteAsync(Encoding.UTF8.GetBytes(json));
+            });
+            await app.StartAsync();
+            var url = app.Urls.Single().TrimEnd('/');
+            var connectionString = TestKeys.ConnectionString(
+                ("Provider", "GoogleSheets"), ("SpreadsheetId", "sheet-1"), ("Sheets", "Projects:101:ProjectId"),
+                ("ServiceAccountEmail", TestKeys.Email), ("PrivateKey", TestKeys.PrivateKeyEscaped),
+                ("ApiUrl", url + "/"), ("TokenUrl", url + "/token"));
+            var connection = new GoogleSheetsConnection(GoogleSheetsConnectionSettings.FromDataSource(new DataSource { Name = "GS", ConnectionString = connectionString })!, null);
+
+            var sheets = await connection.GetSheetsAsync();
+
+            Assert.That(sheets.Single().Title, Is.EqualTo("Projects"));
+            Assert.That(accepted.Select(e => e.Path), Is.EqualTo(new[] { "/token", "/v4/spreadsheets/sheet-1" }));
+            Assert.That(accepted.Select(e => e.AcceptEncoding), Has.All.EqualTo("gzip"));
+            await app.StopAsync();
         }
 
         [Test]
