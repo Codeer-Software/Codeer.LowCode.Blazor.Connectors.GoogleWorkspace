@@ -7,7 +7,7 @@ using OpenQA.Selenium;
 namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest.Scenario;
 
 /// <summary>
-/// 保存の失敗が利用者に分かる文言で出ること: 書き込みの 5xx (書けたか分からない)・保存の途中の行のずれ・AllowWrite=false (読むだけ) の Web アプリ。
+/// 保存の失敗が利用者に分かる文言で出ること: 書き込みの 5xx (書けたか分からない)・キーの重なり・保存の途中の行のずれ・AllowWrite=false (読むだけ) の Web アプリ。
 /// </summary>
 public class WriteFailureTest
 {
@@ -37,6 +37,28 @@ public class WriteFailureTest
         _driver.CloseErrorToasts();
         //モックは 503 を返して書いていない
         mock.FindRow(MockServer.ProjectsSheet, "000033")![4].Is(8000m);
+    }
+
+    [Test]
+    public void 既にある案件番号での作成はキーの重なりを伝えて何も書かない()
+    {
+        var mock = WebDriverManager.Mock;
+        //依頼の無い案件の番号を使う。依頼のある案件の番号を新規作成の画面に入れると、その依頼が画面の一覧に出て、
+        //本体の入力の検査 (サーバーへ送る前) が「不正な入力があります」で止めるので、コネクターまで届かない
+        mock.Rows(MockServer.RequestsSheet).Any(e => e.Count > 1 && Equals(e[1], "000032")).IsFalse();
+        var before = mock.Rows(MockServer.ProjectsSheet).Select(e => string.Join("|", e)).ToList();
+
+        WebDriverManager.Navigate("/Main/Project");
+        _driver.AttachProjectListPage().Create.Click();
+        var create = _driver.AttachProjectDetailPage().Detail;
+        create.Id.Input.Edit("000032");
+        create.ProjectName.Input.Edit("Selenium 重複");
+
+        var message = _driver.WaitErrorMessage(() => create.SubmitButton.Submit.Click());
+        message.Contains("ほかの行とキーが重なっているか").IsTrue();
+        _driver.CloseErrorToasts();
+        mock.Rows(MockServer.ProjectsSheet).Select(e => string.Join("|", e)).Is(before);
+        mock.Mock.DeveloperMetadataCount(MockServer.SpreadsheetId).Is(0);
     }
 
     [Test]

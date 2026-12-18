@@ -13,7 +13,7 @@ Elaphos を Google Workspace につなぐコネクター。2 つの機能を持�
 NuGet パッケージ `Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server` / `.Designer` (MIT) として配布する予定 (未公開)。
 
 **実物の Google で確かめたのは、スプレッドシートの一部と Chat の投稿** (2026-12-17・18。会社の Google Workspace の組織の中の検証用のブックと、利用者 1 人・テスト用のスペース。結果は `Docs/TestEnvironment.md` の 4 章と 6 章「実測の結果」):
-サービスアカウントの鍵でのトークンの取得・型の推定・読み出し・追加 / 更新 / 削除・行の目印 (Developer Metadata) の動き・Chat アプリの準備・DM とスペースへの投稿・送り直しの重なり・エラーの応答の形 (400 / 401 / 403 / 404 とトークンの口)。429・5xx の応答と Example の実物接続は、まだ見ていない。
+サービスアカウントの鍵でのトークンの取得・型の推定・読み出し・追加 / 更新 / 削除・行の目印 (Developer Metadata) の動き・Chat アプリの準備・DM とスペースへの投稿・送り直しの重なり・エラーの応答の形 (400 / 401 / 403 / 404 とトークンの口)。Example を実物につないだ画面 (読み出し・追加 / 更新 / 削除・セルのエラーの文言) も確かめた。429・5xx の応答は、まだ見ていない。
 ほかはモック (`Source/GoogleWorkspace.Mock`) と偽物の HTTP で確かめただけ。モックの応答の形は、Sheets の実測した所は実物に合わせてあり、残りは Google の公開資料の読み (`Docs/GoogleWorkspaceMock.md` の「実物との違い」)。
 
 - **ターゲット**: .NET 8.0 / C# (Nullable 有効, ImplicitUsings 有効)
@@ -83,7 +83,7 @@ dotnet build-server shutdown
   - `MockShapeTest`: モックの応答の形が、実物で見た形 (`Docs/TestEnvironment.md` の 6 章) と同じこと。コネクターを通さずにモックへ要求を渡して JSON を見る。実測した範囲だけ
   - `GoogleChatNotifierTest`: モックの Chat API
   - `Live/`: 実物の Google (環境変数 `ConnectionStrings__GoogleSheetsLive`、書き込みは `GoogleWorkspaceTest__AllowWrite=1`、Chat は `GoogleWorkspaceTest__ChatKeyFile`・`ChatSpace`・`AllowSend=1`、配列数式の列がある表は `ConnectionStrings__GoogleSheetsLiveArray`)。足す行のキーは `clb-live-` で始め、最後に消す
-- SeleniumTest (12 件・45 秒ほど。Chrome が要る): `MSBUILDDISABLENODEREUSE=1 dotnet build Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest -m:1` → `dotnet test ... --no-build`。
+- SeleniumTest (13 件・50 秒ほど。Chrome が要る): `MSBUILDDISABLENODEREUSE=1 dotnet build Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest -m:1` → `dotnet test ... --no-build`。
   Example のサーバー (`LowCodeApp.Server` のビルド出力) を別プロセスで起動し、DB と App.zip は一時フォルダに作る。モックは同じテストのプロセスの中 (Kestrel)
   - ほとんどのテストが 30 秒の時間切れになり、スクリーンショット (`bin/.../TestResults`) が読み込みの 98% と「An unhandled error has occurred.」のときは、
     Example のクライアント (Blazor WebAssembly) のビルド出力の食い違い (`_framework` のファイルが 404)。`dotnet build Example/LowCodeApp.Server -m:1 --no-incremental` で作り直してから流す
@@ -255,6 +255,12 @@ dotnet build-server shutdown
   - 値のある行が 5,000 行なら読め、5,001 行で `MaxRows` の例外。`MaxRows=6000` で読める
   - 応答の大きさ: `Accept-Encoding: gzip` で約 1/49 (14.3 MB → 0.29 MB)、`prettyPrint=false` で約 1/3 になる。**コードを直して**、応答を gzip で受け取るようにした (直す前は、整形された JSON を圧縮なしで受け取っていた)。
     直した後も、Live テストの Sheets の 4 件が成功。4,999 行 × 6 列の読み出しの時間は 0.7〜0.8 秒で、この回線では変わらなかった (回線を通る量が減るだけ)
+- Example を実物につなぐ (2026-12-18。Live 用のブック。アプリのビルド出力を、一時フォルダの DB と App.zip で起動して、ブラウザーで操作):
+  - 一覧 (先頭ゼロ・0 円・日本語・日付)・部分一致の検索・並び・詳細と依頼の一覧・リンク先の値・クロス集計・追加 / 更新 / 削除が、画面で動く。終わった後のブックに、足した行と目印は残っていない
+  - メタ情報の更新 (`Tools/UpdateMetadata`) が実物で成功し、列はリポジトリのファイルと同じ。リポジトリのメタ情報のまま (タブの ID は 101・102) でも動く
+  - セルのエラーがあると、一覧は 0 件になり、行と列を示す文言が画面に出る (開発時の設定)
+  - 依頼のある案件の番号を新規作成の画面に入れて保存すると、コネクターの `Conflict` の文言でなく「不正な入力があります」で止まる (書かれない)。コネクターの問題ではない: その案件の依頼が画面の一覧に出て、本体の入力の検査 (サーバーへ送る前) が止めている。
+    依頼の無い案件の番号なら `Conflict` の文言が出ることと、同じ依頼の行がある既存の案件の更新は通ることを、モックにつないだ画面で確かめた (行のどの項目の検査で止まるかは確かめていない)。`Conflict` の文言は SeleniumTest に 1 件足した
 - 準備で分かったこと: 組織のブックをサービスアカウントに共有すると「組織に属していません」の警告が出る (そのまま共有できた)。19 桁の整数は、スプレッドシートが文字として入れる
 - Chat (2026-12-18。項目ごとの結果は `Docs/TestEnvironment.md` の 4 章と 6 章の順 12):
   - Chat アプリの構成: インタラクティブ機能をオフにすると公開設定ごと消える。受け口 (HTTP エンドポイント URL) にどこにもつながらない URL を入れた設定で、利用者がアプリをインストールして DM を開けた。
@@ -286,7 +292,7 @@ dotnet build-server shutdown
 - セルのエラー (`errorValue`) とエラーの文字を入力したセルの区別
 - モックの応答の形が実測と同じこと (`MockShapeTest`)
 - Designer: Example のデザイナで、メタ情報が無いときの案内・あるときは案内なし・接続文字列の誤り (開ける・案内・更新のエラー)・メニューの更新がモック相手に成功すること (DesignerTest)
-- Example: モックにつないで、一覧 (先頭ゼロ・0 円・日本語)・検索・並び・詳細・追加 / 更新 / 削除がモックに反映されること・AllowWrite=false・5xx の文言・行のずれの文言 (SeleniumTest)。起動のスクリプト (`-Mock`) で一覧と集計を画面で
+- Example: モックにつないで、一覧 (先頭ゼロ・0 円・日本語)・検索・並び・詳細・追加 / 更新 / 削除がモックに反映されること・AllowWrite=false・5xx の文言・キーの重なりの文言・行のずれの文言 (SeleniumTest)。起動のスクリプト (`-Mock`) で一覧と集計を画面で
 
 ### 未確認 (実物の Google で見ていない。`Docs/TODO.md` の 1・`Docs/TestEnvironment.md` の 6 章の順 11 より後)
 
@@ -296,7 +302,7 @@ dotnet build-server shutdown
 - セルのエラーの `LOADING`、画面で直に打ったエラーの文字 (`#N/A`) がどう保存されるか
 - 配列数式のほかの形 (`QUERY`・`IMPORTRANGE`・`FILTER` などが流し込む列、ピボット テーブル)。流し込み先に入力が無いことは `ARRAYFORMULA` でしか見ていない
 - 値のある行が無いタブへの追加・書く列が 1 つも無い更新の応答 (コネクターは送らない)
-- Example を実物につないだ画面の確かめ
+- Example の残り: デザイナの手順 (メニューのメタ情報の更新・デプロイ) と `start-example.ps1` を実物で通すこと、本番の設定での文言、保存の途中で画面から行を動かしたときの動き
 - 会社の組織の設定と違う組織 (組織の外との共有を止めている・鍵の作成を止めている) での動き
 
 ### 未実装
