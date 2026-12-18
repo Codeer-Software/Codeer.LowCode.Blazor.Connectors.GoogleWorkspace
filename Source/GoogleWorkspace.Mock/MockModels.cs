@@ -127,12 +127,16 @@ namespace GoogleWorkspace.Mock
         public string Space { get; set; } = string.Empty;
         public string? ClientId { get; set; }
         public string? RequestId { get; set; }
+        /// <summary>保存された本文 (Markdown として読まれた投稿は、1 つだけの改行が空白になっている)。</summary>
         public string Text { get; set; } = string.Empty;
+        /// <summary>書式の種類 (MARKUP_SYNTAX_MARKDOWN / MARKUP_SYNTAX_CHAT)。</summary>
+        public string MarkupSyntax { get; set; } = "MARKUP_SYNTAX_MARKDOWN";
 
         public JsonObject ToJson()
         {
-            var o = new JsonObject { ["name"] = Name, ["text"] = Text, ["space"] = new JsonObject { ["name"] = Space } };
+            var o = new JsonObject { ["name"] = Name, ["sender"] = new JsonObject { ["type"] = "BOT" }, ["text"] = Text, ["space"] = new JsonObject { ["name"] = Space } };
             if (ClientId != null) o["clientAssignedMessageId"] = ClientId;
+            o["markupSyntax"] = MarkupSyntax;
             return o;
         }
     }

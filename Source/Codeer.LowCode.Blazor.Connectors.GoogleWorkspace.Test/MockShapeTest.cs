@@ -9,7 +9,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
     /// <summary>
     /// モックの応答の形が、実物の Google で見た形 (2026-12-17・18 の実測。Docs/TestEnvironment.md の 6 章「実測の結果」) と同じこと。
     /// コネクターを通さずに、モックに要求を直接渡して応答の JSON を見る (モックが実物から離れたら、ここで気づく)。
-    /// ID・値は作り物。実測した範囲だけを確かめる (Chat・エラーの応答の形は、実物で見ていないので入れない)。
+    /// ID・値は作り物。実測した範囲だけを確かめる (エラーの応答の形は、ここに書いたもの以外は実物で見ていないので入れない)。
     /// </summary>
     public class MockShapeTest
     {
@@ -58,12 +58,14 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
                     }
                   ]
                 }
-              ]
+              ],
+              "chat": { "directMessages": { "users/100000000000000000001": "spaces/shape-dm" }, "spaces": [ "spaces/shape-team" ] }
             }
             """;
 
         MockGoogleWorkspace _mock = null!;
         string _token = null!;
+        string _chatToken = null!;
         int _status;
 
         [SetUp]
@@ -73,11 +75,16 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             _mock = new MockGoogleWorkspace((JsonObject)JsonNode.Parse(Data)!);
             static string Part(string json) => Convert.ToBase64String(Encoding.UTF8.GetBytes(json)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
             var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            var jwt = Part("{\"alg\":\"RS256\",\"typ\":\"JWT\"}") + "." +
-                Part("{\"iss\":\"shape@mock-project.iam.gserviceaccount.com\",\"scope\":\"" + MockGoogleWorkspace.ReadWriteScope + "\",\"aud\":\"http://localhost/token\",\"iat\":" + now + ",\"exp\":" + (now + 3600) + "}") + ".c2ln";
-            var form = "grant_type=" + Uri.EscapeDataString("urn:ietf:params:oauth:grant-type:jwt-bearer") + "&assertion=" + jwt;
-            var (response, _) = _mock.Handle("POST", "/token", "/token", new(), new(), form, null);
-            _token = response.Body!["access_token"]!.GetValue<string>();
+            string Token(string scope)
+            {
+                var jwt = Part("{\"alg\":\"RS256\",\"typ\":\"JWT\"}") + "." +
+                    Part("{\"iss\":\"shape@mock-project.iam.gserviceaccount.com\",\"scope\":\"" + scope + "\",\"aud\":\"http://localhost/token\",\"iat\":" + now + ",\"exp\":" + (now + 3600) + "}") + ".c2ln";
+                var form = "grant_type=" + Uri.EscapeDataString("urn:ietf:params:oauth:grant-type:jwt-bearer") + "&assertion=" + jwt;
+                var (response, _) = _mock.Handle("POST", "/token", "/token", new(), new(), form, null);
+                return response.Body!["access_token"]!.GetValue<string>();
+            }
+            _token = Token(MockGoogleWorkspace.ReadWriteScope);
+            _chatToken = Token(MockGoogleWorkspace.ChatBotScope);
         }
 
         static string Text(JsonNode? node) => node == null ? "null" : node.ToJsonString(new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
@@ -122,6 +129,22 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         List<object?> Keys(int sheetId) => _mock.GetSheet(Book, sheetId).Rows.Select(r => r.ElementAtOrDefault(0)?.Value).ToList();
+
+        JsonNode? Chat(string method, string path, JsonNode? body = null, params (string Key, string Value)[] query)
+        {
+            var (response, _) = _mock.Handle(method, path, path, query.ToDictionary(e => e.Key, e => e.Value), new(), body?.ToJsonString() ?? string.Empty, "Bearer " + _chatToken);
+            _status = response.Status;
+            return response.Body;
+        }
+
+        JsonNode? Post(string space, string text, string requestId, string? messageId = null, string? markupSyntax = null)
+        {
+            var body = new JsonObject { ["text"] = text };
+            if (markupSyntax != null) body["markupSyntax"] = markupSyntax;
+            var query = new List<(string, string)> { ("requestId", requestId) };
+            if (messageId != null) query.Add(("messageId", messageId));
+            return Chat("POST", "/v1/" + space + "/messages", body, query.ToArray());
+        }
 
         [Test]
         public void タブの一覧はタブのIDと並びの番号が0でも入る()
@@ -314,6 +337,79 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(response!["tableRange"]!.GetValue<string>(), Is.EqualTo("Half!A1:F3"));
             Assert.That(response["updates"]!["updatedRange"]!.GetValue<string>(), Is.EqualTo("Half!A4:F4"));
             Assert.That(Keys(11), Is.EqualTo(new object?[] { "Key", "h1", null, "n1" }));
+        }
+
+        [Test]
+        public void ChatのDMは利用者から引けて無ければ404()
+        {
+            //REQ-01 の 46 (F46a)。2026-12-18 の実測
+            var found = Chat("GET", "/v1/spaces:findDirectMessage", null, ("name", "users/100000000000000000001"));
+            Assert.That(_status, Is.EqualTo(200));
+            Assert.That(Text(found), Is.EqualTo("{\"name\":\"spaces/shape-dm\",\"type\":\"DM\",\"singleUserBotDm\":true,\"spaceType\":\"DIRECT_MESSAGE\"}"));
+
+            var absent = Chat("GET", "/v1/spaces:findDirectMessage", null, ("name", "users/100000000000000000002"));
+            Assert.That(_status, Is.EqualTo(404));
+            Assert.That(Text(absent!["error"]), Is.EqualTo("{\"code\":404,\"message\":\"The specified direct message doesn't exist.\",\"status\":\"NOT_FOUND\"}"));
+        }
+
+        [Test]
+        public void Chatの投稿は同じrequestIdなら初めの投稿が返り別のrequestIdで同じmessageIdなら400()
+        {
+            //REQ-01 の 49・50 (F49a〜F49c・F50a・F50b)
+            var first = Post("spaces/shape-dm", "one", "r1", "client-shape-1", "MARKUP_SYNTAX_CHAT")!;
+            Assert.That(_status, Is.EqualTo(200));
+            Assert.That(first["clientAssignedMessageId"]!.GetValue<string>(), Is.EqualTo("client-shape-1"));
+            Assert.That(first["sender"]!["type"]!.GetValue<string>(), Is.EqualTo("BOT"));
+
+            //同じ requestId: 本文を変えても、初めの投稿がそのまま返る
+            var again = Post("spaces/shape-dm", "changed", "r1", "client-shape-1", "MARKUP_SYNTAX_CHAT")!;
+            Assert.That(_status, Is.EqualTo(200));
+            Assert.That(Text(again), Is.EqualTo(Text(first)));
+
+            //別の requestId で同じ messageId: 409 でなく 400
+            var conflict = Post("spaces/shape-dm", "other", "r2", "client-shape-1", "MARKUP_SYNTAX_CHAT")!;
+            Assert.That(_status, Is.EqualTo(400));
+            Assert.That(conflict["error"]!["status"]!.GetValue<string>(), Is.EqualTo("INVALID_ARGUMENT"));
+            Assert.That(conflict["error"]!["message"]!.GetValue<string>(), Does.StartWith("Failed to create a message with the specified request id r2 and thread key ."));
+            Assert.That(_mock.Messages, Has.Count.EqualTo(1));
+
+            //client-… の ID で読める。応答の name はサーバーの ID
+            var read = Chat("GET", "/v1/spaces/shape-dm/messages/client-shape-1")!;
+            Assert.That(_status, Is.EqualTo(200));
+            Assert.That(read["name"]!.GetValue<string>(), Is.EqualTo(first["name"]!.GetValue<string>()));
+        }
+
+        [Test]
+        public void Chatの無い投稿を読むと403でmessageIdの形の誤りは400()
+        {
+            //REQ-01 の 50 (F50b の無い ID・F50d・F50e)
+            var absent = Chat("GET", "/v1/spaces/shape-dm/messages/client-absent")!;
+            Assert.That(_status, Is.EqualTo(403));
+            Assert.That(Text(absent["error"]), Is.EqualTo("{\"code\":403,\"message\":\"Permission denied to perform the requested action on the specified resource, or the resource doesn't exist.\",\"status\":\"PERMISSION_DENIED\"}"));
+
+            var invalid = Post("spaces/shape-dm", "x", "r1", "client-Upper_1")!;
+            Assert.That(_status, Is.EqualTo(400));
+            Assert.That(invalid["error"]!["message"]!.GetValue<string>(), Does.StartWith("Client assigned message IDs must be less than 64 characters"));
+            Post("spaces/shape-dm", "x", "r2", "client-" + new string('a', 57));
+            Assert.That(_status, Is.EqualTo(400));
+            Post("spaces/shape-dm", "x", "r3", "client-" + new string('a', 56));
+            Assert.That(_status, Is.EqualTo(200));
+        }
+
+        [Test]
+        public void Chatの本文は書式を指定しなければMarkdownで読まれて1つの改行が空白になる()
+        {
+            //キットに無い要求 (2026-12-18 の実測。新しく作った Chat アプリの既定)。Markdown のほかの解釈は、モックは再現しない
+            var markdown = Post("spaces/shape-team", "題\nhttps://example.com/a", "r1")!;
+            Assert.That(markdown["markupSyntax"]!.GetValue<string>(), Is.EqualTo("MARKUP_SYNTAX_MARKDOWN"));
+            Assert.That(markdown["text"]!.GetValue<string>(), Is.EqualTo("題 https://example.com/a"));
+            Assert.That(Post("spaces/shape-team", "題\n\nhttps://example.com/a", "r2")!["text"]!.GetValue<string>(), Is.EqualTo("題\n\nhttps://example.com/a"));
+            Assert.That(Post("spaces/shape-team", "題  \nhttps://example.com/a", "r3")!["text"]!.GetValue<string>(), Is.EqualTo("題\nhttps://example.com/a"));
+
+            //要求ごとに Chat 構文を指定すると、送ったままになる
+            var chat = Post("spaces/shape-team", "題 *a* [b](https://example.com/c)\nhttps://example.com/a", "r4", null, "MARKUP_SYNTAX_CHAT")!;
+            Assert.That(chat["markupSyntax"]!.GetValue<string>(), Is.EqualTo("MARKUP_SYNTAX_CHAT"));
+            Assert.That(chat["text"]!.GetValue<string>(), Is.EqualTo("題 *a* [b](https://example.com/c)\nhttps://example.com/a"));
         }
     }
 }

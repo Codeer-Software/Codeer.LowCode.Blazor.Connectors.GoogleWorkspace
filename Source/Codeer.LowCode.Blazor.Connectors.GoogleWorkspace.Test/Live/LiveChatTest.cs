@@ -3,7 +3,7 @@ using Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server;
 namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test.Live
 {
     /// <summary>
-    /// 実物の Google Chat のスペースに 1 件投稿する。<b>書いたが、一度も実物で流していない</b> (2026-12-18 時点。実物で流したのは Sheets の 3 件だけ)。
+    /// 実物の Google Chat のスペースに 1 件投稿する。2026-12-18 に実物 (会社の組織のテスト用のスペース) で流して成功した。
     /// 環境変数: GoogleWorkspaceTest__ChatKeyFile (Chat アプリのサービス アカウントの JSON の鍵のパス)・GoogleWorkspaceTest__ChatSpace (spaces/... 。アプリを追加したテスト用のスペース)・
     /// GoogleWorkspaceTest__AllowSend=1 (送るのを許す)。どれかが無ければ Ignore。投稿は Chat API に消す口が無いので、テスト用のスペースに残る。
     /// </summary>
@@ -31,6 +31,10 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test.Live
             //同じメッセージ ID で送り直すと、新しい投稿を作らない
             var second = await notifier.SendAsync(notification);
             Assert.That(second.MessageName, Is.EqualTo(first.MessageName));
+            //RequestId だけを変えて送り直すと、実物は 400 で断る。投稿を読んで確かめるので、同じ投稿が Sent で返る
+            var third = await notifier.SendAsync(notification with { RequestId = Guid.NewGuid() });
+            Assert.That(third.Status, Is.EqualTo(GoogleChatNotificationStatus.Sent), third.ReasonCode);
+            Assert.That(third.MessageName, Is.EqualTo(first.MessageName));
         }
     }
 }

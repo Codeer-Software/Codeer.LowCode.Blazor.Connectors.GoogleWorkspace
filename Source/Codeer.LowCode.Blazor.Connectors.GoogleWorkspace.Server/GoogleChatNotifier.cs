@@ -9,6 +9,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
     /// Google Chat に通知を送る (Chat アプリとして。サービス アカウント + chat.bot)。
     /// ダイレクト メッセージは spaces:findDirectMessage で本人と Chat アプリの既存の DM を引いて投稿する。スペースは設定で許可したものだけ。
     /// 投稿には requestId と messageId を付ける (送り直しても重ならない・応答を受け取れなかったときに投稿を確かめられる)。
+    /// 本文の書式は Chat 構文 (markupSyntax = MARKUP_SYNTAX_CHAT) を指定する。指定しないと Chat アプリの構成の「マークアップ構文」に従い、
+    /// 新しく作ったアプリの既定 (Markdown) では、題とリンクの間の改行が空白になり、題の中の [文字](URL) が宛先の見えないリンクになる (実測)。
     /// 設定の誤りは new で GoogleWorkspaceException。<see cref="SendAsync"/> は例外を投げず、結果 (Sent / Failed / Unknown) で返す。
     /// 同時に呼ばれてよい (トークンは持ち回る)。
     /// </summary>
@@ -16,6 +18,9 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
     {
         /// <summary>本文の上限 (バイト。Google Chat の上限)。</summary>
         internal const int MaxTextBytes = 32000;
+
+        /// <summary>本文の書式 (Chat 構文)。Chat アプリの構成の既定に左右されないように、投稿ごとに指定する。</summary>
+        internal const string MarkupSyntax = "MARKUP_SYNTAX_CHAT";
 
         static readonly Regex UserPattern = new("^users/[0-9]{1,30}$", RegexOptions.CultureInvariant);
         static readonly Regex SpacePattern = new("^spaces/[A-Za-z0-9_-]{1,100}$", RegexOptions.CultureInvariant);
@@ -101,6 +106,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 !_allowedOrigins.Contains(link.GetLeftPart(UriPartial.Authority)))
                 return (GoogleChatReasonCodes.LinkNotAllowed, string.Empty);
             //Topic は定型文。メンション・リンクの書式 (< >) と、改行以外の制御文字は使わない
+            //(Chat 構文では * _ ~ ` が太字などの書式になり、URL らしい文字はリンクになる。どちらも文字と宛先は見えるので、断らない)
             var topic = notification.Topic;
             if (string.IsNullOrWhiteSpace(topic) || topic.Any(c => (char.IsControl(c) && c != '\n') || c is '<' or '>'))
                 return (GoogleChatReasonCodes.InvalidTopic, string.Empty);
@@ -113,6 +119,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// 通知を 1 つ送る。例外を投げない。
         /// 送る前の確かめ (宛先の形・許可したスペース・リンク・本文の大きさ・ID の形) に合わなければ Failed。DM が無ければ Failed (DirectMessageNotFound。共有のスペースへ回さない)。
         /// 429 は待ってやり直す。投稿を送ったあと応答を受け取れなかった・5xx なら、messageId で投稿を読んで確かめ、あれば Sent、無い / 確かめられなければ Unknown。
+        /// 400 で断られたときも投稿を読む (同じ MessageId の投稿が既にあると、実物は 400 を返す)。あれば Sent、無ければ Failed (Rejected)。
         /// </summary>
         public async Task<GoogleChatNotificationResult> SendAsync(GoogleChatNotification notification, CancellationToken cancellationToken = default)
         {
@@ -149,7 +156,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             var url = "v1/" + space + "/messages?requestId=" + notification.RequestId.ToString("D") + "&messageId=" + notification.MessageId;
             try
             {
-                using var json = await _client.SendAsync(HttpMethod.Post, url, new JsonObject { ["text"] = text }, false, cancellationToken);
+                using var json = await _client.SendAsync(HttpMethod.Post, url, new JsonObject { ["text"] = text, ["markupSyntax"] = MarkupSyntax }, false, cancellationToken);
                 var name = json != null && json.RootElement.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() : null;
                 return new GoogleChatNotificationResult(GoogleChatNotificationStatus.Sent, name, null, false);
             }
@@ -160,8 +167,14 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             }
             catch (GoogleWorkspaceException e) when (e.Kind is GoogleWorkspaceErrorKind.WriteResultUnknown or GoogleWorkspaceErrorKind.Conflict)
             {
-                //応答を受け取れなかった・同じ messageId の投稿が既にある: 投稿を読んで確かめる
-                return await ConfirmAsync(space, notification.MessageId, cancellationToken);
+                //応答を受け取れなかった・同じ messageId の投稿が既にある (409): 投稿を読んで確かめる
+                return await ConfirmAsync(space, notification.MessageId, null, cancellationToken);
+            }
+            catch (GoogleWorkspaceException e) when (e.Kind == GoogleWorkspaceErrorKind.InvalidRequest && (int?)e.StatusCode == 400)
+            {
+                //実物は、同じ messageId の投稿が既にあるとき (requestId が別) に、409 でなく 400 を返す (実測)。ほかの 400 と見分けられないので、投稿を読む。
+                //あれば Sent。無ければ、この要求は断られていて投稿もできていない
+                return await ConfirmAsync(space, notification.MessageId, Failed(GoogleChatReasonCodes.Rejected), cancellationToken);
             }
             catch (GoogleWorkspaceException e)
             {
@@ -192,14 +205,19 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             return json != null && json.RootElement.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String ? name.GetString() ?? string.Empty : string.Empty;
         }
 
-        //messageId で投稿を読む。あれば Sent、無い・読めなければ Unknown
-        async Task<GoogleChatNotificationResult> ConfirmAsync(string space, string messageId, CancellationToken cancellationToken)
+        //messageId で投稿を読む。あれば Sent、読めなければ Unknown。投稿が無いと分かったときは absent (null なら Unknown)。
+        //実物は、無い投稿を読むと 404 でなく 403 を返す (実測。権限が無いときと同じ応答)
+        async Task<GoogleChatNotificationResult> ConfirmAsync(string space, string messageId, GoogleChatNotificationResult? absent, CancellationToken cancellationToken)
         {
             try
             {
                 using var json = await _client.SendAsync(HttpMethod.Get, "v1/" + space + "/messages/" + messageId, null, true, cancellationToken);
                 var name = json != null && json.RootElement.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() : null;
                 return new GoogleChatNotificationResult(GoogleChatNotificationStatus.Sent, name, null, false);
+            }
+            catch (GoogleWorkspaceException e) when (absent != null && e.Kind is GoogleWorkspaceErrorKind.NotFound or GoogleWorkspaceErrorKind.Forbidden)
+            {
+                return absent;
             }
             catch (Exception)
             {

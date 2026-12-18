@@ -39,6 +39,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(result.MessageName, Does.StartWith("spaces/mock-dm-0001/messages/"));
             var message = _h.Mock.Messages.Single();
             Assert.That(message.Space, Is.EqualTo("spaces/mock-dm-0001"));
+            //書式は Chat 構文を指定する。指定しないと、Chat アプリの既定 (Markdown) で題とリンクの間の改行が空白になる (実測。モックも同じ)
+            Assert.That(message.MarkupSyntax, Is.EqualTo("MARKUP_SYNTAX_CHAT"));
             Assert.That(message.Text, Is.EqualTo("点検記録でメンションされました\nhttps://app.example.com/Main/Project/000031"));
             var find = ChatRequests[0];
             Assert.That(find.Path, Is.EqualTo("/v1/spaces:findDirectMessage"));
@@ -47,6 +49,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(post.Method, Is.EqualTo("POST"));
             Assert.That(post.Query["requestId"], Is.EqualTo("11111111-2222-3333-4444-555555555555"));
             Assert.That(post.Query["messageId"], Is.EqualTo("client-mention-0001"));
+            Assert.That(post.Body, Does.Contain("\"markupSyntax\":\"MARKUP_SYNTAX_CHAT\""));
             //トークンは Chat アプリのスコープで取る
             Assert.That(_h.Mock.Requests.Single(e => e.Path == "/token").Body, Does.Contain("assertion="));
         }
@@ -220,11 +223,41 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         [Test]
         public async Task 同じmessageIdで別の要求なら投稿を確かめてSent()
         {
-            await _notifier.SendAsync(Notification(new ChatDirect(User1)));
+            var first = await _notifier.SendAsync(Notification(new ChatDirect(User1)));
             var result = await _notifier.SendAsync(Notification(new ChatDirect(User1), requestId: Guid.NewGuid()));
 
+            //実物は 409 でなく 400 を返す (実測。モックも同じ)。投稿を読んで、あれば Sent
             Assert.That(result.Status, Is.EqualTo(GoogleChatNotificationStatus.Sent));
+            Assert.That(result.MessageName, Is.EqualTo(first.MessageName));
+            Assert.That(ChatRequests.Last().Path, Is.EqualTo("/v1/spaces/mock-dm-0001/messages/client-mention-0001"));
             Assert.That(_h.Mock.Messages, Has.Count.EqualTo(1));
+        }
+
+        [Test]
+        public async Task 投稿が400で断られて投稿も無ければFailed()
+        {
+            _h.Mock.AddFault(new MockFault { Method = "POST", PathContains = "/messages", Status = 400 });
+
+            var result = await _notifier.SendAsync(Notification(new ChatDirect(User1)));
+
+            //投稿を読むと、無い投稿は 403 (実測)。この要求は断られていて、送り直しても同じ
+            Assert.That(result.Status, Is.EqualTo(GoogleChatNotificationStatus.Failed));
+            Assert.That(result.ReasonCode, Is.EqualTo(GoogleChatReasonCodes.Rejected));
+            Assert.That(result.Retryable, Is.False);
+            Assert.That(ChatRequests.Count(e => e.Method == "POST"), Is.EqualTo(1));
+            Assert.That(_h.Mock.Messages, Is.Empty);
+        }
+
+        [Test]
+        public async Task 投稿が400で断られて確かめられなければUnknown()
+        {
+            _h.Mock.AddFault(new MockFault { Method = "POST", PathContains = "/messages", Status = 400 });
+            _h.Mock.AddFault(new MockFault { Method = "GET", PathContains = "/messages/client-", Status = 503, Count = 10 });
+
+            var result = await _notifier.SendAsync(Notification(new ChatDirect(User1)));
+
+            Assert.That(result.Status, Is.EqualTo(GoogleChatNotificationStatus.Unknown));
+            Assert.That(result.ReasonCode, Is.EqualTo(GoogleChatReasonCodes.NotConfirmed));
         }
 
         [Test]

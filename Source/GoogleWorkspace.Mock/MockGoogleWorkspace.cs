@@ -13,7 +13,7 @@ namespace GoogleWorkspace.Mock
     /// <summary>
     /// Google Workspace (OAuth 2.0 のトークン・Sheets API v4・Chat API v1) の偽物の状態と処理。応答の形は公開資料から作り、
     /// Sheets API のうち実物で見たもの (2026-12-17・18。Docs/TestEnvironment.md の 6 章「実測の結果」) は、実物の形に合わせてある。
-    /// Chat API・エラーの応答・トークンの口は、実物で確かめていない。実物との違いは Docs/GoogleWorkspaceMock.md。
+    /// Chat API は、投稿・DM の検索・書式の種類を 2026-12-18 の実測に合わせた。ほかのエラーの応答・トークンの口は、実物で確かめていない。実物との違いは Docs/GoogleWorkspaceMock.md。
     /// データはこのプロセスの中だけにあり、<see cref="Reset"/> で初期データに戻る。スレッド安全 (全部の処理を 1 つのロックで行う)。
     /// </summary>
     public sealed class MockGoogleWorkspace
@@ -878,8 +878,8 @@ namespace GoogleWorkspace.Mock
             if (path == "/v1/spaces:findDirectMessage" && method == "GET")
             {
                 var user = query.GetValueOrDefault("name") ?? string.Empty;
-                if (!_directMessages.TryGetValue(user, out var space)) throw new MockError(404, "Direct message space not found.");
-                return new MockResponse(200, new JsonObject { ["name"] = space, ["spaceType"] = "DIRECT_MESSAGE" });
+                if (!_directMessages.TryGetValue(user, out var space)) throw new MockError(404, "The specified direct message doesn't exist.");
+                return new MockResponse(200, new JsonObject { ["name"] = space, ["type"] = "DM", ["singleUserBotDm"] = true, ["spaceType"] = "DIRECT_MESSAGE" });
             }
             //spaces/{space}/messages[/{message}]
             var parts = path["/v1/".Length..].Split('/');
@@ -894,19 +894,28 @@ namespace GoogleWorkspace.Mock
                 if (existing != null) return new MockResponse(200, existing.ToJson());
                 if (clientId != null)
                 {
-                    if (!ClientIdPattern.IsMatch(clientId)) throw new MockError(400, "Invalid messageId.");
-                    if (_messages.Any(e => e.Space == spaceName && e.ClientId == clientId)) throw new MockError(409, "Message with the same messageId already exists.");
+                    if (!ClientIdPattern.IsMatch(clientId))
+                        throw new MockError(400, "Client assigned message IDs must be less than 64 characters and start with \"client-\", containing only lower-case letters, numbers, and hyphens.");
+                    //実物は、同じ messageId の投稿が既にあると (requestId が別)、409 でなく 400 を返す (実測。文言も実物のもの)
+                    if (_messages.Any(e => e.Space == spaceName && e.ClientId == clientId))
+                        throw new MockError(400, "Failed to create a message with the specified request id " + requestId + " and thread key . A message may have already been created with the same request id, but a different thread key.");
                 }
-                var text = (JsonNode.Parse(body) as JsonObject)?["text"]?.GetValue<string>() ?? string.Empty;
+                var json = JsonNode.Parse(body) as JsonObject;
+                var text = json?["text"]?.GetValue<string>() ?? string.Empty;
                 if (text.Length == 0) throw new MockError(400, "Message is empty.");
                 if (32000 < Encoding.UTF8.GetByteCount(text)) throw new MockError(400, "Message text is too long.");
+                //書式の種類。指定が無ければ Chat アプリの構成の既定 (新しく作ったアプリは Markdown。実測)
+                var markup = json?["markupSyntax"]?.GetValue<string>() ?? "MARKUP_SYNTAX_MARKDOWN";
+                if (markup != "MARKUP_SYNTAX_MARKDOWN" && markup != "MARKUP_SYNTAX_CHAT") throw new MockError(400, "Invalid value at 'message.markup_syntax'.");
                 var message = new MockChatMessage
                 {
                     Name = spaceName + "/messages/mock-message-" + (++_messageNumber).ToString(CultureInfo.InvariantCulture),
                     Space = spaceName,
                     ClientId = clientId,
                     RequestId = requestId,
-                    Text = text,
+                    MarkupSyntax = markup,
+                    //Markdown では、1 つだけの改行は空白になる (行末の空白 2 つ + 改行と、続けた 2 つの改行は残る。実測)。Markdown のほかの解釈は再現しない
+                    Text = markup == "MARKUP_SYNTAX_MARKDOWN" ? MarkdownText(text) : text,
                 };
                 _messages.Add(message);
                 return new MockResponse(200, message.ToJson());
@@ -914,11 +923,28 @@ namespace GoogleWorkspace.Mock
             if (parts.Length == 4 && method == "GET")
             {
                 var id = parts[3];
+                //実物は、無い投稿を読むと 404 でなく 403 を返す (実測)
                 var message = _messages.FirstOrDefault(e => e.Space == spaceName && (e.Name == spaceName + "/messages/" + id || e.ClientId == id))
-                    ?? throw new MockError(404, "Message not found.");
+                    ?? throw new MockError(403, "Permission denied to perform the requested action on the specified resource, or the resource doesn't exist.");
                 return new MockResponse(200, message.ToJson());
             }
             throw new MockError(404, "Not found.");
+        }
+
+        //Markdown として読んだ本文 (実測した改行の扱いだけ): 1 つだけの改行は空白、行末の空白 2 つ + 改行は改行、続けた改行はそのまま
+        static string MarkdownText(string text)
+        {
+            var result = new StringBuilder();
+            for (var i = 0; i < text.Length; i++)
+            {
+                var c = text[i];
+                if (c != '\n') { result.Append(c); continue; }
+                var doubled = (0 < i && text[i - 1] == '\n') || (i + 1 < text.Length && text[i + 1] == '\n');
+                var hardBreak = 2 <= i && text[i - 1] == ' ' && text[i - 2] == ' ';
+                if (hardBreak) result.Length -= 2;
+                result.Append(doubled || hardBreak ? '\n' : ' ');
+            }
+            return result.ToString();
         }
     }
 }

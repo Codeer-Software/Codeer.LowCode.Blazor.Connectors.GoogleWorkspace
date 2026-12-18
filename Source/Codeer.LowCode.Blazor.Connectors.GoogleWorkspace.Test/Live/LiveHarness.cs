@@ -9,7 +9,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test.Live
 {
     /// <summary>
     /// 実物の Google (Sheets API・Chat API) を相手にするテストの道具。Sheets の 3 件は、2026-12-17 に実物 (会社の組織の検証用のブック) で流して成功した。
-    /// <b>Chat の 1 件は、まだ実物で流していない</b>。環境の作り方は Docs/TestEnvironment.md。
+    /// Chat の 1 件は、2026-12-18 に実物 (テスト用のスペース) で流して成功した。環境の作り方は Docs/TestEnvironment.md。
     /// 接続先は環境変数 ConnectionStrings__GoogleSheetsLive (コネクターの接続文字列の全体)。無ければテストは Ignore。
     /// スプレッドシートには、モック (GoogleWorkspace.Mock/mock-data.json) と同じ見出しのタブを 2 つ用意し、接続文字列の Sheets を
     /// Projects:&lt;タブの ID&gt;:ProjectId,Requests:&lt;タブの ID&gt;:OperationId にする (デザインはモックのテストと同じ <see cref="MockHarness.CreateDesign"/>)。

@@ -4,7 +4,7 @@ Google のトークンの口・Sheets API v4・Chat API v1 の、テストと手
 テスト (`.Test` の `Harness/MockHarness`) は同じものをプロセスの中 (TestServer) で立てます。
 
 > モックの応答の形・エラーは、Google の公開資料を読んで作りました。そのうち Sheets API の下の「実物に合わせた所」は、実物で見た形 (2026-12-17・18。`Docs/TestEnvironment.md` の 6 章「実測の結果」) に合わせてあります。
-> Chat API・エラーの応答・トークンの口は、実物と同じだと確かめたものではありません。実物で違いが見つかったら、コード・モック・文書を揃えて直し、実測した形を `.Test` の `MockShapeTest` に足してください。
+> Chat API は、下の「実物に合わせた所」の Chat の所だけを実物 (2026-12-18) に合わせてあります。ほかのエラーの応答・トークンの口は、実物と同じだと確かめたものではありません。実物で違いが見つかったら、コード・モック・文書を揃えて直し、実測した形を `.Test` の `MockShapeTest` に足してください。
 
 ## 動かす
 
@@ -49,9 +49,9 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
 | `POST .../values:batchUpdateByDataFilter` | 目印の付いた行に書く (`RAW`・`null` のセルは書かない)。応答は `totalUpdatedRows`・`totalUpdatedColumns`・`totalUpdatedCells`・`totalUpdatedSheets`・`responses[]`。合う目印が無ければ `spreadsheetId` だけ (エラーにしない)。書き込みのスコープが要る |
 | `GET /v4/spreadsheets/{id}/developerMetadata/{metadataId}` | 目印を読む。無ければ 404 `NOT_FOUND` |
 | `POST /v4/spreadsheets/{id}:batchUpdate` | `deleteDimension` (行)・`updateSheetProperties` (タブの名前)・`createDeveloperMetadata` (1 行に付ける。2 行以上は 400)・`deleteDeveloperMetadata` (ID か key / value で指す。合う目印が無ければ中身の無い応答) |
-| `GET /v1/spaces:findDirectMessage?name=users/...` | DM を返す。無ければ 404 |
-| `POST /v1/{space}/messages?requestId=&messageId=` | 投稿。同じ `requestId` は前の投稿を返す・同じ `messageId` は 409 |
-| `GET /v1/{space}/messages/{client-... か名前}` | 投稿を読む |
+| `GET /v1/spaces:findDirectMessage?name=users/...` | DM を返す。無ければ 404 `NOT_FOUND` |
+| `POST /v1/{space}/messages?requestId=&messageId=` | 投稿。同じ `requestId` は前の投稿をそのまま返す。別の `requestId` で同じ `messageId` は 400 `INVALID_ARGUMENT`。本文の `markupSyntax` (`MARKUP_SYNTAX_CHAT` / `MARKUP_SYNTAX_MARKDOWN`) が無ければ Markdown として読む (1 つだけの改行が空白になる) |
+| `GET /v1/{space}/messages/{client-... か名前}` | 投稿を読む。無ければ 403 `PERMISSION_DENIED` |
 
 読み取りのスコープ (`spreadsheets.readonly`) のトークンで書くと 403、Chat は `chat.bot` のスコープが要ります。
 
@@ -75,6 +75,17 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
 | `values:batchUpdateByDataFilter` | `null` のセルは書かず、数えない。`""` は値と数式を消し、数える。セルの書式は残る。`updatedRange` は A 列から最後の `null` でない列まで。合う目印が無ければ数の項目も `responses` も無い |
 | `values:append` | 表 (`tableRange`) は、範囲の始まりの行から続く、値のある行のかたまり (全部が空の行の手前まで。先頭の列が空でもほかの列に値があれば表に入る)。そのすぐ下に行を挿し込み、下にある行は下へずれる (上書きしない)。`null` のセルは数えず、`""` は数える。`updatedRange` は最後の `null` でない列まで |
 
+### Chat (2026-12-18 の実測。Chat アプリの構成の「マークアップ構文」は既定の Markdown)
+
+| 要求 | 実物の形 |
+|---|---|
+| `findDirectMessage` | DM があれば `name`・`type: DM`・`singleUserBotDm: true`・`spaceType: DIRECT_MESSAGE` など。無ければ 404 `NOT_FOUND` (`The specified direct message doesn't exist.`) |
+| 投稿 | 応答に `name` (サーバーの ID)・`sender.type: BOT`・`text`・`space`・`clientAssignedMessageId`・`markupSyntax` など。同じ `requestId` は、本文を変えても初めの投稿がそのまま返る |
+| 別の `requestId` で同じ `messageId` | 400 `INVALID_ARGUMENT` (`Failed to create a message with the specified request id ... and thread key ...`)。409 ではない |
+| `messageId` の形の誤り (64 文字・大文字・下線) | 400 `INVALID_ARGUMENT` (`Client assigned message IDs must be less than 64 characters ...`) |
+| 無い投稿を読む | 403 `PERMISSION_DENIED` (`... or the resource doesn't exist.`)。404 ではない |
+| 本文の書式 | `markupSyntax` を付けなければ `MARKUP_SYNTAX_MARKDOWN` (1 つだけの改行は空白。続けた 2 つの改行と、行末の空白 2 つ + 改行は残る)。`MARKUP_SYNTAX_CHAT` を付けると `text` は送ったまま |
+
 ## 実物との違い (モックが再現していない所)
 
 実物で見たが、モックでは作っていない所と、実物で見ていない所です。
@@ -85,7 +96,9 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
 - タブの幅は 26 列 (それより右に値があればその列まで) として扱います。結合したセル・フィルター・列全体の書式 (行を足したときの書式の引き継ぎ) はありません。追加した行のセルには書式が付きません
 - 引用符の要るタブの名前は「英数字と `_` 以外を含む名前」としています (実物で引用符が付くのを見たのは、空白を含む名前だけです)
 - 値のある行が 1 つも無いタブへの `values:append` (範囲の始まりの行に挿し込み、`tableRange` を返さない) と、書くセルが 1 つも無い `values:batchUpdateByDataFilter` (合う目印が無いときと同じ応答) は、実物で見ていません。コネクターはどちらも送りません
-- `values:batchUpdate`・`values.get` の応答の形、トークンの口、Chat API、エラーの応答 (401 / 403 / 404 / 429 / 5xx の本文と `status` の名前) は、公開資料の読みのままです
+- Markdown として読む本文は、実測した改行の扱いだけを再現します (記号の書式・`[文字](URL)` のリンク・一覧は再現しません)。メンションの解釈 (`annotations`)・`formattedText`・`thread` も返しません
+- `GET /v1/spaces`・`GET /v1/{space}/members` は受け付けません (コネクターは使いません)
+- `values:batchUpdate`・`values.get` の応答の形、トークンの口、Chat API の上に書いていない所、エラーの応答 (401 / 403 / 404 / 429 / 5xx の本文と `status` の名前) は、公開資料の読みのままです
 - 行を別の行の上書きで貼り付ける操作 (実物では、目印は動かず行の値だけが変わる) は、テストでセルを直接書き換えて作ります。ブックのコピー (実物では、残っていた目印が同じ ID で付いてくる) はありません
 
 ## 状態を見る・変える (`/mock/...`)
