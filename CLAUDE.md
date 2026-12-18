@@ -13,7 +13,7 @@ Elaphos を Google Workspace につなぐコネクター。2 つの機能を持�
 NuGet パッケージ `Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server` / `.Designer` (MIT) として配布する予定 (未公開)。
 
 **実物の Google で確かめたのは、スプレッドシートの一部と Chat の投稿** (2026-12-17・18。会社の Google Workspace の組織の中の検証用のブックと、利用者 1 人・テスト用のスペース。結果は `Docs/TestEnvironment.md` の 4 章と 6 章「実測の結果」):
-サービスアカウントの鍵でのトークンの取得・型の推定・読み出し・追加 / 更新 / 削除・行の目印 (Developer Metadata) の動き・Chat アプリの準備・DM とスペースへの投稿・送り直しの重なり。エラーの応答の形・Example の実物接続は、まだ見ていない。
+サービスアカウントの鍵でのトークンの取得・型の推定・読み出し・追加 / 更新 / 削除・行の目印 (Developer Metadata) の動き・Chat アプリの準備・DM とスペースへの投稿・送り直しの重なり・エラーの応答の形 (400 / 401 / 403 / 404 とトークンの口)。429・5xx の応答と Example の実物接続は、まだ見ていない。
 ほかはモック (`Source/GoogleWorkspace.Mock`) と偽物の HTTP で確かめただけ。モックの応答の形は、Sheets の実測した所は実物に合わせてあり、残りは Google の公開資料の読み (`Docs/GoogleWorkspaceMock.md` の「実物との違い」)。
 
 - **ターゲット**: .NET 8.0 / C# (Nullable 有効, ImplicitUsings 有効)
@@ -238,6 +238,11 @@ dotnet build-server shutdown
   - 投稿: 同じ `requestId` は、本文を変えても初めの投稿が返る。別の `requestId` で同じ `messageId` は 400 `INVALID_ARGUMENT` (409 でない)。`client-...` の ID で読める (応答の `name` はサーバーの ID)。無い投稿の GET は 403。`messageId` は 63 文字まで
   - 本文の書式: 指定しなければ Markdown (改行 1 つは空白・記号は書式・`[文字](URL)` はリンク)。`markupSyntax: MARKUP_SYNTAX_CHAT` を付けると送ったまま (メンション `<users/数字>` も効く)
   - **コードを直した**: 投稿に `markupSyntax` を付ける・400 で断られたときに投稿を読んで確かめる。Live テストの Chat の 1 件が成功
+- エラーの応答の形 (2026-12-18。`Docs/TestEnvironment.md` の 6 章の順 11。前提どおりで、コードもモックも直していない):
+  - Sheets API: 存在しない ID は 404 `NOT_FOUND`、共有していないサービスアカウントは 403 `PERMISSION_DENIED`、範囲の誤り・無いタブは 400 `INVALID_ARGUMENT` (文言にタブの名前と範囲が入る。ブックの ID は入らない)、
+    壊れたトークンは 401 `UNAUTHENTICATED`、読み取りのトークンでの書き込みは 403 (`Request had insufficient authentication scopes.`)。どれも `error.code`・`error.message`・`error.status` の形
+  - トークンの口: 成功は `access_token`・`expires_in: 3599`・`token_type`。別の鍵の署名・居ないサービスアカウント・`exp` が長すぎる・`iat` が未来 (10 分) は 400 `invalid_grant` と `error_description`。`iat` が 10 分過去は通る (**サーバーの時計が進んでいるとトークンを取れない**)
+  - スコープの綴りを誤った JWT はエラーにならず、200 で `id_token` だけが返る (`access_token` が無い。コードはスコープを自分で決めるので起きない。起きても `Authentication` の例外)
 
 ### モックと偽物の HTTP で確かめたこと
 
@@ -257,11 +262,12 @@ dotnet build-server shutdown
 ### 未確認 (実物の Google で見ていない。`Docs/TODO.md` の 1・`Docs/TestEnvironment.md` の 6 章の順 11 より後)
 
 - Chat の残り: アプリを入れていない実在の利用者・別の組織の利用者への `findDirectMessage`、アプリのいないスペース・外されたスペースへの投稿 (403 / 404 の形)、本文の大きさの境目、429、通知の出方、インタラクティブ機能をオフにした Chat アプリでの投稿
-- エラーの応答の形・認証の失敗の形 (401 / 403 / 404 / 429 / 5xx の本文、トークンの口のエラー)。`HttpRequestError` による「つながる前の失敗」の分類
+- エラーの残り: 429・5xx の本文と `Retry-After`、1 時間たって期限の切れたトークン・取り消したトークン、無効にしたサービスアカウント・消した鍵、ゴミ箱に入れたブック。`HttpRequestError` による「つながる前の失敗」の分類。
+  実測したエラー (下の「実物の Google で確かめたこと」) も、要求を直接送って応答を見ただけで、コネクターを通した例外の文言は実物で見ていない
 - セルのエラーのほかの種類 (`VALUE`・`NAME`・`NUM`・`NULL_VALUE` など)、結合したセル (`merges`)、足した行が列の書式をどう引き継ぐか、コピーのブックで見る項目
 - 値のある行が無いタブへの追加・書く列が 1 つも無い更新の応答 (コネクターは送らない)
 - MaxRows に近い大きさ (5,000 行) のタブの読み出しの時間と応答の大きさ
-- Example を実物につないだ画面の確かめ。SeleniumTest・DesignerTest は、モックを直した後 (2026-12-18) に流していない
+- Example を実物につないだ画面の確かめ
 - 会社の組織の設定と違う組織 (組織の外との共有を止めている・鍵の作成を止めている) での動き
 
 ### 未実装

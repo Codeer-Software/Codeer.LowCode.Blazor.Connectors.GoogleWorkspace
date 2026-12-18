@@ -23,7 +23,7 @@ REQ-01 への公開資料による回答は [05-GoogleWorkspace-REQ-01.md](05-Go
 | 3.4 サービス アカウントと鍵 | 済み (2026-12-17。鍵を作れた。読み取り・読み書きのスコープでトークンを取得できた) |
 | 3.5 ブックを 2 つ作って共有する | 済み (2026-12-17。2 つとも 200・`Asia/Tokyo`・タブが揃っている。REQ-01 の 1・2 は `A01a`・`A01b` を送った: タブの ID が 0 のタブでも `sheetId: 0` が応答に入っていた。モックは省いていたので、2026-12-18 に実物に合わせた。コードは「無ければ 0」で読むので、直していない) |
 | 3.6 実測用のタブ | 済み (2026-12-17。入った値は [Details/Req01Rows.md](Details/Req01Rows.md)。D8 の 19 桁の数だけ、数値でなく文字で入った) |
-| 6 最初に確かめること (REQ-01 の実測) | 途中 (順 1〜10 は 2026-12-17、順 12 (Chat) は 2026-12-18 に済ませた。結果は 6 章「実測の結果」。順 12 で、前提と違う所が出た: 本文が Markdown として読まれる・同じ `messageId` の重なりは 409 でなく 400。同じ日に、コード・モック・テスト・文書を直した。コピーのブック `ClbReq01Copy` も作った。順 11 と、コピーのブックで見る項目はまだ) |
+| 6 最初に確かめること (REQ-01 の実測) | 途中 (順 1〜10 は 2026-12-17、順 12 (Chat) は 2026-12-18 に済ませた。結果は 6 章「実測の結果」。順 12 で、前提と違う所が出た: 本文が Markdown として読まれる・同じ `messageId` の重なりは 409 でなく 400。同じ日に、コード・モック・テスト・文書を直した。コピーのブック `ClbReq01Copy` も作った。順 11 (エラーの応答の形) も 2026-12-18 に済ませた (前提どおり)。コピーのブックで見る項目と、Chat の残りはまだ) |
 | 3.7 Live 用のタブ | 済み (2026-12-17。書式を付けてから「値のみ貼り付け」で入れた。グリッドで読むと、`ProjectId` は文字 (`TEXT`)・金額は数値・日付は `DATE` のシリアル値。範囲が 1 行目・A 列から始まる応答に `startRow`・`startColumn` は無かった) |
 | 3.8 コネクターの要求で確かめる | 済み (2026-12-17。`Live/` の読み出しの 2 件が成功: 表の定義の推定・一覧の読み出し。書き込みの 1 件 (追加・更新・削除) も、同じ日に順 10 として流して成功。Chat の 1 件は、2026-12-18 に流して成功) |
 | 4 Chat の準備 | 済み (2026-12-18。Chat アプリの構成 (受け口は届かない URL)・Chat 用の鍵・利用者 A との DM・テスト用のスペース。Chat 用の鍵でトークンが取れ、利用者 A との DM を引けた。見たことは 4 章の「「構成」の画面で見たこと」と「準備の後に API で確かめたこと」。利用者 B は未定。投稿の実測 (6 章の順 12) と Live の Chat の 1 件も、同じ日に済ませた) |
@@ -484,40 +484,55 @@ function ConvertTo-GoogleBase64Url([byte[]]$Bytes) {
 }
 
 # サービス アカウントの鍵で署名した JWT (コネクターと同じ形) を作る。鍵は表示しない
-function New-GoogleAssertion([ValidateSet('SheetsRead', 'Sheets', 'Chat')][string]$As) {
+# -Variant は、認証の失敗の実測 (6 章の順 11) のために JWT の一部を変える:
+#   IssLocalPart (iss の @ の前を替える)・Scope・ExpSeconds (既定 3600)・IatOffsetSeconds・WrongKey ($true で、その場で作った別の鍵で署名)・KeyOf ('Chat' / 'Sheets'。鍵だけを別の用途のものにする)
+function New-GoogleAssertion([ValidateSet('SheetsRead', 'Sheets', 'Chat')][string]$As, [hashtable]$Variant = @{}) {
     $keyFile, $scope = switch ($As) {
         'SheetsRead' { $GoogleTest.SheetsKeyFile, 'https://www.googleapis.com/auth/spreadsheets.readonly' }
         'Sheets' { $GoogleTest.SheetsKeyFile, 'https://www.googleapis.com/auth/spreadsheets' }
         'Chat' { $GoogleTest.ChatKeyFile, 'https://www.googleapis.com/auth/chat.bot' }
     }
+    if ($Variant.KeyOf) { $keyFile = if ($Variant.KeyOf -eq 'Chat') { $GoogleTest.ChatKeyFile } else { $GoogleTest.SheetsKeyFile } }
+    if ($Variant.Scope) { $scope = $Variant.Scope }
     if (-not (Test-Path -LiteralPath $keyFile)) { throw "$As の鍵のファイルがありません。担当者が鍵を置いたかを確かめてください (場所は GoogleTest.ps1 の先頭)。" }
     $key = Get-Content -LiteralPath $keyFile -Raw | ConvertFrom-Json
-    $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+    $now = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + [long]($Variant.IatOffsetSeconds ?? 0)
     $header = ConvertTo-GoogleBase64Url ([Text.Encoding]::UTF8.GetBytes('{"alg":"RS256","typ":"JWT"}'))
-    $claims = [ordered]@{ iss = $key.client_email; scope = $scope; aud = $GoogleTest.TokenUrl; iat = $now; exp = $now + 3600 } | ConvertTo-Json -Compress
+    $iss = if ($Variant.IssLocalPart) { $key.client_email -replace '^[^@]+', $Variant.IssLocalPart } else { $key.client_email }
+    $claims = [ordered]@{ iss = $iss; scope = $scope; aud = $GoogleTest.TokenUrl; iat = $now; exp = $now + [long]($Variant.ExpSeconds ?? 3600) } | ConvertTo-Json -Compress
     $unsigned = "$header.$(ConvertTo-GoogleBase64Url ([Text.Encoding]::UTF8.GetBytes($claims)))"
     $rsa = [Security.Cryptography.RSA]::Create()
     try {
-        $rsa.ImportFromPem($key.private_key)
+        if (-not $Variant.WrongKey) { $rsa.ImportFromPem($key.private_key) }   # WrongKey: 作ったばかりの別の鍵のまま署名する
         $signature = $rsa.SignData([Text.Encoding]::ASCII.GetBytes($unsigned), [Security.Cryptography.HashAlgorithmName]::SHA256, [Security.Cryptography.RSASignaturePadding]::Pkcs1)
     }
     finally { $rsa.Dispose() }
     "$unsigned.$(ConvertTo-GoogleBase64Url $signature)"
 }
 
-function Get-GoogleToken([ValidateSet('SheetsRead', 'Sheets', 'Chat')][string]$As) {
-    $body = @{ grant_type = 'urn:ietf:params:oauth:grant-type:jwt-bearer'; assertion = (New-GoogleAssertion $As) }
+function Get-GoogleToken([ValidateSet('SheetsRead', 'Sheets', 'Chat')][string]$As, [hashtable]$Variant = @{}) {
+    $body = @{ grant_type = 'urn:ietf:params:oauth:grant-type:jwt-bearer'; assertion = (New-GoogleAssertion $As $Variant) }
     (Invoke-RestMethod -Method Post -Uri $GoogleTest.TokenUrl -Body $body).access_token
+}
+
+# トークンの口に JWT を送り、応答のステータスと本文を出す (access_token は伏せる)。認証の失敗の実測 (6 章の順 11) に使う
+function Invoke-GoogleTokenRequest([ValidateSet('SheetsRead', 'Sheets', 'Chat')][string]$As, [hashtable]$Variant = @{}) {
+    $body = @{ grant_type = 'urn:ietf:params:oauth:grant-type:jwt-bearer'; assertion = (New-GoogleAssertion $As $Variant) }
+    $r = Invoke-WebRequest -Method Post -Uri $GoogleTest.TokenUrl -Body $body -SkipHttpErrorCheck
+    "HTTP $($r.StatusCode)"
+    # スコープの綴りを誤った JWT には、access_token でなく id_token が返る (実測)。どちらも伏せる
+    $r.Content -replace '("(?:access_token|id_token|refresh_token)"\s*:\s*")[^"]+', '$1<伏せた>'
 }
 
 # Claude Code が使う。Path は API の URL からの相対 (例 'v4/spreadsheets/...')。応答のステータスと本文だけを出す (トークンは出さない)。
 # -ShowHeaders で応答のヘッダーも出す (Retry-After などを見るとき)
-function Invoke-GoogleApi([ValidateSet('SheetsRead', 'Sheets', 'Chat')][string]$As, [string]$Method, [string]$Path, [string]$Body, [switch]$ShowHeaders) {
+# -Variant は New-GoogleAssertion に渡す (例: Chat 用の鍵で Sheets を読む = 共有していないサービス アカウント)。-Bearer は、鍵から作らずにその文字をトークンとして送る (壊れたトークンの実測)
+function Invoke-GoogleApi([ValidateSet('SheetsRead', 'Sheets', 'Chat')][string]$As, [string]$Method, [string]$Path, [string]$Body, [switch]$ShowHeaders, [hashtable]$Variant = @{}, [string]$Bearer) {
     $base = if ($As -eq 'Chat') { $GoogleTest.ChatUrl } else { $GoogleTest.SheetsUrl }
     $params = @{
         Method             = $Method
         Uri                = $base.TrimEnd('/') + '/' + $Path.TrimStart('/')
-        Headers            = @{ Authorization = "Bearer $(Get-GoogleToken $As)"; Accept = 'application/json' }
+        Headers            = @{ Authorization = "Bearer $(if ($Bearer) { $Bearer } else { Get-GoogleToken $As $Variant })"; Accept = 'application/json' }
         SkipHttpErrorCheck = $true
     }
     if ($Body) { $params.Body = [System.Text.Encoding]::UTF8.GetBytes($Body); $params.ContentType = 'application/json' }
@@ -714,7 +729,7 @@ Claude Code が、キットの番号で 1 つずつ送ります (5 章の `Invok
 
 実物に送って見た結果です (会社の組織の設定での結果)。生の応答は、リポジトリの外の記録にあります。
 **順 1〜10 の結果は、2026-12-18 にモック・テスト・文書へ反映しました** (モック `Source/GoogleWorkspace.Mock` の応答の形、`.Test` の `MockShapeTest`、CLAUDE.md・TODO.md・Handover.md・README・`GoogleSheets.md`・`GoogleWorkspaceMock.md`)。
-コネクターのコード (`.Server`) を直す所は出ていません。反映の後、`.Test` は 145 件成功 (Live の 4 件は Ignore)。SeleniumTest と DesignerTest は、反映の後にまだ流していません。
+コネクターのコード (`.Server`) を直す所は出ていません。反映の後、`.Test` は 145 件成功 (Live の 4 件は Ignore)。SeleniumTest (12 件) と DesignerTest (5 件) は、Chat の直しも入った状態で 2026-12-18 に流して、どちらも全部成功しました。
 
 2026-12-17 (順 1〜3。読み出しだけ。相手は `ClbReq01` の `Projects`):
 
@@ -819,6 +834,27 @@ Claude Code が、キットの番号で 1 つずつ送ります (5 章の `Invok
   直した後に Live テストの Chat の 1 件をもう一度流して成功 (`RequestId` だけを変えた送り直しが `Sent` で同じ投稿を返すことも見る)。`.Test` は 151 件成功。
   直した後の投稿は、担当者の画面で、題とリンクが 2 行に分かれて見えた
 - 順 12 のうち、まだのもの: `F46b` (利用者 B)。キットのほかの Chat の要求 (`F48`・`F51`〜`F54`) も、まだ
+
+2026-12-18 (順 11。エラーの応答の形・認証の失敗の形。読むだけの要求と、トークンの口への要求。書き込みはしていない):
+
+| REQ-01 | キット | 結果 | 前提との違い |
+|---|---|---|---|
+| 6 | `A06b` | 存在しないブックの ID は 404 `NOT_FOUND` (`Requested entity was not found.`。ID は文言に入らない) | なし (コードは `NotFound`) |
+| 6 | `A06a` | 共有していないサービス アカウントで読むと 403 `PERMISSION_DENIED` (`The caller does not have permission`)。共有していないブックを作るかわりに、Chat 用のサービス アカウントの鍵で Sheets のトークンを取って `ClbReq01` を読んだ | なし (コードは `Forbidden`)。存在しない ID (404) と、共有していない (403) は見分けられる |
+| 56 | `G56a`・`G56b` | 範囲の誤りも、存在しないタブも 400 `INVALID_ARGUMENT` (`Unable to parse range: 'タブ名'!A1`)。コードの読み出しの形 (グリッドの `ranges`) でも同じ。文言にタブの名前と範囲が入る (ブックの ID は入らない)。`error.details` は無い | なし (コードは `InvalidRequest`。コードはタブの今の名前を引いてから読むので、ふつうは起きない) |
+| 42 | (`E42a` の代わり) | 壊れたトークンは 401 `UNAUTHENTICATED` (`Request had invalid authentication credentials. ...`)。ヘッダーは `WWW-Authenticate: Bearer realm="https://accounts.google.com/", error="invalid_token"` | なし (コードは 401 で 1 回だけトークンを取り直す)。1 時間たって期限の切れたトークン (`E42a`) と、取り消したトークン (`E42b`) は見ていない |
+| - | (キットに無い) | `Authorization` のヘッダーなしは、401 でなく 403 `PERMISSION_DENIED` (`Permission denied on the service.`・`details` に `reason: ACCESS_DENIED`) | コードは必ずトークンを付けるので、起きない |
+| 35 | (`D35` の代わり) | 読むだけのトークンで書くと 403 `PERMISSION_DENIED` (`Request had insufficient authentication scopes.`・`details` に `reason: ACCESS_TOKEN_SCOPE_INSUFFICIENT` と `metadata.method`) | なし (モックも同じ文言)。コードは `AllowWrite=false` のとき書き込みを送らない |
+| 40 | `E40a`・`E40c` | トークンの応答は `access_token`・`expires_in: 3599`・`token_type: Bearer` の 3 つだけ (`kid` なしの JWT で通る)。`exp` が `iat` + 3601 秒でも通る | なし |
+| 41 | `E41f` と、`iat` をずらした JWT | `exp` が `iat` + 2 時間・`iat` が 10 分未来・`iat` が 2 時間過去は、どれも 400 `invalid_grant` (`Invalid JWT: Token must be a short-lived token (60 minutes) and in a reasonable timeframe. Check your iat and exp values in the JWT claim.`)。`iat` が 10 分過去は通る | なし。**サーバーの時計が進んでいると、トークンが取れない** (10 分の進みで失敗した。どこまで許されるかの境目は見ていない) |
+| 41 | `E41a` | 別の鍵で署名した JWT は 400 `invalid_grant` (`Invalid JWT Signature.`) | なし (コードは `Authentication`) |
+| 41 | `E41b` | 居ないサービス アカウントの `iss` は 400 `invalid_grant` (`Invalid grant: account not found`) | なし |
+| 41 | `E41e` | **スコープの綴りを誤ると、エラーにならない。** 200 で `id_token` だけが返り、`access_token` は無い | 前提は「失敗の応答」。コードはスコープを自分で決めている (設定で変えられない) ので起きない。`access_token` の無い 200 は `Authentication` の例外にしていて、応答の本文は文言に入れない |
+
+- まだのもの: `A06c` (ゴミ箱に入れたブック)・`E40b` (`kid` 付き)・`E41c` (無効にしたサービス アカウント)・`E41d` (消した鍵。8 章の片付けで鍵を消すときに見られる)・`E42a`・`E42b`
+- この実測のために、5 章のスクリプトに JWT の一部を変える口 (`New-GoogleAssertion` の `-Variant`)・トークンの口の応答を見る `Invoke-GoogleTokenRequest`・`Invoke-GoogleApi` の `-Variant` / `-Bearer` を足しました
+- **実測の途中で、`E41e` の応答の `id_token` が伏せられずに、Claude Code の画面に 1 回表示されました** (伏せる処理が `access_token` だけを見ていたため。すぐに `id_token` も伏せるように直した)。
+  表示されたのは、宛先 (`aud`) が綴りを誤ったスコープの文字になっている ID トークンで、有効なのは 1 時間。サービス アカウントの鍵ではなく、Google の API を呼べるアクセス トークンでもありません。リポジトリと記録フォルダには書かれていません
 
 ### 会社の組織では送らない要求
 
