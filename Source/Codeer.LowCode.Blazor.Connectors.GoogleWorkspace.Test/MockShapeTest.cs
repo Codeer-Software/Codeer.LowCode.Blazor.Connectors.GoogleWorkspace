@@ -1,0 +1,319 @@
+using GoogleWorkspace.Mock;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
+{
+    /// <summary>
+    /// モックの応答の形が、実物の Google で見た形 (2026-12-17・18 の実測。Docs/TestEnvironment.md の 6 章「実測の結果」) と同じこと。
+    /// コネクターを通さずに、モックに要求を直接渡して応答の JSON を見る (モックが実物から離れたら、ここで気づく)。
+    /// ID・値は作り物。実測した範囲だけを確かめる (Chat・エラーの応答の形は、実物で見ていないので入れない)。
+    /// </summary>
+    public class MockShapeTest
+    {
+        const string Book = "shape-book";
+        const string Root = "/v4/spreadsheets/" + Book;
+
+        //Zero: タブの ID が 0。値の無いセル・0・false・エラー・計算の結果が空の数式・書式だけのセルを持つ
+        //Lab: 目印を付けて書く行 (数式と書式のあるセル) / Tab 1: 引用符の要る名前 / Add・Gap・Half: 追記の位置
+        const string Data = """
+            {
+              "spreadsheets": [
+                {
+                  "spreadsheetId": "shape-book",
+                  "sheets": [
+                    {
+                      "sheetId": 0, "title": "Zero",
+                      "rows": [
+                        [ "Key", "Num", "Flag", "Calc", "Date" ],
+                        [ "k1", 0, false, { "formula": "=NA()", "error": "#N/A" }, { "value": 46376, "format": "DATE" } ],
+                        [],
+                        [ "k2", null, true, { "formula": "=\"\"" }, { "format": "DATE" } ],
+                        [ "k3", 5, null, { "formula": "=1/0", "error": "#DIV/0!" } ],
+                        [ null, null, null, null, { "format": "DATE" } ],
+                        [ null, null, null, null, { "format": "DATE" } ]
+                      ]
+                    },
+                    {
+                      "sheetId": 7, "title": "Lab",
+                      "rows": [
+                        [ "Key", "B", "C", "D", "E" ],
+                        [ "k1", "b0", { "formula": "=B2", "value": "b0" }, { "value": 1, "format": "NUMBER" }, { "formula": "=D2*2", "value": 2 } ]
+                      ]
+                    },
+                    { "sheetId": 8, "title": "Tab 1", "rows": [ [ "Key" ], [ "k1" ] ] },
+                    {
+                      "sheetId": 9, "title": "Add",
+                      "rows": [ [ "Key", "B", "C", "D", "E", "F" ], [ "a1", "b", 1, 2, 3, 4 ], [ "a2", "b", 1, 2, 3, 4 ] ]
+                    },
+                    {
+                      "sheetId": 10, "title": "Gap",
+                      "rows": [ [ "Key", "B", "C", "D", "E", "F" ], [ "g1", "b", 1, 2, 3, 4 ], [], [ "far", "b", 1, 2, 3, 4 ] ]
+                    },
+                    {
+                      "sheetId": 11, "title": "Half",
+                      "rows": [ [ "Key", "B", "C", "D", "E", "F" ], [ "h1", "b", 1, 2, 3, 4 ], [ null, "b" ] ]
+                    }
+                  ]
+                }
+              ]
+            }
+            """;
+
+        MockGoogleWorkspace _mock = null!;
+        string _token = null!;
+        int _status;
+
+        [SetUp]
+        public void SetUp()
+        {
+            //鍵を登録しないモックは、JWT の署名を見ない (形だけ確かめる)
+            _mock = new MockGoogleWorkspace((JsonObject)JsonNode.Parse(Data)!);
+            static string Part(string json) => Convert.ToBase64String(Encoding.UTF8.GetBytes(json)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var jwt = Part("{\"alg\":\"RS256\",\"typ\":\"JWT\"}") + "." +
+                Part("{\"iss\":\"shape@mock-project.iam.gserviceaccount.com\",\"scope\":\"" + MockGoogleWorkspace.ReadWriteScope + "\",\"aud\":\"http://localhost/token\",\"iat\":" + now + ",\"exp\":" + (now + 3600) + "}") + ".c2ln";
+            var form = "grant_type=" + Uri.EscapeDataString("urn:ietf:params:oauth:grant-type:jwt-bearer") + "&assertion=" + jwt;
+            var (response, _) = _mock.Handle("POST", "/token", "/token", new(), new(), form, null);
+            _token = response.Body!["access_token"]!.GetValue<string>();
+        }
+
+        static string Text(JsonNode? node) => node == null ? "null" : node.ToJsonString(new JsonSerializerOptions { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+
+        JsonNode? Send(string method, string rawPath, JsonNode? body = null, params (string Key, string Value)[] query)
+        {
+            var (response, _) = _mock.Handle(method, rawPath, Uri.UnescapeDataString(rawPath), query.ToDictionary(e => e.Key, e => e.Value),
+                query.Where(e => e.Key == "ranges").Select(e => e.Value).ToList(), body?.ToJsonString() ?? string.Empty, "Bearer " + _token);
+            _status = response.Status;
+            return response.Body;
+        }
+
+        JsonNode Grid(string range, string cellFields)
+            => Send("GET", Root, null, ("ranges", range), ("fields", "sheets(properties(sheetId,title),data(startRow,startColumn,rowData(" + cellFields + ")))"))!["sheets"]![0]!;
+
+        //行に目印を付けて metadataId と応答を返す (row は 1 始まり)
+        (long Id, JsonNode Response) Mark(int sheetId, int row, int rows = 1)
+        {
+            var response = Send("POST", Root + ":batchUpdate", JsonNode.Parse("{\"requests\":[{\"createDeveloperMetadata\":{\"developerMetadata\":{\"metadataKey\":\"codeer.lowcode.row\",\"metadataValue\":\"v1\"," +
+                "\"location\":{\"dimensionRange\":{\"sheetId\":" + sheetId + ",\"dimension\":\"ROWS\",\"startIndex\":" + (row - 1) + ",\"endIndex\":" + (row - 1 + rows) + "}},\"visibility\":\"PROJECT\"}}}]}"))!;
+            return (_status == 200 ? response["replies"]![0]!["createDeveloperMetadata"]!["developerMetadata"]!["metadataId"]!.GetValue<long>() : 0, response);
+        }
+
+        static JsonNode Lookup(long id) => JsonNode.Parse("{\"developerMetadataLookup\":{\"metadataId\":" + id + "}}")!;
+
+        JsonNode? ReadMarked(long id)
+            => Send("POST", Root + "/values:batchGetByDataFilter", new JsonObject { ["dataFilters"] = new JsonArray(Lookup(id)), ["majorDimension"] = "ROWS", ["valueRenderOption"] = "FORMULA" });
+
+        JsonNode? WriteMarked(long id, string row)
+            => Send("POST", Root + "/values:batchUpdateByDataFilter", new JsonObject
+            {
+                ["valueInputOption"] = "RAW",
+                ["data"] = new JsonArray(new JsonObject { ["dataFilter"] = Lookup(id), ["majorDimension"] = "ROWS", ["values"] = new JsonArray(JsonNode.Parse(row)) }),
+            });
+
+        JsonNode? Append(string title, string row)
+        {
+            var range = "'" + title + "'!A1:F1";
+            return Send("POST", Root + "/values/" + Uri.EscapeDataString(range) + ":append",
+                new JsonObject { ["range"] = range, ["majorDimension"] = "ROWS", ["values"] = new JsonArray(JsonNode.Parse(row)) },
+                ("valueInputOption", "RAW"), ("insertDataOption", "INSERT_ROWS"));
+        }
+
+        List<object?> Keys(int sheetId) => _mock.GetSheet(Book, sheetId).Rows.Select(r => r.ElementAtOrDefault(0)?.Value).ToList();
+
+        [Test]
+        public void タブの一覧はタブのIDと並びの番号が0でも入る()
+        {
+            //REQ-01 の 1・2
+            var sheets = Send("GET", Root, null, ("fields", "sheets.properties(sheetId,title,sheetType,gridProperties(rowCount))"))!["sheets"]!.AsArray();
+
+            Assert.That(Text(sheets[0]!["properties"]), Is.EqualTo("{\"sheetId\":0,\"title\":\"Zero\",\"index\":0,\"sheetType\":\"GRID\",\"gridProperties\":{\"rowCount\":1000,\"columnCount\":26}}"));
+            Assert.That(Text(sheets[1]!["properties"]), Does.StartWith("{\"sheetId\":7,\"title\":\"Lab\",\"index\":1,"));
+        }
+
+        [Test]
+        public void グリッドは始まりの0を省きタブのIDの0は入れる()
+        {
+            //REQ-01 の 2・61
+            var whole = Grid("'Zero'!1:1000", "values(effectiveValue)");
+            Assert.That(Text(whole["properties"]), Is.EqualTo("{\"sheetId\":0,\"title\":\"Zero\"}"));
+            var data = whole["data"]![0]!.AsObject();
+            Assert.That(data.ContainsKey("startRow"), Is.False);
+            Assert.That(data.ContainsKey("startColumn"), Is.False);
+
+            var part = Grid("'Zero'!B2:C3", "values(effectiveValue)")["data"]![0]!;
+            Assert.That(part["startRow"]!.GetValue<int>(), Is.EqualTo(1));
+            Assert.That(part["startColumn"]!.GetValue<int>(), Is.EqualTo(1));
+        }
+
+        [Test]
+        public void グリッドの値は0とfalseが入り空の行は中身が無く末尾の空は省かれる()
+        {
+            //REQ-01 の 61〜63。fields が値だけなら、書式だけのセルは空のセルと同じ
+            var rows = Grid("'Zero'!1:1000", "values(effectiveValue)")["data"]![0]!["rowData"]!.AsArray();
+
+            //タブの末尾の空の行 (書式だけの 6・7 行目) は無い
+            Assert.That(rows, Has.Count.EqualTo(5));
+            //0・false は入る。エラーの N_A は message が無い
+            Assert.That(Text(rows[1]), Is.EqualTo("{\"values\":[{\"effectiveValue\":{\"stringValue\":\"k1\"}},{\"effectiveValue\":{\"numberValue\":0}},{\"effectiveValue\":{\"boolValue\":false}}," +
+                "{\"effectiveValue\":{\"errorValue\":{\"type\":\"N_A\"}}},{\"effectiveValue\":{\"numberValue\":46376}}]}"));
+            //全部が空の行は {}
+            Assert.That(Text(rows[2]), Is.EqualTo("{}"));
+            //途中の空のセルは {}・行の末尾の空のセル (計算の結果が空の数式 ="" と、書式だけのセル) は無い
+            Assert.That(Text(rows[3]), Is.EqualTo("{\"values\":[{\"effectiveValue\":{\"stringValue\":\"k2\"}},{},{\"effectiveValue\":{\"boolValue\":true}}]}"));
+            //ほかのエラーは message がある
+            Assert.That(rows[4]!["values"]![3]!["effectiveValue"]!["errorValue"]!["type"]!.GetValue<string>(), Is.EqualTo("DIVIDE_BY_ZERO"));
+            Assert.That(rows[4]!["values"]![3]!["effectiveValue"]!["errorValue"]!["message"], Is.Not.Null);
+        }
+
+        [Test]
+        public void グリッドに書式を求めると書式だけのセルと行も返る()
+        {
+            //REQ-01 の 61 (H61b・H61c)。型の推定 (メタ情報の更新) が送る fields
+            var rows = Grid("'Zero'!1:1000", "values(effectiveValue,effectiveFormat/numberFormat/type,userEnteredValue/formulaValue)")["data"]![0]!["rowData"]!.AsArray();
+
+            Assert.That(rows, Has.Count.EqualTo(7));
+            Assert.That(Text(rows[6]), Is.EqualTo("{\"values\":[{},{},{},{},{\"effectiveFormat\":{\"numberFormat\":{\"type\":\"DATE\"}}}]}"));
+            var cells = rows[3]!["values"]!.AsArray();
+            //数式でないセルは userEnteredValue が中身の無いオブジェクト・計算の結果が空の数式は effectiveValue が無い
+            Assert.That(Text(cells[0]), Is.EqualTo("{\"userEnteredValue\":{},\"effectiveValue\":{\"stringValue\":\"k2\"}}"));
+            Assert.That(Text(cells[3]), Is.EqualTo("{\"userEnteredValue\":{\"formulaValue\":\"=\\\"\\\"\"}}"));
+            Assert.That(Text(cells[4]), Is.EqualTo("{\"effectiveFormat\":{\"numberFormat\":{\"type\":\"DATE\"}}}"));
+        }
+
+        [Test]
+        public void 目印を付けた応答の位置はタブのIDが0のとき無く行の0は入る()
+        {
+            //REQ-01 の 2・66
+            var (zeroId, zero) = Mark(0, 1);
+            Assert.That(Text(zero), Is.EqualTo("{\"spreadsheetId\":\"shape-book\",\"replies\":[{\"createDeveloperMetadata\":{\"developerMetadata\":{\"metadataId\":" + zeroId +
+                ",\"metadataKey\":\"codeer.lowcode.row\",\"metadataValue\":\"v1\",\"location\":{\"locationType\":\"ROW\",\"dimensionRange\":{\"dimension\":\"ROWS\",\"startIndex\":0,\"endIndex\":1}}," +
+                "\"visibility\":\"PROJECT\"}}}],\"commentUpdateState\":\"NO_UPDATES_REQUESTED\"}"));
+
+            var (_, lab) = Mark(7, 2);
+            Assert.That(Text(lab["replies"]![0]!["createDeveloperMetadata"]!["developerMetadata"]!["location"]),
+                Is.EqualTo("{\"locationType\":\"ROW\",\"dimensionRange\":{\"sheetId\":7,\"dimension\":\"ROWS\",\"startIndex\":1,\"endIndex\":2}}"));
+        }
+
+        [Test]
+        public void 目印は2行には付けられない()
+        {
+            //REQ-01 の 66 (H66b)
+            var (_, response) = Mark(7, 1, 2);
+
+            Assert.That(_status, Is.EqualTo(400));
+            Assert.That(Text(response["error"]), Is.EqualTo("{\"code\":400,\"message\":\"Invalid requests[0].createDeveloperMetadata: DimensionRange must represent a single row or column.\",\"status\":\"INVALID_ARGUMENT\"}"));
+        }
+
+        [Test]
+        public void 目印の行を読むと範囲はタブの幅までで引用符は要る名前だけに付く()
+        {
+            //REQ-01 の 68
+            var (lab, _) = Mark(7, 2);
+            Assert.That(Text(ReadMarked(lab)), Is.EqualTo("{\"spreadsheetId\":\"shape-book\",\"valueRanges\":[{\"valueRange\":{\"range\":\"Lab!A2:Z2\",\"majorDimension\":\"ROWS\"," +
+                "\"values\":[[\"k1\",\"b0\",\"=B2\",1,\"=D2*2\"]]},\"dataFilters\":[{\"developerMetadataLookup\":{\"metadataId\":" + lab + "}}]}]}"));
+
+            var (quoted, _) = Mark(8, 2);
+            Assert.That(ReadMarked(quoted)!["valueRanges"]![0]!["valueRange"]!["range"]!.GetValue<string>(), Is.EqualTo("'Tab 1'!A2:Z2"));
+        }
+
+        [Test]
+        public void 目印の行に書くとnullの列は書かれず数えられない()
+        {
+            //REQ-01 の 29・71 (D29b・D29c)
+            var (id, _) = Mark(7, 2);
+
+            var first = WriteMarked(id, "[null,\"b1\",null,2,null]");
+            Assert.That(Text(first), Is.EqualTo("{\"spreadsheetId\":\"shape-book\",\"totalUpdatedRows\":1,\"totalUpdatedColumns\":2,\"totalUpdatedCells\":2,\"totalUpdatedSheets\":1," +
+                "\"responses\":[{\"updatedRange\":\"Lab!A2:D2\",\"updatedRows\":1,\"updatedColumns\":2,\"updatedCells\":2,\"dataFilter\":{\"developerMetadataLookup\":{\"metadataId\":" + id + "}}}]}"));
+            var row = _mock.GetSheet(Book, 7).Rows[1];
+            Assert.That(row.Select(e => e?.Formula ?? e?.Value), Is.EqualTo(new object?[] { "k1", "b1", "=B2", 2m, "=D2*2" }));
+            //書いたセルの書式は残る
+            Assert.That(row[3]!.Format, Is.EqualTo("NUMBER"));
+
+            //"" は値と数式を消し、書いたセルに数える
+            var second = WriteMarked(id, "[null,\"b2\",\"\",3,null]");
+            Assert.That(second!["totalUpdatedCells"]!.GetValue<int>(), Is.EqualTo(3));
+            Assert.That(second["responses"]![0]!["updatedRange"]!.GetValue<string>(), Is.EqualTo("Lab!A2:D2"));
+            row = _mock.GetSheet(Book, 7).Rows[1];
+            Assert.That(row.Select(e => e?.Formula ?? e?.Value), Is.EqualTo(new object?[] { "k1", "b2", null, 3m, "=D2*2" }));
+        }
+
+        [Test]
+        public void 合う目印が無いときはどれもエラーにならず中身が無い()
+        {
+            //REQ-01 の 30・67・69
+            var (id, _) = Mark(7, 2);
+            JsonNode Unmark() => Send("POST", Root + ":batchUpdate", new JsonObject { ["requests"] = new JsonArray(new JsonObject { ["deleteDeveloperMetadata"] = new JsonObject { ["dataFilter"] = Lookup(id) } }) })!;
+
+            //外すと、外した目印が返る。もう一度外すと中身が無い
+            Assert.That(Unmark()["replies"]![0]!["deleteDeveloperMetadata"]!["deletedDeveloperMetadata"]!.AsArray(), Has.Count.EqualTo(1));
+            Assert.That(Text(Unmark()), Is.EqualTo("{\"spreadsheetId\":\"shape-book\",\"replies\":[{\"deleteDeveloperMetadata\":{}}],\"commentUpdateState\":\"NO_UPDATES_REQUESTED\"}"));
+
+            Assert.That(Text(WriteMarked(id, "[null,\"x\"]")), Is.EqualTo("{\"spreadsheetId\":\"shape-book\"}"));
+            Assert.That(_status, Is.EqualTo(200));
+            Assert.That(Text(ReadMarked(id)), Is.EqualTo("{\"spreadsheetId\":\"shape-book\"}"));
+            Assert.That(_status, Is.EqualTo(200));
+            Assert.That(_mock.GetSheet(Book, 7).Rows[1][1]!.Value, Is.EqualTo("b0"));
+
+            var get = Send("GET", Root + "/developerMetadata/" + id);
+            Assert.That(_status, Is.EqualTo(404));
+            Assert.That(Text(get!["error"]), Is.EqualTo("{\"code\":404,\"message\":\"No developer metadata with ID " + id + ".\",\"status\":\"NOT_FOUND\"}"));
+        }
+
+        [Test]
+        public void 行を消すと目印も消える()
+        {
+            //REQ-01 の 69
+            var (id, _) = Mark(7, 2);
+
+            Send("POST", Root + ":batchUpdate", JsonNode.Parse("{\"requests\":[{\"deleteDimension\":{\"range\":{\"sheetId\":7,\"dimension\":\"ROWS\",\"startIndex\":1,\"endIndex\":2}}}]}"));
+            Assert.That(_status, Is.EqualTo(200));
+
+            Send("GET", Root + "/developerMetadata/" + id);
+            Assert.That(_status, Is.EqualTo(404));
+            Assert.That(_mock.DeveloperMetadataCount(Book), Is.EqualTo(0));
+        }
+
+        [Test]
+        public void 追記は表のすぐ下に入りnullは数えず空の文字は数える()
+        {
+            //REQ-01 の 19・22 (C19a・C22a)
+            var first = Append("Add", "[\"n1\",\"x\",\"y\",null,\"\",46370]");
+            Assert.That(Text(first), Is.EqualTo("{\"spreadsheetId\":\"shape-book\",\"tableRange\":\"Add!A1:F3\"," +
+                "\"updates\":{\"spreadsheetId\":\"shape-book\",\"updatedRange\":\"Add!A4:F4\",\"updatedRows\":1,\"updatedColumns\":5,\"updatedCells\":5}}"));
+            //null の列も "" の列も、値の無いセル
+            Assert.That(_mock.GetSheet(Book, 9).Rows[3].Select(e => e?.Value), Is.EqualTo(new object?[] { "n1", "x", "y", null, null, 46370m }));
+
+            //末尾の null の列は updatedRange に入らない
+            var second = Append("Add", "[\"n2\",\"x\",null]");
+            Assert.That(second!["tableRange"]!.GetValue<string>(), Is.EqualTo("Add!A1:F4"));
+            Assert.That(Text(second["updates"]), Does.Contain("\"updatedRange\":\"Add!A5:B5\",\"updatedRows\":1,\"updatedColumns\":2,\"updatedCells\":2"));
+            Assert.That(_mock.GetSheet(Book, 9).RowCount, Is.EqualTo(1002));
+        }
+
+        [Test]
+        public void 途中に空の行があると追記は最初のかたまりのすぐ下に挿し込まれる()
+        {
+            //REQ-01 の 20 (C20b)。空の行とその下の行は 1 行ずれる (上書きされない)
+            var response = Append("Gap", "[\"n1\",\"x\",1,2,3,4]");
+
+            Assert.That(response!["tableRange"]!.GetValue<string>(), Is.EqualTo("Gap!A1:F2"));
+            Assert.That(response["updates"]!["updatedRange"]!.GetValue<string>(), Is.EqualTo("Gap!A3:F3"));
+            Assert.That(Keys(10), Is.EqualTo(new object?[] { "Key", "g1", "n1", null, "far" }));
+        }
+
+        [Test]
+        public void 先頭の列が空でもほかの列に値のある行は表に入る()
+        {
+            //REQ-01 の 20 (C20e)
+            var response = Append("Half", "[\"n1\",\"x\",1,2,3,4]");
+
+            Assert.That(response!["tableRange"]!.GetValue<string>(), Is.EqualTo("Half!A1:F3"));
+            Assert.That(response["updates"]!["updatedRange"]!.GetValue<string>(), Is.EqualTo("Half!A4:F4"));
+            Assert.That(Keys(11), Is.EqualTo(new object?[] { "Key", "h1", null, "n1" }));
+        }
+    }
+}

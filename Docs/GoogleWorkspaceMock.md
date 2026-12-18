@@ -3,7 +3,8 @@
 Google のトークンの口・Sheets API v4・Chat API v1 の、テストと手元の確かめ用の偽物です。パッケージにはしません。
 テスト (`.Test` の `Harness/MockHarness`) は同じものをプロセスの中 (TestServer) で立てます。
 
-> モックの応答の形・エラーは、Google の公開資料を読んで作りました。実物と同じだと確かめたものではありません。実物で違いが見つかったら、モックとコネクターの両方を直してください。
+> モックの応答の形・エラーは、Google の公開資料を読んで作りました。そのうち Sheets API の下の「実物に合わせた所」は、実物で見た形 (2026-12-17・18。`Docs/TestEnvironment.md` の 6 章「実測の結果」) に合わせてあります。
+> Chat API・エラーの応答・トークンの口は、実物と同じだと確かめたものではありません。実物で違いが見つかったら、コード・モック・文書を揃えて直し、実測した形を `.Test` の `MockShapeTest` に足してください。
 
 ## 動かす
 
@@ -33,28 +34,59 @@ Provider=GoogleSheets;SpreadsheetId=mock-spreadsheet-0001;Sheets=Projects:101:Pr
 
 Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` → `spaces/mock-dm-0002`、スペース `spaces/mock-team-0001`・`spaces/mock-team-0002`。
 
-セルの書き方: 文字・数値・真偽はそのまま。`{"value": 46376, "format": "DATE"}` (書式つきの数値。`DATE`・`DATE_TIME`・`TIME` など)、`{"formula": "=A1*2", "value": 10}` (数式)、`{"error": "#DIV/0!"}` (エラー値)。
+セルの書き方: 文字・数値・真偽はそのまま。`{"value": 46376, "format": "DATE"}` (書式つきの数値。`DATE`・`DATE_TIME`・`TIME` など)、`{"formula": "=A1*2", "value": 10}` (数式)、`{"error": "#DIV/0!"}` (エラー値)、`{"format": "DATE"}` (値が無く書式だけのセル)。
 
 ## 受け付ける要求
 
 | 要求 | 内容 |
 |---|---|
 | `POST /token` | jwt-bearer。JWT の `aud`・有効期間 (1 時間まで)・登録した鍵なら署名を確かめ、`mock-access-token-N` を返す |
-| `GET /v4/spreadsheets/{id}` | タブの情報。`fields` に `data` があればセルの実効値・書式・数式・エラー (`effectiveValue.errorValue`) (`ranges` の範囲)。全部空の行は `{}`、行の末尾の空のセルは省く |
+| `GET /v4/spreadsheets/{id}` | タブの情報 (`sheetId`・`title`・`index`・`sheetType`・`gridProperties`)。`fields` に `data` があればセルの実効値・書式・数式・エラー (`effectiveValue.errorValue`) (`ranges` の範囲)。全部空の行は `{}`、行の末尾の空のセルとタブの末尾の空の行は省く |
 | `GET /v4/spreadsheets/{id}/values/{range}` | 値。`UNFORMATTED_VALUE` + `SERIAL_NUMBER` と `FORMULA` だけ。末尾の空のセル・行は省く |
-| `POST .../values/{range}:append` | `RAW`・`INSERT_ROWS` だけ。最後の空でない行の下に挿し込む |
+| `POST .../values/{range}:append` | `RAW`・`INSERT_ROWS` だけ。範囲の始まりの行から続く行のかたまり (表) のすぐ下に行を挿し込む。応答は `tableRange` と `updates` |
 | `POST .../values:batchUpdate` | セルの書き込み (`RAW`) |
-| `POST .../values:batchGetByDataFilter` | 目印 (Developer Metadata の key / value) の付いた行を読む。応答は `valueRanges[].valueRange` (`range` は `'タイトル'!A{行}:Z{行}`) |
-| `POST .../values:batchUpdateByDataFilter` | 目印の付いた行に書く (`RAW`・`null` のセルは書かない)。合う行が無ければ `totalUpdatedCells` 0 (エラーにしない)。書き込みのスコープが要る |
-| `GET /v4/spreadsheets/{id}/developerMetadata/{metadataId}` | 目印を読む。無ければ 404 |
-| `POST /v4/spreadsheets/{id}:batchUpdate` | `deleteDimension` (行)・`updateSheetProperties` (タブの名前)・`createDeveloperMetadata` (行の範囲に付ける)・`deleteDeveloperMetadata` (key / value で指す) |
+| `POST .../values:batchGetByDataFilter` | 目印 (Developer Metadata の ID か key / value) の付いた行を読む。応答は `valueRanges[].valueRange` (`range` は `タイトル!A{行}:Z{行}`。引用符は要る名前のときだけ)。合う目印が無ければ `spreadsheetId` だけ |
+| `POST .../values:batchUpdateByDataFilter` | 目印の付いた行に書く (`RAW`・`null` のセルは書かない)。応答は `totalUpdatedRows`・`totalUpdatedColumns`・`totalUpdatedCells`・`totalUpdatedSheets`・`responses[]`。合う目印が無ければ `spreadsheetId` だけ (エラーにしない)。書き込みのスコープが要る |
+| `GET /v4/spreadsheets/{id}/developerMetadata/{metadataId}` | 目印を読む。無ければ 404 `NOT_FOUND` |
+| `POST /v4/spreadsheets/{id}:batchUpdate` | `deleteDimension` (行)・`updateSheetProperties` (タブの名前)・`createDeveloperMetadata` (1 行に付ける。2 行以上は 400)・`deleteDeveloperMetadata` (ID か key / value で指す。合う目印が無ければ中身の無い応答) |
 | `GET /v1/spaces:findDirectMessage?name=users/...` | DM を返す。無ければ 404 |
 | `POST /v1/{space}/messages?requestId=&messageId=` | 投稿。同じ `requestId` は前の投稿を返す・同じ `messageId` は 409 |
 | `GET /v1/{space}/messages/{client-... か名前}` | 投稿を読む |
 
 読み取りのスコープ (`spreadsheets.readonly`) のトークンで書くと 403、Chat は `chat.bot` のスコープが要ります。
 
-目印 (Developer Metadata) は行そのものに結び付けてあり、行の挿入・並べ替えで一緒に動き、行を消すと一緒に消えます (Google の資料の読み。実物では確かめていません)。テストからは `MockGoogleWorkspace.DeveloperMetadataCount` で残った目印の数を見ます。
+目印 (Developer Metadata) は行そのものに結び付けてあり、行の挿入・並べ替えで一緒に動き、行を消すと一緒に消えます (実物でも同じでした。2026-12-17)。テストからは `MockGoogleWorkspace.DeveloperMetadataCount` で残った目印の数を見ます。
+
+## 実物に合わせた所 (2026-12-17・18 の実測)
+
+会社の Google Workspace の組織の検証用のブックで見た形です。`.Test` の `MockShapeTest` が、モックがこの形を返すことを確かめます。
+
+| 所 | 形 |
+|---|---|
+| タブの一覧・グリッドの `properties.sheetId` | タブの ID が 0 でも入る。一覧の `index` も 0 で入る |
+| グリッドの `data[].startRow`・`startColumn` | 0 のとき無い。1 以上のとき入る |
+| グリッドのセル | `numberValue: 0`・`boolValue: false` は入る。計算の結果が空の数式 (`=""`) は `effectiveValue` が無い。エラーの `N_A` は `message` が無い |
+| グリッドの `fields` | セルの項目は `fields` で求めたものだけ返す。書式 (`effectiveFormat`) を求めると、値が無く書式だけのセル (とその行) も返る。`userEnteredValue/formulaValue` を求めると、数式でないセルは `userEnteredValue: {}` |
+| `createDeveloperMetadata` の応答 | `replies[].createDeveloperMetadata.developerMetadata` (`metadataId`・`metadataKey`・`metadataValue`・`location`・`visibility`)。位置 `dimensionRange` の `sheetId` は、タブの ID が 0 のとき無い (`startIndex: 0` は入る)。応答の最上位に `commentUpdateState` |
+| 2 行以上を指す `createDeveloperMetadata` | 400 `INVALID_ARGUMENT` (`Invalid requests[0].createDeveloperMetadata: DimensionRange must represent a single row or column.`) |
+| `deleteDeveloperMetadata` の応答 | 外した目印が `deletedDeveloperMetadata` に入る。合う目印が無ければ `{"deleteDeveloperMetadata": {}}` |
+| `GET developerMetadata/{id}` (無いとき) | 404 `NOT_FOUND` (`No developer metadata with ID N.`) |
+| `values:batchGetByDataFilter` | `range` は A 列からタブの幅の最後の列まで (26 列のタブなら `Lab!A5:Z5`)。`values` は行の末尾の空の列を省く。数式は `=` で始まる文字 (`FORMULA`)。合う目印が無ければ `valueRanges` が無い |
+| `values:batchUpdateByDataFilter` | `null` のセルは書かず、数えない。`""` は値と数式を消し、数える。セルの書式は残る。`updatedRange` は A 列から最後の `null` でない列まで。合う目印が無ければ数の項目も `responses` も無い |
+| `values:append` | 表 (`tableRange`) は、範囲の始まりの行から続く、値のある行のかたまり (全部が空の行の手前まで。先頭の列が空でもほかの列に値があれば表に入る)。そのすぐ下に行を挿し込み、下にある行は下へずれる (上書きしない)。`null` のセルは数えず、`""` は数える。`updatedRange` は最後の `null` でない列まで |
+
+## 実物との違い (モックが再現していない所)
+
+実物で見たが、モックでは作っていない所と、実物で見ていない所です。
+
+- `POST .../developerMetadata:search` は受け付けません (コネクターは使いません。実物は、合う目印が無ければ `{}` を返します)
+- グリッドの `fields` は、セルの 3 つの項目 (`effectiveValue`・`effectiveFormat`・`userEnteredValue`) を求めたかどうかしか見ません。ほかの項目 (`formattedValue`・`numberFormat.pattern` など) は返しません。タブの一覧は `fields` に関わらず同じ項目を返します
+- エラーの `message` の文言は実物と違います (実物は `Function DIVIDE parameter 2 cannot be zero.` のような文)。実物で見たエラーの種類は `DIVIDE_BY_ZERO`・`N_A`・`REF` だけです
+- タブの幅は 26 列 (それより右に値があればその列まで) として扱います。結合したセル・フィルター・列全体の書式 (行を足したときの書式の引き継ぎ) はありません。追加した行のセルには書式が付きません
+- 引用符の要るタブの名前は「英数字と `_` 以外を含む名前」としています (実物で引用符が付くのを見たのは、空白を含む名前だけです)
+- 値のある行が 1 つも無いタブへの `values:append` (範囲の始まりの行に挿し込み、`tableRange` を返さない) と、書くセルが 1 つも無い `values:batchUpdateByDataFilter` (合う目印が無いときと同じ応答) は、実物で見ていません。コネクターはどちらも送りません
+- `values:batchUpdate`・`values.get` の応答の形、トークンの口、Chat API、エラーの応答 (401 / 403 / 404 / 429 / 5xx の本文と `status` の名前) は、公開資料の読みのままです
+- 行を別の行の上書きで貼り付ける操作 (実物では、目印は動かず行の値だけが変わる) は、テストでセルを直接書き換えて作ります。ブックのコピー (実物では、残っていた目印が同じ ID で付いてくる) はありません
 
 ## 状態を見る・変える (`/mock/...`)
 

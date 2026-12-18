@@ -49,6 +49,52 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         [Test]
+        public async Task 途中に空の行があるタブへの追加は最初のかたまりのすぐ下に入る()
+        {
+            //実物の values:append は、見出しから続く行のかたまりのすぐ下に行を挿し込む (2026-12-17 の実測)。空の行とその下の行は下へずれ、上書きされない
+            _h.EditSheet(MockHarness.ProjectsSheet, s =>
+            {
+                s.Rows.Add(new());
+                s.Rows.Add(new() { MockHarness.Cell("000040"), MockHarness.Cell("離れた行"), MockHarness.Cell("U03"), MockHarness.Cell("新規"), MockHarness.Cell(1) });
+            });
+
+            AssertSucceeded(await _h.AddAsync("Project", "000034", FillProject));
+
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet).Select(e => e.ElementAtOrDefault(0)),
+                Is.EqualTo(new object?[] { "ProjectId", "000031", "000032", "000033", "000034", null, "000040" }));
+            //足した行も、ずれた行も読める
+            Assert.That((await _h.ListAsync("Project", null)).Select(Id), Is.EquivalentTo(new[] { "000031", "000032", "000033", "000034", "000040" }));
+        }
+
+        [Test]
+        public async Task タブのIDが0のタブも読めて目印で書ける()
+        {
+            //実物では、ブックに最初からあるタブの ID は 0。タブの一覧とグリッドの sheetId は 0 でも入り、目印の位置の sheetId は 0 のとき無い (2026-12-17・18 の実測)
+            await using var h = await MockHarness.StartAsync(sheets: "Projects:0:ProjectId,Requests:102:OperationId",
+                editMock: m => m.EditSheet(MockHarness.SpreadsheetId, MockHarness.ProjectsSheet, s => s.SheetId = 0));
+
+            Assert.That(await h.ListAsync("Project", null), Has.Count.EqualTo(3));
+            AssertSucceeded(await h.AddAsync("Project", "000034", FillProject));
+            AssertSucceeded(await h.UpdateAsync("Project", "000032", d => d.Fields["Status"] = new TextFieldData { Value = "完了" }));
+            AssertSucceeded(await h.DeleteAsync("Project", "000031"));
+
+            Assert.That(h.Rows(0).Skip(1).Select(e => (e[0], e[3])), Is.EqualTo(new (object?, object?)[] { ("000032", "完了"), ("000033", "完了"), ("000034", "新規") }));
+            Assert.That(h.MarkerCount, Is.EqualTo(0));
+        }
+
+        [Test]
+        public async Task 更新しても日付の列の書式は残る()
+        {
+            //実物の RAW の書き込みは、セルの書式を変えない (2026-12-17 の実測)。日付の列を書き換えた後に表の定義を作り直しても、日付のまま
+            AssertSucceeded(await _h.UpdateAsync("Project", "000031", d => d.Fields["DueDate"] = new DateFieldData { Value = new DateOnly(2027, 3, 1) }));
+
+            var definition = await new Server.GoogleSheetsConnector(_h.CreateConnection(MockHarness.ConnectionString())).GetDefinitionAsync("Projects");
+            Assert.That(definition.FindColumn("DueDate")!.Type, Is.EqualTo(Server.SheetsColumnType.Date));
+            var item = (await _h.ListAsync("Project", Value("Id.Value", MatchComparison.Equal, "000031"))).Single();
+            Assert.That(Field<DateFieldData>(item, "DueDate")!.Value, Is.EqualTo(new DateOnly(2027, 3, 1)));
+        }
+
+        [Test]
         public async Task 文字のキーが空ならGUIDを採番する()
         {
             var result = await _h.AddAsync("Request", null, data =>

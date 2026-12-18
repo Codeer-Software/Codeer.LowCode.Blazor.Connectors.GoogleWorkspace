@@ -7,7 +7,9 @@ Elaphos (Codeer.LowCode.Blazor) を Google Workspace につなぐコネクター
 
 どちらも Google のサービスアカウントの鍵で Google の API を呼びます。Google の SDK は使いません。
 
-> **まだ実物の Google には一度もつないでいません。** 確かめたのは、このリポジトリのモック (`Source/GoogleWorkspace.Mock`) と、テストの中の偽物の HTTP だけです。モックの応答の形は Google の公開資料を読んで作ったものです。実物での確かめ方は `Docs/TODO.md` にあります。
+> **実物の Google で確かめたのは、スプレッドシートの一部だけです** (2026-12-17・18。Google Workspace の組織の中の検証用のブックで、トークンの取得・列の型の推定・読み出し・追加 / 更新 / 削除)。
+> Google Chat の通知・Google がエラーを返したときの動き・サンプルアプリの実物への接続は、まだ実物で確かめていません。ほかは、このリポジトリのモック (`Source/GoogleWorkspace.Mock`) とテストの中の偽物の HTTP で確かめただけです。
+> 確かめた範囲は [CLAUDE.md](CLAUDE.md) の「確認済み・未確認・未実装」、残りは [Docs/TODO.md](Docs/TODO.md) にあります。
 
 ## 使い方
 

@@ -6,13 +6,26 @@
 ## 1. 実物の Google での確かめ
 
 **揃うもの**: 検証用の Google Cloud のプロジェクト (Sheets API・Chat API を有効) とサービス アカウントの鍵、業務のデータの無いスプレッドシート、Chat を試すなら Workspace の組織と Chat アプリの設定。
-外部の調査者への依頼書 `Docs/04-GoogleWorkspace-ResearchRequest.md` の回答があれば先に読む。
-環境の作り方と進み具合は `Docs/TestEnvironment.md` (2026-12-16 に書いた。まだ通していない)。
+追加調査の依頼書 `Docs/04-GoogleWorkspace-ResearchRequest.md` (REQ-01) の項目は、外部の回答を待たずに、自分たちで実物に送って確かめる。
+環境の作り方・実測の順・結果は `Docs/TestEnvironment.md`。
+
+**進み具合 (2026-12-18)**:
+
+- 済み: 会社の Google Workspace の組織の中に検証用のプロジェクト・サービス アカウント・ブックを作った。REQ-01 のうちスプレッドシートの土台
+  (タブの一覧・グリッドの読み出し・型の推定・目印で指す更新と削除・追記・目印が行と一緒に動くか。`Docs/TestEnvironment.md` の 6 章の順 1〜10) を実測し、
+  Live テストの Sheets の 3 件が成功した。コネクターのコードを直す所は出ていない。違っていたモックの応答の形と文書は直した (`.Test` の `MockShapeTest` が実測の形を見張る)
+- 残り:
+  - エラーの応答の形・認証の失敗の形 (6 章の順 11。REQ-01 の 6・40〜42・56)
+  - Chat (`Docs/TestEnvironment.md` の 4 章の準備 → 6 章の順 12 → Live テストの Chat の 1 件)
+  - コピーのブックで見る項目 (足した行の書式の引き継ぎなど)・セルのエラーのほかの種類・5,000 行に近いタブ
+  - 下の手順の 4 (Example を実物につなぐ)
+  - SeleniumTest・DesignerTest を、モックを直した後の状態で流す (画面にブラウザーとデザイナが出る)
+  - 検証を終えたら片付ける (`Docs/TestEnvironment.md` の 8 章: 鍵を消す・権限を返す)
 
 **手順**:
 
-1. 依頼書の回答が来たら、前提と違う所を **コード・モック・文書の 3 か所で** 直す (コネクター `Source/...Server`・モック `Source/GoogleWorkspace.Mock`・`Docs/GoogleSheets.md`・`Docs/GoogleWorkspaceMock.md`・CLAUDE.md)。
-   モックを直したら、モックの上で通っていたテストが実物の振る舞いに合っているかも見直す
+1. 実測で前提と違う所が見つかったら、**コード・モック・文書の 3 か所で** 直す (コネクター `Source/...Server`・モック `Source/GoogleWorkspace.Mock`・`Docs/GoogleSheets.md`・`Docs/GoogleWorkspaceMock.md`・CLAUDE.md)。
+   モックを直したら、モックの上で通っていたテストが実物の振る舞いに合っているかも見直し、実測した形を `MockShapeTest` に足す
 2. スプレッドシートにタブを 2 つ作る (見出しと行はモックの `mock-data.json` と同じ。`Docs/Example.md` の 1)。サービス アカウントに編集者で共有する
 3. 環境変数を入れて Live テストを流す (`Source/Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test/Live/`。無ければ Ignore になる。値はどこにも書き残さない)
    - `ConnectionStrings__GoogleSheetsLive` = 接続文字列 (`Sheets=Projects:<gid>:ProjectId,Requests:<gid>:OperationId`)。読み出しのテストが動く
@@ -32,7 +45,7 @@
 
 **手順**:
 
-1. README の「まだ実物の Google には一度もつないでいません」を、1 で確かめた状態に合わせて直す
+1. README の冒頭の注意書き (実物で確かめた範囲) を、1 で確かめた状態に合わせて直す
 2. Server・Designer の csproj の版 (0.1.0)・`PackageReleaseNotes` (英語・機能名 1 行) を確かめる。参照している本体の版が公開済みの最新でよいかを確かめる
 3. 公開はユーザーがする
 

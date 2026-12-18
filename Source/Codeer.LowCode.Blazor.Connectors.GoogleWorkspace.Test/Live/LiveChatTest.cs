@@ -3,7 +3,7 @@ using Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server;
 namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test.Live
 {
     /// <summary>
-    /// 実物の Google Chat のスペースに 1 件投稿する。<b>書いたが、一度も実物で流していない</b>。
+    /// 実物の Google Chat のスペースに 1 件投稿する。<b>書いたが、一度も実物で流していない</b> (2026-12-18 時点。実物で流したのは Sheets の 3 件だけ)。
     /// 環境変数: GoogleWorkspaceTest__ChatKeyFile (Chat アプリのサービス アカウントの JSON の鍵のパス)・GoogleWorkspaceTest__ChatSpace (spaces/... 。アプリを追加したテスト用のスペース)・
     /// GoogleWorkspaceTest__AllowSend=1 (送るのを許す)。どれかが無ければ Ignore。投稿は Chat API に消す口が無いので、テスト用のスペースに残る。
     /// </summary>

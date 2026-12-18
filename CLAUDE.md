@@ -12,7 +12,9 @@ Elaphos を Google Workspace につなぐコネクター。2 つの機能を持�
 どちらも Google のサービスアカウントの鍵 (JWT・RS256) でトークンを取り、REST の API を HttpClient で呼ぶ (Google の SDK・認証ライブラリは使わない)。
 NuGet パッケージ `Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server` / `.Designer` (MIT) として配布する予定 (未公開)。
 
-**実物の Google には一度もつないでいない。** 確かめたのはモック (`Source/GoogleWorkspace.Mock`) と偽物の HTTP だけで、モックの応答の形は Google の公開資料の読み。
+**実物の Google で確かめたのは、スプレッドシートの一部だけ** (2026-12-17・18。会社の Google Workspace の組織の中の検証用のブック。結果は `Docs/TestEnvironment.md` の 6 章「実測の結果」):
+サービスアカウントの鍵でのトークンの取得・型の推定・読み出し・追加 / 更新 / 削除・行の目印 (Developer Metadata) の動き。Chat・エラーの応答の形・Example の実物接続は、まだ見ていない。
+ほかはモック (`Source/GoogleWorkspace.Mock`) と偽物の HTTP で確かめただけ。モックの応答の形は、Sheets の実測した所は実物に合わせてあり、残りは Google の公開資料の読み (`Docs/GoogleWorkspaceMock.md` の「実物との違い」)。
 
 - **ターゲット**: .NET 8.0 / C# (Nullable 有効, ImplicitUsings 有効)
 - **本体**: NuGet パッケージ `Codeer.LowCode.Blazor` 1.3.76 で参照する (本体のソースは参照用で、編集しない)。
@@ -23,9 +25,11 @@ NuGet パッケージ `Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server` 
 - **現在地と次にやること**: `Docs/Handover.md` と `Docs/TODO.md`。このファイルの末尾の「確認済み・未確認・未実装」も
 - **調査資料**: `Docs/01-GoogleWorkspace-API.md` (API 調査)・`02-GoogleWorkspace-Design.md` (仕様案)・`03-GoogleWorkspace-Test.md` (実環境の準備と受入試験)。
   外部の調査者の提案で、このリポの決定ではない (食い違うところは「決めてあること」が優先)。資料が触れている `contract/`・`examples/`・`testing/` はこのリポに無い
-  - `Docs/04-GoogleWorkspace-ResearchRequest.md`: 外部の調査者への追加調査の依頼書 (60 項目。実装で置いた前提を実物で確かめてもらう)。**このファイルは書き換えない**。
-    回答が来たら、前提と違う所を **コード (`.Server`)・モック (`GoogleWorkspace.Mock`)・文書 (`Docs/GoogleSheets.md`・`GoogleWorkspaceMock.md`・このファイル) の 3 か所で** 直す
-    (モックだけ・コードだけを直すと、テストが実物と違う前提のまま通り続ける)
+  - `Docs/04-GoogleWorkspace-ResearchRequest.md`: 追加調査の依頼書 (60 項目。実装で置いた前提を実物で確かめる。文中の REQ-01)。**このファイルは書き換えない**。
+    外部の回答を待たずに、自分たち (担当者 + Claude Code) が実物の Google で確かめている。環境の作り方・実測の順・結果は `Docs/TestEnvironment.md`、
+    公開資料による回答は `Docs/05-GoogleWorkspace-REQ-01.md`、実測で送る要求は検証キット `Docs/GoogleWorkspace-REQ-01.http` (キットのファイルも書き換えない。実物の ID はリポジトリの外に置く)。
+    前提と違う所が見つかったら、**コード (`.Server`)・モック (`GoogleWorkspace.Mock`)・文書 (`Docs/GoogleSheets.md`・`GoogleWorkspaceMock.md`・このファイル) の 3 か所で** 直す
+    (モックだけ・コードだけを直すと、テストが実物と違う前提のまま通り続ける)。モックを実物に合わせたら、その形を `.Test` の `MockShapeTest` に足す
 
 ## リポジトリ構成
 
@@ -51,7 +55,7 @@ Source/
 │   └── SpecDocs/GoogleSheets.md         # AI がスプレッドシートのモジュールを設計するための仕様 (デザイン側のことだけ。Chat は書かない)
 ├── Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test/    # NUnit
 │   ├── Harness/                         # MockHarness (TestServer のモック + コネクター + ModuleDataIO)・FakeHandler (偽物の HTTP)・TestKeys (実行ごとに作る RSA の鍵)
-│   └── Live/                            # 実物の Google を相手にするテスト (環境変数が無ければ Ignore。**書いたが一度も実物で流していない**)
+│   └── Live/                            # 実物の Google を相手にするテスト (環境変数が無ければ Ignore。Sheets の 3 件は 2026-12-17 に実物で成功。**Chat の 1 件は一度も実物で流していない**)
 ├── Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest/ # Example のサーバー + モックをテストの中で起動してブラウザで操作 (.NET 10)
 ├── Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.DesignerTest/ # Example のデザイナを起動して Friendly で操作 (WPF・.NET 8。モックはテストのプロセスの中に Kestrel で立てる)
 ├── Example/                             # サンプルアプリ (Web アプリ・デザイナ・デザイン・UpdateMetadata)。Docs/Example.md
@@ -71,11 +75,12 @@ dotnet build-server shutdown
   (`"C:/Program Files/Microsoft Visual Studio/<版>/<エディション>/MSBuild/Current/Bin/MSBuild.exe" <csproj> -restore -m:1 -v:m -p:UseSharedCompilation=false -nodeReuse:false`)
 - dotnet CLI は `MSBUILDDISABLENODEREUSE=1` と `-m:1`。終わったら `dotnet build-server shutdown`
 - ソース (`.cs`・`.csproj`・`.md`・`.json`) は CRLF・UTF-8
-- `.Test` は 128 件・2 秒ほど (ほかに Live の 4 件は環境変数が無ければ Ignore)
+- `.Test` は 145 件・2 秒ほど (ほかに Live の 4 件は環境変数が無ければ Ignore)
   - `SettingsTest`: 接続文字列の読み取りと誤り・鍵が文言に出ないこと
   - `ConnectionTest`: 偽物の HTTP (`FakeHandler`) で、JWT の形と署名・トークンの持ち回り・401 / 429 / 5xx・書き込みを送り直さないこと・リダイレクト
   - `DefinitionTest`: 型の推定・見出しの誤り・メタ情報のファイル (書き出し・KeepType・読めないファイル)
   - `ReadTest` / `WriteTest`: モック + 本物のコネクター + 本体の `ModuleDataIO` (`MockHarness`)。データはモックの `mock-data.json` (テストごとに作り直す)
+  - `MockShapeTest`: モックの応答の形が、実物で見た形 (`Docs/TestEnvironment.md` の 6 章) と同じこと。コネクターを通さずにモックへ要求を渡して JSON を見る。実測した範囲だけ
   - `GoogleChatNotifierTest`: モックの Chat API
   - `Live/`: 実物の Google (環境変数 `ConnectionStrings__GoogleSheetsLive`、書き込みは `GoogleWorkspaceTest__AllowWrite=1`、Chat は `GoogleWorkspaceTest__ChatKeyFile`・`ChatSpace`・`AllowSend=1`)。足す行のキーは `clb-live-` で始め、最後に消す
 - SeleniumTest (12 件・45 秒ほど。Chrome が要る): `MSBUILDDISABLENODEREUSE=1 dotnet build Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest -m:1` → `dotnet test ... --no-build`。
@@ -116,7 +121,8 @@ dotnet build-server shutdown
 ### 書き込み (`GoogleSheetsConnector`)
 
 - `AllowWrite=true` で、キーのある表だけ。ほかは例外
-- 追加: タブを読んでキーの重なりを確かめ (`Conflict`)、`values:append` (`RAW`・`INSERT_ROWS`・見出しの全部の列。数式の列は空)。キーが空なら文字の列だけ GUID を採番。応答の `updatedRows` が 1 でなければ結果不明
+- 追加: タブを読んでキーの重なりを確かめ (`Conflict`)、`values:append` (`RAW`・`INSERT_ROWS`・見出しの全部の列。数式の列は空)。キーが空なら文字の列だけ GUID を採番。応答の `updatedRows` が 1 でなければ結果不明。
+  行が入る位置は Google が決める: 見出しから続く行のかたまりのすぐ下に挿し込まれ、途中に全部が空の行があるタブでは、その空の行の上に入って下の行がずれる (実測。上書きはしない。読み出しは空の行を飛ばすので、足した行は読める)
 - 更新 (`WriteLock` の中): タブを読んでキーで行を探す (無ければ IsUpdated=false)。ExpectedVersion と Where をメモリで確かめる。値を変換する (目印を付ける前に断る)。
   1. 目印を付ける: `createDeveloperMetadata` (key `codeer.lowcode.row`・value は GUID・`PROJECT`・位置は行の `dimensionRange`)。結果不明は「何も書いていない」`ServiceUnavailable` に変える
   2. 目印の行を `values:batchGetByDataFilter` (`FORMULA`) で読み、キーが同じこと (違えば `Conflict`「moved」)・書くセルが数式でないことを確かめる
@@ -197,28 +203,54 @@ dotnet build-server shutdown
 - 文書 (README・Docs・CLAUDE.md・コメント) は日本語。会社名の表記は Codeer
 - コミット・push・ブランチの作成・NuGet の公開はユーザーがする
 
-## 確認済み・未確認・未実装 (2026-12-14 時点)
+## 確認済み・未確認・未実装 (2026-12-18 時点)
 
-### 確かめたこと (モックと偽物の HTTP だけ)
+### 実物の Google で確かめたこと (2026-12-17・18。会社の Google Workspace の組織の設定での結果)
+
+相手は検証用のブックだけ。項目ごとの結果と送った要求は `Docs/TestEnvironment.md` の 6 章「実測の結果」(REQ-01 の番号つき)。**コネクターのコードを直す所は出ていない** (違っていたのはモックの応答の形)。
+
+- サービスアカウントの鍵 (JWT・RS256) で、読み取り・読み書きのスコープのトークンを取れる
+- タブの一覧: `sheetType` は `GRID`。タブの ID が 0 のタブでも `properties.sheetId: 0` が入る (省かれる前提だった。コードは「無ければ 0」で読むので、どちらでも動く)
+- グリッド: `startRow`・`startColumn` は 0 のとき無く、1 のとき入る。全部が空の行と途中の空のセルは `{}`、行の末尾の空のセルとタブの末尾の空の行は無い。`numberValue: 0`・`boolValue: false` は入る。
+  日付・日時・時刻・通貨は `numberValue`、チェックボックスは `boolValue`。計算の結果が空の数式 (`=""`) は `effectiveValue` が無い
+- セルのエラー: `effectiveValue.errorValue` の `type` が `DIVIDE_BY_ZERO`・`N_A`・`REF` (`N_A` は `message` が無い)。エラーの文字を入力したセルは `stringValue`。ほかの種類は見ていない
+- 型の推定に使う `numberFormat.type`: `TEXT`・`NUMBER`・`CURRENCY`・`DATE`・`DATE_TIME`・`TIME` (経過時間も `TIME`)。書式が自動のセルとチェックボックスには無い。数式はグリッドで `userEnteredValue.formulaValue`
+  - `fields` に書式を入れると、値が無く書式だけのセルも返る。列全体に書式を付けたタブでは、型の推定 (メタ情報の更新) の応答がタブの全部の行になる (値 13 行・1000 行のタブで約 726 KB)
+- 更新 (`values:batchUpdateByDataFilter`・`RAW`): `null` の列は書かれない (キー・数式・書式が残る)。`""` は値と数式を消す (書式は残る)。応答は `totalUpdatedCells` と `responses[].updatedRange` (書いたセルだけを数える)
+- 目印 (`createDeveloperMetadata`): 応答の `metadataId` は数値、位置は `dimensionRange`。2 行を指すと 400 `INVALID_ARGUMENT`。タブの ID が 0 のタブでは、位置の `sheetId` が無い (`startIndex: 0` は入る)
+- 目印の行の読み出し (`values:batchGetByDataFilter`): `range` は `Lab!A5:Z5` の形 (引用符は空白を含む名前などのときだけ。列はタブの幅の最後まで)。`values` は行の末尾の空の列を省く
+- 合う目印が無いとき: 書き込みも読み出しも 200 で `spreadsheetId` だけ (エラーにならない)。目印を外す要求は 200 で中身なし。`GET developerMetadata/{id}` は 404 `NOT_FOUND`
+- 目印は、行の挿入・上の行の削除・範囲の並べ替え・フィルターの並べ替え・切り取りと貼り付け・行のドラッグで、行と一緒に動く。コピーと貼り付け・タブの複製では複製されない。行を消すと消える・タブを消すと消える。
+  別の行を上書きで貼り付けると、目印は動かずその行のキーが変わる (目印の行を読み直してキーを確かめるので `Conflict` になる)。ブックのコピー (ファイル > コピーを作成) には、残っていた目印が同じ `metadataId` で入る
+- 追加 (`values:append`・`RAW`・`INSERT_ROWS`): 応答は `tableRange` と `updates` (`updatedRows: 1`。`null` の列は数えず `""` の列は数える)。位置は表のすぐ下で、途中に全部が空の行があれば最初のかたまりのすぐ下 (上書きはしない)。
+  `RAW` の文字は文字のまま (`000034`・`=1+1`・`2026-12-14`・`TRUE`)、JSON の数値は数値、`true` は真偽
+- Live テスト (`Test/Live/`) の Sheets の 3 件 (表の定義・一覧・追加 → 更新 → 削除) が成功 (2026-12-17。流した後のブックに目印と足した行は残っていない)
+- 準備で分かったこと: 組織のブックをサービスアカウントに共有すると「組織に属していません」の警告が出る (そのまま共有できた)。19 桁の整数は、スプレッドシートが文字として入れる
+
+### モックと偽物の HTTP で確かめたこと
 
 - 接続文字列の読み取りと誤り、鍵 (PEM・JSON の鍵) と文言に鍵が出ないこと
 - JWT の形と署名 (テストで作った鍵の公開鍵で検証)、トークンの持ち回りと期限前の取り直し、401 の取り直し、429 の `Retry-After`、読み出しの 5xx・通信の失敗のやり直し、書き込みの 5xx・応答なしを送り直さないこと、リダイレクトに従わないこと
-- 型の推定 (数値・日付・日時・真偽・混在・空)・見出しの誤り・キーの列の誤り・メタ情報のファイル (書き出し・KeepType・読めないファイル・表が無い)
+- 型の推定 (数値・日付・日時・真偽・混在・空・書式だけのセルが続くタブ)・見出しの誤り・キーの列の誤り・メタ情報のファイル (書き出し・KeepType・読めないファイル・表が無い)
 - 本体の `ModuleDataIO` を通して: 一覧 (先頭ゼロ・0 円・日本語・日付)、条件 (一致・大小・部分一致・空・and / or・否定)、並び・2 ページ目・総件数、Id での 1 件、リンクの結合とリンク越しの条件・並び、一覧の項目での条件 (exists)、集計 (合計 23,000・U01 かつ進行中 2 件・軸)
-- 追加 (RAW・INSERT_ROWS・シリアル値)・GUID の採番・キーの重なり・更新 (書く列だけ)・削除・AllowWrite=false・キーの無い表・数式の列・行のずれの検出・倍精度で表せない数
+- 追加 (RAW・INSERT_ROWS・シリアル値・途中に空の行があるタブ)・GUID の採番・キーの重なり・更新 (書く列だけ・書式が残る)・削除・タブの ID が 0 のタブ・AllowWrite=false・キーの無い表・数式の列・行のずれの検出・倍精度で表せない数
 - キーの重複 / 空・見出しの変更・MaxRows 超え・セルのエラー・型に合わない値の例外、タブの名前を変えても読めること、途中の空行
 - Chat: DM・DM なし・スペース (許可 / 不許可)・宛先 / リンク / 題 / messageId の誤り・大きすぎる本文・429・応答なしからの確かめ (Sent / Unknown)・送り直しで重ならないこと
-- 行の目印: 目印を付ける前・確かめた後の行の挿入・並べ替え・削除 (モックの目印は行と一緒に動く前提)。削除の後の目印の残りで別の行を消したことに気づくこと
+- 行の目印: 目印を付ける前・確かめた後の行の挿入・並べ替え・削除 (モックの目印は行と一緒に動く。実物でも同じだった)。削除の後の目印の残りで別の行を消したことに気づくこと
 - セルのエラー (`errorValue`) とエラーの文字を入力したセルの区別
+- モックの応答の形が実測と同じこと (`MockShapeTest`)
 - Designer: Example のデザイナで、メタ情報が無いときの案内・あるときは案内なし・接続文字列の誤り (開ける・案内・更新のエラー)・メニューの更新がモック相手に成功すること (DesignerTest)
 - Example: モックにつないで、一覧 (先頭ゼロ・0 円・日本語)・検索・並び・詳細・追加 / 更新 / 削除がモックに反映されること・AllowWrite=false・5xx の文言・行のずれの文言 (SeleniumTest)。起動のスクリプト (`-Mock`) で一覧と集計を画面で
 
-### 未確認 (実物の Google で見ていない。`Docs/TODO.md` の 1)
+### 未確認 (実物の Google で見ていない。`Docs/TODO.md` の 1・`Docs/TestEnvironment.md` の 6 章の順 11 より後)
 
-- 全部。特に: sheetId 0・グリッドの startRow / startColumn の省略、`errorValue` の形、append の位置と `updatedRows`、`numberFormat.type` の値、エラーの応答の形、
-  Developer Metadata (行と一緒に動くか・行の削除で消えるか・`batchUpdateByDataFilter` の部分の列と null・0 件の応答・`batchGetByDataFilter` の `range` の形)、
-  Chat の `requestId`・`messageId`・`findDirectMessage` の動き、`HttpRequestError` による「つながる前の失敗」の分類 (調査の依頼書 04 と `Docs/TODO.md` の 1)
-- Live テスト (`Test/Live/`) は書いたが、一度も実物で流していない
+- Chat の全部 (`requestId`・`messageId`・`findDirectMessage` の動き・Chat アプリの設定)。Live テストの Chat の 1 件も流していない
+- エラーの応答の形・認証の失敗の形 (401 / 403 / 404 / 429 / 5xx の本文、トークンの口のエラー)。`HttpRequestError` による「つながる前の失敗」の分類
+- セルのエラーのほかの種類 (`VALUE`・`NAME`・`NUM`・`NULL_VALUE` など)、結合したセル (`merges`)、足した行が列の書式をどう引き継ぐか、コピーのブックで見る項目
+- 値のある行が無いタブへの追加・書く列が 1 つも無い更新の応答 (コネクターは送らない)
+- MaxRows に近い大きさ (5,000 行) のタブの読み出しの時間と応答の大きさ
+- Example を実物につないだ画面の確かめ。SeleniumTest・DesignerTest は、モックを直した後 (2026-12-18) に流していない
+- 会社の組織の設定と違う組織 (組織の外との共有を止めている・鍵の作成を止めている) での動き
 
 ### 未実装
 

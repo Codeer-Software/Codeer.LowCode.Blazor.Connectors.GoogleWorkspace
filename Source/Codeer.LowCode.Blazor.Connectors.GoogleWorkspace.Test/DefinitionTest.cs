@@ -73,6 +73,21 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         [Test]
+        public async Task 書式だけのセルが続くタブでも型を推定でき行の数に数えない()
+        {
+            //実物は、fields に書式があると、値が無く書式だけのセルも返す (列全体に書式を付けたタブは、値の無い行も返る。2026-12-17 の実測)
+            await using var h = await MockHarness.StartAsync(extra: [("MaxRows", "3")], editMock: m => m.EditSheet(MockHarness.SpreadsheetId, MockHarness.ProjectsSheet, s =>
+            {
+                for (var r = 5; r <= 30; r++) s.SetCell(r, 5, MockHarness.Cell(new JsonObject { ["format"] = "DATE" }));
+            }));
+
+            var columns = Columns((await h.Connector.GetTableDefinitionAsync("Projects"))!);
+
+            Assert.That(columns["DueDate"], Is.EqualTo(("System.DateOnly", "sheets_date")));
+            Assert.That(await h.ListAsync("Project", null), Has.Count.EqualTo(3));
+        }
+
+        [Test]
         public async Task キーの無い表は行番号の列を足す()
         {
             var (connector, _) = _h.CreateIO(MockHarness.ConnectionString(sheets: "Requests:102"));

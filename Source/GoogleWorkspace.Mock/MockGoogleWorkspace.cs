@@ -11,7 +11,9 @@ namespace GoogleWorkspace.Mock
     public sealed record MockResponse(int Status, JsonNode? Body, int? RetryAfterSeconds = null);
 
     /// <summary>
-    /// Google Workspace (OAuth 2.0 のトークン・Sheets API v4・Chat API v1) の偽物の状態と処理。応答の形は公開資料から作ったもので、実物で確かめていない。
+    /// Google Workspace (OAuth 2.0 のトークン・Sheets API v4・Chat API v1) の偽物の状態と処理。応答の形は公開資料から作り、
+    /// Sheets API のうち実物で見たもの (2026-12-17・18。Docs/TestEnvironment.md の 6 章「実測の結果」) は、実物の形に合わせてある。
+    /// Chat API・エラーの応答・トークンの口は、実物で確かめていない。実物との違いは Docs/GoogleWorkspaceMock.md。
     /// データはこのプロセスの中だけにあり、<see cref="Reset"/> で初期データに戻る。スレッド安全 (全部の処理を 1 つのロックで行う)。
     /// </summary>
     public sealed class MockGoogleWorkspace
@@ -335,6 +337,18 @@ namespace GoogleWorkspace.Mock
 
         static int LastColumn(MockSheet sheet) => Math.Max(1, sheet.Rows.Select(r => r.Count).DefaultIfEmpty(0).Max());
 
+        //行の、値のある最後の列 (1 始まり。無ければ 0)
+        static int LastValueColumn(List<MockCell?> cells)
+        {
+            for (var c = cells.Count; 0 < c; c--) if (cells[c - 1] is { IsEmpty: false }) return c;
+            return 0;
+        }
+
+        //応答の A1 記法 (行・列は 1 始まり)
+        static string A1Range(MockSheet sheet, int firstColumn, int firstRow, int lastColumn, int lastRow)
+            => RangeTitle(sheet.Title) + "!" + ColumnLetter(firstColumn) + firstRow.ToString(CultureInfo.InvariantCulture) + ":" +
+                ColumnLetter(lastColumn) + lastRow.ToString(CultureInfo.InvariantCulture);
+
         MockResponse Sheets(string method, string rawPath, Dictionary<string, string> query, List<string> ranges, string body, HashSet<string> scopes)
         {
             //rawPath = /v4/spreadsheets/{id}[...]。範囲は %エンコードのまま来るので、区切り (/・:append など) は復号の前に見る
@@ -359,7 +373,7 @@ namespace GoogleWorkspace.Mock
             if (after.StartsWith("developerMetadata/", StringComparison.Ordinal) && method == "GET")
             {
                 var id = long.TryParse(Uri.UnescapeDataString(after["developerMetadata/".Length..]), NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : -1;
-                var metadata = spreadsheet.DeveloperMetadata.FirstOrDefault(e => e.MetadataId == id) ?? throw new MockError(404, "No developer metadata with ID: " + id.ToString(CultureInfo.InvariantCulture));
+                var metadata = spreadsheet.DeveloperMetadata.FirstOrDefault(e => e.MetadataId == id) ?? throw new MockError(404, "No developer metadata with ID " + id.ToString(CultureInfo.InvariantCulture) + ".");
                 return new MockResponse(200, MetadataJson(metadata));
             }
             if (after == "values:batchGetByDataFilter" && method == "POST") return BatchGetByDataFilter(spreadsheet, body);
@@ -393,21 +407,24 @@ namespace GoogleWorkspace.Mock
             var sheets = new JsonArray();
             if (!withData)
             {
-                foreach (var sheet in spreadsheet.Sheets)
+                for (var i = 0; i < spreadsheet.Sheets.Count; i++)
                 {
+                    var sheet = spreadsheet.Sheets[i];
+                    //実測 (REQ-01 の 2): タブの ID・並びの番号は 0 でも入る
                     var properties = new JsonObject
                     {
+                        ["sheetId"] = sheet.SheetId,
                         ["title"] = sheet.Title,
+                        ["index"] = i,
                         ["sheetType"] = "GRID",
                         ["gridProperties"] = new JsonObject { ["rowCount"] = sheet.RowCount, ["columnCount"] = Math.Max(26, LastColumn(sheet)) },
                     };
-                    //既定値の 0 は JSON に入れない (proto3 の JSON の書き方)
-                    if (sheet.SheetId != 0) properties["sheetId"] = sheet.SheetId;
                     sheets.Add(new JsonObject { ["properties"] = properties });
                 }
                 return new MockResponse(200, new JsonObject { ["spreadsheetId"] = spreadsheet.SpreadsheetId, ["sheets"] = sheets });
             }
 
+            var cellFields = CellFields.Parse(fields);
             foreach (var range in ranges)
             {
                 var (sheet, firstRow, lastRow, firstColumn, lastColumn) = ParseRange(spreadsheet, range);
@@ -418,17 +435,22 @@ namespace GoogleWorkspace.Mock
                     var values = new JsonArray();
                     var cells = sheet.Rows[r - 1];
                     var end = Math.Min(lastColumn ?? cells.Count, cells.Count);
-                    for (var c = firstColumn; c <= end; c++) values.Add(GridCell(cells[c - 1]));
-                    //末尾の空のセルは省く・空の行は {}
+                    for (var c = firstColumn; c <= end; c++) values.Add(GridCell(cells[c - 1], cellFields));
+                    //実測 (REQ-01 の 61): 行の末尾の空のセルは無い・途中の空のセルと全部が空の行は {}
                     while (values.Count != 0 && values[^1] is JsonObject o && o.Count == 0) values.RemoveAt(values.Count - 1);
                     rowData.Add(values.Count == 0 ? new JsonObject() : new JsonObject { ["values"] = values });
                 }
-                var properties = new JsonObject { ["title"] = sheet.Title };
-                if (sheet.SheetId != 0) properties["sheetId"] = sheet.SheetId;
+                //実測 (REQ-01 の 61): タブの末尾の空の行は無い
+                while (rowData.Count != 0 && rowData[^1] is JsonObject o && o.Count == 0) rowData.RemoveAt(rowData.Count - 1);
+                //実測 (REQ-01 の 2・61): タブの ID は 0 でも入る。読んだ範囲の始まり (startRow・startColumn) は 0 のとき無く、1 以上のとき入る
+                var data = new JsonObject();
+                if (firstRow != 1) data["startRow"] = firstRow - 1;
+                if (firstColumn != 1) data["startColumn"] = firstColumn - 1;
+                data["rowData"] = rowData;
                 sheets.Add(new JsonObject
                 {
-                    ["properties"] = properties,
-                    ["data"] = new JsonArray(new JsonObject { ["startRow"] = firstRow - 1, ["rowData"] = rowData }),
+                    ["properties"] = new JsonObject { ["sheetId"] = sheet.SheetId, ["title"] = sheet.Title },
+                    ["data"] = new JsonArray(data),
                 });
             }
             return new MockResponse(200, new JsonObject { ["spreadsheetId"] = spreadsheet.SpreadsheetId, ["sheets"] = sheets });
@@ -447,11 +469,28 @@ namespace GoogleWorkspace.Mock
             _ => "ERROR",
         };
 
-        //CellData (effectiveValue・userEnteredValue・effectiveFormat.numberFormat.type)
-        static JsonObject GridCell(MockCell? cell)
+        /// <summary>
+        /// グリッドのセル (CellData) のうち、fields で求められた項目。実物は fields に無い項目を返さない。
+        /// モックが見分けるのは effectiveValue・effectiveFormat・userEnteredValue (全体か formulaValue だけか) だけで、fields にセルの指定が無ければ全部を返す。
+        /// </summary>
+        readonly record struct CellFields(bool EffectiveValue, bool Format, bool UserEntered, bool FormulaOnly)
+        {
+            public static CellFields Parse(string fields)
+            {
+                if (!fields.Contains("values", StringComparison.Ordinal)) return new(true, true, true, false);
+                var formulaOnly = fields.Contains("userEnteredValue/formulaValue", StringComparison.Ordinal) || fields.Contains("userEnteredValue(formulaValue)", StringComparison.Ordinal);
+                return new(fields.Contains("effectiveValue", StringComparison.Ordinal), fields.Contains("effectiveFormat", StringComparison.Ordinal),
+                    fields.Contains("userEnteredValue", StringComparison.Ordinal), formulaOnly);
+            }
+        }
+
+        //CellData (userEnteredValue・effectiveValue・effectiveFormat.numberFormat.type)。実測 (REQ-01 の 61〜63) の形:
+        //numberValue の 0 と boolValue の false は入る。計算の結果が空の数式 (="") は effectiveValue が無い。エラーの N_A は message が無い (ほかの種類の message の文言は実物と違う)。
+        //fields に書式があれば、値が無く書式だけのセルも返る。fields が userEnteredValue/formulaValue のとき、数式でないセルは userEnteredValue: {}
+        static JsonObject GridCell(MockCell? cell, CellFields fields)
         {
             var o = new JsonObject();
-            if (cell == null || cell.IsEmpty) return o;
+            if (cell == null) return o;
             JsonObject Extended(object value) => value switch
             {
                 string s => new JsonObject { ["stringValue"] = s },
@@ -459,13 +498,29 @@ namespace GoogleWorkspace.Mock
                 decimal d => new JsonObject { ["numberValue"] = d },
                 _ => new JsonObject(),
             };
-            if (cell.Error != null)
-                o["effectiveValue"] = new JsonObject { ["errorValue"] = new JsonObject { ["type"] = ErrorType(cell.Error), ["message"] = "error" } };
-            else if (cell.Value != null)
-                o["effectiveValue"] = Extended(cell.Value);
-            if (cell.Formula != null) o["userEnteredValue"] = new JsonObject { ["formulaValue"] = cell.Formula };
-            else if (cell.Value != null) o["userEnteredValue"] = Extended(cell.Value);
-            if (cell.Format != null) o["effectiveFormat"] = new JsonObject { ["numberFormat"] = new JsonObject { ["type"] = cell.Format } };
+            if (!cell.IsEmpty)
+            {
+                if (fields.UserEntered)
+                {
+                    if (cell.Formula != null) o["userEnteredValue"] = new JsonObject { ["formulaValue"] = cell.Formula };
+                    else if (fields.FormulaOnly) o["userEnteredValue"] = new JsonObject();
+                    else if (cell.Value != null) o["userEnteredValue"] = Extended(cell.Value);
+                }
+                if (fields.EffectiveValue)
+                {
+                    if (cell.Error != null)
+                    {
+                        var error = new JsonObject { ["type"] = ErrorType(cell.Error) };
+                        if (cell.Error != "#N/A") error["message"] = "error";
+                        o["effectiveValue"] = new JsonObject { ["errorValue"] = error };
+                    }
+                    else if (cell.Value != null)
+                    {
+                        o["effectiveValue"] = Extended(cell.Value);
+                    }
+                }
+            }
+            if (fields.Format && cell.Format != null) o["effectiveFormat"] = new JsonObject { ["numberFormat"] = new JsonObject { ["type"] = cell.Format } };
             return o;
         }
 
@@ -524,44 +579,58 @@ namespace GoogleWorkspace.Mock
             return value == null ? null : new MockCell { Value = value };
         }
 
-        //values.append (RAW・INSERT_ROWS)。範囲の始まりの行から下で、最後の空でない行の次に行を挿し込む
+        //values.append (RAW・INSERT_ROWS)。実測 (REQ-01 の 19・20・22) の形:
+        //表 (tableRange) は、範囲の始まりの行から下で最初の、値のある行のかたまり (全部が空の行の手前まで)。そのすぐ下に行を挿し込む。
+        //途中に全部が空の行があれば、その上に入り、空の行とその下の行は下へずれる (既にある値を上書きしない)。
+        //null のセルは書かず、数えない。"" のセルは値の無いセルになるが、数える。updatedRange は最後の null でない列まで
         MockResponse Append(MockSpreadsheet spreadsheet, string range, Dictionary<string, string> query, string body)
         {
             if (query.GetValueOrDefault("valueInputOption") != "RAW") throw new MockError(400, "The mock supports only valueInputOption=RAW.");
             if (query.GetValueOrDefault("insertDataOption") != "INSERT_ROWS") throw new MockError(400, "The mock supports only insertDataOption=INSERT_ROWS.");
             var (sheet, firstRow, _, firstColumn, _) = ParseRange(spreadsheet, range);
             var values = (JsonNode.Parse(body)?["values"] as JsonArray) ?? throw new MockError(400, "values is required.");
-            var lastData = firstRow - 1;
-            for (var r = Math.Max(firstRow, 1); r <= sheet.Rows.Count; r++) if (!sheet.IsEmptyRow(r)) lastData = r;
-            var at = lastData + 1;
+            var tableFirst = Math.Max(firstRow, 1);
+            while (tableFirst <= sheet.Rows.Count && sheet.IsEmptyRow(tableFirst)) tableFirst++;
+            var hasTable = tableFirst <= sheet.Rows.Count;
+            var tableLast = tableFirst;
+            while (hasTable && !sheet.IsEmptyRow(tableLast + 1)) tableLast++;
+            //値のある行が無いタブ (実物で見ていない) は、範囲の始まりの行に挿し込み、tableRange を返さない
+            var at = hasTable ? tableLast + 1 : Math.Max(firstRow, 1);
+            var result = new JsonObject { ["spreadsheetId"] = spreadsheet.SpreadsheetId };
+            if (hasTable)
+            {
+                var tableLastColumn = Enumerable.Range(tableFirst, tableLast - tableFirst + 1).Max(r => LastValueColumn(sheet.Rows[r - 1]));
+                result["tableRange"] = A1Range(sheet, firstColumn, tableFirst, Math.Max(firstColumn, tableLastColumn), tableLast);
+            }
             var count = 0;
-            var width = 0;
+            var cellCount = 0;
+            var columns = new HashSet<int>();
             foreach (var row in values)
             {
                 var cells = (row as JsonArray ?? new()).ToList();
                 var newRow = new List<MockCell?>();
                 for (var c = 1; c < firstColumn; c++) newRow.Add(null);
                 newRow.AddRange(cells.Select(RawCell));
+                for (var c = 0; c < cells.Count; c++)
+                {
+                    if (cells[c] == null) continue;
+                    columns.Add(c);
+                    cellCount++;
+                }
                 while (sheet.Rows.Count < at - 1) sheet.Rows.Add(new());
                 sheet.Rows.Insert(at - 1 + count, newRow);
                 sheet.RowCount++;
-                width = Math.Max(width, cells.Count);
                 count++;
             }
-            var updated = RangeTitle(sheet.Title) + "!" + ColumnLetter(firstColumn) + at.ToString(CultureInfo.InvariantCulture) + ":" +
-                ColumnLetter(firstColumn + width - 1) + (at + count - 1).ToString(CultureInfo.InvariantCulture);
-            return new MockResponse(200, new JsonObject
+            result["updates"] = new JsonObject
             {
                 ["spreadsheetId"] = spreadsheet.SpreadsheetId,
-                ["updates"] = new JsonObject
-                {
-                    ["spreadsheetId"] = spreadsheet.SpreadsheetId,
-                    ["updatedRange"] = updated,
-                    ["updatedRows"] = count,
-                    ["updatedColumns"] = width,
-                    ["updatedCells"] = count * width,
-                },
-            });
+                ["updatedRange"] = A1Range(sheet, firstColumn, at, firstColumn + columns.DefaultIfEmpty(0).Max(), at + count - 1),
+                ["updatedRows"] = count,
+                ["updatedColumns"] = columns.Count,
+                ["updatedCells"] = cellCount,
+            };
+            return new MockResponse(200, result);
         }
 
         //values.batchUpdate (RAW)
@@ -589,13 +658,15 @@ namespace GoogleWorkspace.Mock
             return new MockResponse(200, new JsonObject { ["spreadsheetId"] = spreadsheet.SpreadsheetId, ["totalUpdatedCells"] = cellsUpdated });
         }
 
-        //spreadsheets.batchUpdate (deleteDimension の行・updateSheetProperties の title だけ)
+        //spreadsheets.batchUpdate (deleteDimension の行・updateSheetProperties の title・createDeveloperMetadata・deleteDeveloperMetadata だけ)
         MockResponse BatchUpdate(MockSpreadsheet spreadsheet, string body)
         {
             var request = JsonNode.Parse(body) as JsonObject ?? throw new MockError(400, "Invalid body.");
             var replies = new JsonArray();
-            foreach (var item in request["requests"] as JsonArray ?? new())
+            var requests = request["requests"] as JsonArray ?? new();
+            for (var index = 0; index < requests.Count; index++)
             {
+                var item = requests[index];
                 if (item?["deleteDimension"]?["range"] is JsonObject range)
                 {
                     var sheetId = range["sheetId"]?.GetValue<int>() ?? 0;
@@ -616,7 +687,9 @@ namespace GoogleWorkspace.Mock
                     if (location["dimension"]?.GetValue<string>() != "ROWS") throw new MockError(400, "The mock supports only ROWS.");
                     var start = location["startIndex"]!.GetValue<int>();
                     var end = location["endIndex"]!.GetValue<int>();
-                    if (end != start + 1) throw new MockError(400, "The mock supports only one row.");
+                    //実測 (REQ-01 の 66): 2 行以上を指すと断られる
+                    if (end != start + 1)
+                        throw new MockError(400, "Invalid requests[" + index.ToString(CultureInfo.InvariantCulture) + "].createDeveloperMetadata: DimensionRange must represent a single row or column.");
                     if (start < 0 || sheet.RowCount <= start) throw new MockError(400, "Invalid range.");
                     while (sheet.Rows.Count <= start) sheet.Rows.Add(new());
                     var visibility = create["visibility"]?.GetValue<string>() ?? throw new MockError(400, "visibility is required.");
@@ -638,7 +711,10 @@ namespace GoogleWorkspace.Mock
                     PruneMetadata(spreadsheet);
                     var matched = MatchMetadata(spreadsheet, filter);
                     foreach (var m in matched) spreadsheet.DeveloperMetadata.Remove(m);
-                    replies.Add(new JsonObject { ["deleteDeveloperMetadata"] = new JsonObject { ["deletedDeveloperMetadata"] = new JsonArray(matched.Select(e => (JsonNode)MetadataJson(e)).ToArray()) } });
+                    //実測 (REQ-01 の 67): 合う Metadata が無ければ、エラーにならず中身の無い応答
+                    var deleted = new JsonObject();
+                    if (matched.Count != 0) deleted["deletedDeveloperMetadata"] = new JsonArray(matched.Select(e => (JsonNode)MetadataJson(e)).ToArray());
+                    replies.Add(new JsonObject { ["deleteDeveloperMetadata"] = deleted });
                 }
                 else if (item?["updateSheetProperties"]?["properties"] is JsonObject properties)
                 {
@@ -652,14 +728,19 @@ namespace GoogleWorkspace.Mock
                     throw new MockError(400, "The mock does not support this request.");
                 }
             }
-            return new MockResponse(200, new JsonObject { ["spreadsheetId"] = spreadsheet.SpreadsheetId, ["replies"] = replies });
+            //実測: 応答の最上位に commentUpdateState が付く
+            return new MockResponse(200, new JsonObject { ["spreadsheetId"] = spreadsheet.SpreadsheetId, ["replies"] = replies, ["commentUpdateState"] = "NO_UPDATES_REQUESTED" });
         }
 
+        //実測 (REQ-01 の 2・66): 位置の sheetId は、タブの ID が 0 のとき無い (タブの一覧・グリッドの properties.sheetId と違う)。startIndex は 0 でも入る
         static JsonObject MetadataJson(MockDeveloperMetadata metadata)
         {
             var row = metadata.RowNumber ?? 0;
-            var range = new JsonObject { ["dimension"] = "ROWS", ["startIndex"] = row - 1, ["endIndex"] = row };
+            var range = new JsonObject();
             if (metadata.Sheet.SheetId != 0) range["sheetId"] = metadata.Sheet.SheetId;
+            range["dimension"] = "ROWS";
+            range["startIndex"] = row - 1;
+            range["endIndex"] = row;
             return new JsonObject
             {
                 ["metadataId"] = metadata.MetadataId,
@@ -703,7 +784,8 @@ namespace GoogleWorkspace.Mock
             return new JsonArray(values.ToArray());
         }
 
-        //values:batchGetByDataFilter (Metadata の行だけ・ROWS)。合う Metadata ごとに valueRange を 1 つ返す
+        //values:batchGetByDataFilter (Metadata の行だけ・ROWS)。合う Metadata ごとに valueRange を 1 つ返す。実測 (REQ-01 の 30・68) の形:
+        //range は A 列からタブの幅の最後の列まで (タブの名前の引用符は、要る名前のときだけ)・values は行の末尾の空の列を省く。合う Metadata が無ければ spreadsheetId だけ
         MockResponse BatchGetByDataFilter(MockSpreadsheet spreadsheet, string body)
         {
             var request = JsonNode.Parse(body) as JsonObject ?? throw new MockError(400, "Invalid body.");
@@ -716,10 +798,9 @@ namespace GoogleWorkspace.Mock
                 foreach (var metadata in MatchMetadata(spreadsheet, filter as JsonObject ?? new()))
                 {
                     var row = metadata.RowNumber!.Value;
-                    var rowText = row.ToString(CultureInfo.InvariantCulture);
                     var valueRange = new JsonObject
                     {
-                        ["range"] = RangeTitle(metadata.Sheet.Title) + "!A" + rowText + ":" + ColumnLetter(Math.Max(26, LastColumn(metadata.Sheet))) + rowText,
+                        ["range"] = A1Range(metadata.Sheet, 1, row, Math.Max(26, LastColumn(metadata.Sheet)), row),
                         ["majorDimension"] = "ROWS",
                     };
                     var values = RowValues(metadata.Row, render);
@@ -732,38 +813,60 @@ namespace GoogleWorkspace.Mock
             return new MockResponse(200, result);
         }
 
-        //values:batchUpdateByDataFilter (RAW・ROWS・Metadata の行の A 列から)。null のセルは書かない。合う行が無ければ何も書かず 0 件
+        //values:batchUpdateByDataFilter (RAW・ROWS・Metadata の行の A 列から)。実測 (REQ-01 の 29・30・71) の形:
+        //null のセルは書かず、数えない。"" のセルは値と数式を消し、数える。セルの書式は残る。updatedRange は A 列から最後の null でない列まで。
+        //合う Metadata が無ければ、何も書かず spreadsheetId だけを返す (totalUpdatedCells も responses も無い。エラーにならない)
         MockResponse BatchUpdateByDataFilter(MockSpreadsheet spreadsheet, string body)
         {
             var request = JsonNode.Parse(body) as JsonObject ?? throw new MockError(400, "Invalid body.");
             if (request["valueInputOption"]?.GetValue<string>() != "RAW") throw new MockError(400, "The mock supports only valueInputOption=RAW.");
+            var responses = new JsonArray();
             var cellsUpdated = 0;
-            var rowsUpdated = 0;
+            var sheetsUpdated = new HashSet<MockSheet>();
+            var columnsUpdated = new HashSet<(MockSheet, int)>();
             foreach (var data in request["data"] as JsonArray ?? new())
             {
                 if ((data?["majorDimension"]?.GetValue<string>() ?? "ROWS") != "ROWS") throw new MockError(400, "The mock supports only ROWS.");
-                var matched = MatchMetadata(spreadsheet, data!["dataFilter"] as JsonObject ?? throw new MockError(400, "dataFilter is required."));
+                var filter = data!["dataFilter"] as JsonObject ?? throw new MockError(400, "dataFilter is required.");
+                var matched = MatchMetadata(spreadsheet, filter);
                 var values = data["values"] as JsonArray ?? new();
                 if (1 < values.Count) throw new MockError(400, "The mock supports only one row.");
+                var cells = values.Count == 0 ? new List<JsonNode?>() : (values[0] as JsonArray ?? new()).ToList();
+                var written = Enumerable.Range(0, cells.Count).Where(c => cells[c] != null).ToList();
+                //書くセルが 1 つも無い (全部 null) 要求は実物で見ていない。モックは、合う行が無いときと同じ応答にする
+                if (written.Count == 0) continue;
                 foreach (var metadata in matched)
                 {
                     var row = metadata.RowNumber!.Value;
-                    var c = 0;
-                    var any = false;
-                    foreach (var value in values.Count == 0 ? new JsonArray() : values[0] as JsonArray ?? new())
+                    foreach (var c in written)
                     {
-                        if (value != null)
-                        {
-                            metadata.Sheet.SetCell(row, c, RawCell(value));
-                            cellsUpdated++;
-                            any = true;
-                        }
-                        c++;
+                        var cell = RawCell(cells[c]);
+                        if (metadata.Sheet.Cell(row, c)?.Format is { } format) (cell ??= new MockCell()).Format = format;
+                        metadata.Sheet.SetCell(row, c, cell);
+                        columnsUpdated.Add((metadata.Sheet, c));
                     }
-                    if (any) rowsUpdated++;
+                    cellsUpdated += written.Count;
+                    sheetsUpdated.Add(metadata.Sheet);
+                    responses.Add(new JsonObject
+                    {
+                        ["updatedRange"] = A1Range(metadata.Sheet, 1, row, written[^1] + 1, row),
+                        ["updatedRows"] = 1,
+                        ["updatedColumns"] = written.Count,
+                        ["updatedCells"] = written.Count,
+                        ["dataFilter"] = filter.DeepClone(),
+                    });
                 }
             }
-            return new MockResponse(200, new JsonObject { ["spreadsheetId"] = spreadsheet.SpreadsheetId, ["totalUpdatedRows"] = rowsUpdated, ["totalUpdatedCells"] = cellsUpdated });
+            var result = new JsonObject { ["spreadsheetId"] = spreadsheet.SpreadsheetId };
+            if (responses.Count != 0)
+            {
+                result["totalUpdatedRows"] = responses.Count;
+                result["totalUpdatedColumns"] = columnsUpdated.Count;
+                result["totalUpdatedCells"] = cellsUpdated;
+                result["totalUpdatedSheets"] = sheetsUpdated.Count;
+                result["responses"] = responses;
+            }
+            return new MockResponse(200, result);
         }
 
         // ---------------------------------------------------------------- Chat

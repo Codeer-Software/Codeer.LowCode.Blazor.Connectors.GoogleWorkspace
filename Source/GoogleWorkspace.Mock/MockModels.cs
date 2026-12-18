@@ -4,7 +4,8 @@ namespace GoogleWorkspace.Mock
 {
     /// <summary>
     /// セル 1 つ。Value は計算後の値 (string / decimal / bool。空は null)。Formula があれば数式のセル (値は Value)。Error があればエラーのセル (#DIV/0! など)。
-    /// Format は数値の書式の種類 (DATE / DATE_TIME / TIME / NUMBER / CURRENCY / PERCENT など。Sheets API の numberFormat.type)。
+    /// Format は数値の書式の種類 (DATE / DATE_TIME / TIME / NUMBER / CURRENCY / TEXT など。Sheets API の numberFormat.type)。
+    /// 値が無く Format だけのセルは、書式だけのセル (値としては空。グリッドの読み出しで fields に書式があるときだけ返る)。
     /// </summary>
     public sealed class MockCell
     {
@@ -19,7 +20,7 @@ namespace GoogleWorkspace.Mock
 
         /// <summary>
         /// mock-data.json のセルの書き方: null・"" = 空 / 文字 / 数値 / 真偽 /
-        /// {"value": 46376, "format": "DATE"} / {"formula": "=E2*2", "value": 30000} / {"error": "#DIV/0!"}。
+        /// {"value": 46376, "format": "DATE"} / {"formula": "=E2*2", "value": 30000} / {"error": "#DIV/0!"} / {"format": "DATE"} (書式だけのセル)。
         /// </summary>
         public static MockCell? FromJson(JsonNode? node)
         {
@@ -36,7 +37,7 @@ namespace GoogleWorkspace.Mock
                             Error = o["error"]?.GetValue<string>(),
                             Format = o["format"]?.GetValue<string>(),
                         };
-                        return cell.IsEmpty ? null : cell;
+                        return cell.IsEmpty && cell.Format == null ? null : cell;
                     }
                 default:
                     {
@@ -95,8 +96,9 @@ namespace GoogleWorkspace.Mock
     }
 
     /// <summary>
-    /// 行に付いた Developer Metadata。行 (<see cref="MockSheet.Rows"/> の要素のリスト) そのものに結び付くので、行の並べ替え・挿入で一緒に動き、行を消すと消える
-    /// (実物の「Metadata は行と一緒に動く・行を消すと消える」の代わり。実物で確かめていない)。
+    /// 行に付いた Developer Metadata。行 (<see cref="MockSheet.Rows"/> の要素のリスト) そのものに結び付くので、行の並べ替え・挿入で一緒に動き、行を消すと消える。
+    /// 実物でも、行の挿入・上の行の削除・並べ替え・切り取りと貼り付けで行と一緒に動き、行を消すと消えた (2026-12-17 の実測。REQ-01 の 28・69)。
+    /// 実物の「別の行を上書きで貼り付けると、目印は動かず行の値だけが変わる」は、テストでセルを直接書き換えて作る。
     /// </summary>
     public sealed class MockDeveloperMetadata
     {

@@ -7,7 +7,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test.Live
 {
     /// <summary>
     /// 実物の Google Sheets で、表の定義・読み出し・書き込み (目印 = Developer Metadata で行を指す更新と削除) を確かめる。
-    /// <b>書いたが、一度も実物で流していない</b>。準備と環境変数は <see cref="LiveHarness"/> と Docs/TODO.md。
+    /// このクラスの 3 件は、2026-12-17 に実物 (会社の組織の検証用のブック) で流して成功した。準備と環境変数は <see cref="LiveHarness"/> と Docs/TestEnvironment.md。
     /// </summary>
     [NonParallelizable]
     public class LiveSheetsTest
