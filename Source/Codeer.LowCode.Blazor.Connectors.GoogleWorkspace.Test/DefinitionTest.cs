@@ -147,10 +147,21 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         [Test]
-        public async Task 見出しより右のエラーのセルは見ない()
+        public void 見出しの最後のセルがエラーならその列を黙って落とさない()
         {
-            var before = await _h.Connector.GetTableDefinitionAsync("Projects");
-            _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(1, before!.Columns.Count + 1, MockHarness.Cell(new JsonObject { ["error"] = "#N/A", ["formula"] = "=NA()" })));
+            //見出しのすぐ右に続くエラーのセルは、見出しの最後の列がエラーになったもの (直す前は、例外にならずに、その列の無い表ができた)
+            _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(1, 5, MockHarness.Cell(new JsonObject { ["error"] = "#REF!", ["formula"] = "=IMPORTRANGE(\"x\",\"A1\")" })));
+
+            var e = FindException(Assert.CatchAsync(() => _h.Connector.GetTableDefinitionAsync("Projects")))!;
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.InvalidRequest));
+            Assert.That(e.Message, Does.Contain("header cell of column F (row 1)").And.Contain("#REF!"));
+        }
+
+        [Test]
+        public async Task 空のセルを挟んだ右のエラーのセルは見ない()
+        {
+            var before = (await _h.Connector.GetTableDefinitionAsync("Projects"))!;
+            _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(1, before.Columns.Count + 1, MockHarness.Cell(new JsonObject { ["error"] = "#N/A", ["formula"] = "=NA()" })));
 
             var after = await _h.Connector.GetTableDefinitionAsync("Projects");
             Assert.That(after!.Columns.Select(e => e.Name), Is.EqualTo(before.Columns.Select(e => e.Name)));
@@ -290,6 +301,19 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
 
             var e = FindException(Assert.CatchAsync(() => MockHarness.ListAsync(io, "Project", null)))!;
             Assert.That(e.Message, Does.Contain("header cell of column C (row 1)").And.Contain("#REF!").And.Not.Contain("Update the Google Sheets metadata"));
+        }
+
+        [Test]
+        public async Task 読み出しでメタ情報の列のすぐ右のセルがエラーならセルを示す()
+        {
+            //メタ情報を作った後で、見出しの右に足した列の見出しがエラー (見ないと、その列が無いまま読める)
+            await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project);
+            var definition = (await _h.Connector.GetTableDefinitionAsync("Projects"))!;
+            var (_, io) = _h.CreateIO(MockHarness.ConnectionString(), GoogleSheetsMetadataFile.FromProject(_project));
+            _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(1, definition.Columns.Count, MockHarness.Cell(new JsonObject { ["error"] = "#REF!", ["formula"] = "=A1:A2" })));
+
+            var e = FindException(Assert.CatchAsync(() => MockHarness.ListAsync(io, "Project", null)))!;
+            Assert.That(e.Message, Does.Contain("header cell of column G (row 1)").And.Contain("#REF!").And.Not.Contain("Update the Google Sheets metadata"));
         }
     }
 }

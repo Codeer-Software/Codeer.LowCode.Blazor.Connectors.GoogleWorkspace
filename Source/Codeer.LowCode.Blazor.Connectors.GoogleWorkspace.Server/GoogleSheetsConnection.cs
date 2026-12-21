@@ -238,8 +238,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             var mixed = new bool[headers.Count];
             var readOnly = new bool[headers.Count];
             //見出しが数式の列 (見出しの行に起点を置いた配列数式 ={"見出し";ARRAYFORMULA(...)} など) は、データの行が無くても読み取り専用。
-            //見出しだけが数式 (="名前") で下の行は手入力、という列も読み取り専用になる。わざと緩めていない: 流し込み先に入力が無いことを実物で見たのは
-            //ARRAYFORMULA だけで (QUERY・IMPORTRANGE などは見ていない)、データの行で見分けて書けるようにすると、見ていない形の配列数式を壊すおそれがある
+            //見出しだけが数式 (="名前") で下の行は手入力、という列も読み取り専用になる。わざと緩めていない: データの行で見分けて書けるようにすると、
+            //見ていない形の配列数式を壊すおそれがある (流し込み先に入力が無いことを実物で見たのは、ARRAYFORMULA・QUERY・FILTER・SORT・UNIQUE・SEQUENCE・MAP・IMPORTRANGE・配列リテラル)
             for (var c = 0; c < headers.Count; c++) readOnly[c] = HasFormula(headerCells[c]);
             var count = 0;
             for (var r = 1; r < rows.Count; r++)
@@ -296,14 +296,21 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         }
 
         //見出しのセルがエラー (許可の前の IMPORTRANGE・壊れた配列数式など) なら、「見出しが無い」「メタ情報と違う」でなく、そのセルを示して断る。
-        //見るのは、見出しとして使う列まで (その右のセルは、読み出しでも見ない)
+        //見るのは、見出しとして使う列 (count 個) と、そのすぐ右に続くエラーのセル。右に続くエラーのセルは、見出しの最後の列がエラーになったもので、
+        //見ないと、その列が黙って表から落ちる (エラーのセルの見出しの文字は空なので、末尾の空のセルと一緒に切り落とされる)。
+        //空のセルを挟んだ右のセルは、表の外なので見ない (読み出しでも見ない)
         void ThrowIfHeaderError(string table, List<JsonElement> headerCells, int count)
         {
-            for (var c = 0; c < headerCells.Count && c < count; c++)
+            for (var c = 0; c < headerCells.Count; c++)
             {
-                if (SheetsValues.ErrorTextOf(headerCells[c]) is { } errorText)
-                    throw new GoogleWorkspaceException($"{Owner}: the header cell of column {SheetsTableDefinition.ColumnLetter(c)} (row {Settings.HeaderRow.ToString(CultureInfo.InvariantCulture)}) of table '{table}' is an error ({errorText}). " +
-                        "Fix the cell in the spreadsheet.", GoogleWorkspaceErrorKind.InvalidRequest);
+                var errorText = SheetsValues.ErrorTextOf(headerCells[c]);
+                if (errorText == null)
+                {
+                    if (count <= c) break;
+                    continue;
+                }
+                throw new GoogleWorkspaceException($"{Owner}: the header cell of column {SheetsTableDefinition.ColumnLetter(c)} (row {Settings.HeaderRow.ToString(CultureInfo.InvariantCulture)}) of table '{table}' is an error ({errorText}). " +
+                    "Fix the cell in the spreadsheet.", GoogleWorkspaceErrorKind.InvalidRequest);
             }
         }
 
