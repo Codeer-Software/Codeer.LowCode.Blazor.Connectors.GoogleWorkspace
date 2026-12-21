@@ -63,7 +63,8 @@ var result = await notifier.SendAsync(new GoogleChatNotification(
 - 本文の書式は、投稿ごとに Chat 構文 (`markupSyntax: MARKUP_SYNTAX_CHAT`) を指定します。Chat アプリの構成の「マークアップ構文」(新しく作ったアプリの既定は Markdown) には左右されません。
   指定しないと、Markdown では題とリンクが 1 行につながり、題の中の `[文字](URL)` が宛先の見えないリンクになるためです
 - リンクは `AllowedLinkOrigins` のオリジンの https だけ (利用者名・別のポートのリンクは送りません)。URL をエンコードした形のまま 1 行で送ります。
-  URL の中の `_` `*` `~` は書式にならず、クエリの最後までが 1 つのリンクになります (実物の画面で確かめました)
+  URL の中の `_` `*` `~` は書式にならず、クエリの最後までが 1 つのリンクになります (実物の画面で確かめました)。
+  リンクを押した後の動き (ブラウザーでアプリが開く・ログイン・目的の画面) は、コネクターの外のことで、実物では確かめていません (スマートフォンでの開き方も見ていません)
 - `MessageId` は `client-` + 小文字の英数字と `-` (`client-` の後は 56 文字まで)。`RequestId` と一緒に、同じ通知を送り直しても投稿が重ならないようにするために使います
 
 ## 結果 (`GoogleChatNotificationResult`)
@@ -80,14 +81,14 @@ var result = await notifier.SendAsync(new GoogleChatNotification(
 - 投稿の応答が届かない・サーバーのエラー (5xx) のときは、送り直さずに `MessageId` で投稿を読んで確かめます。あれば `Sent`、無い・確かめられなければ `Unknown` (`NotConfirmed`)
 - 同じ `MessageId` の投稿が既にあるとき (`RequestId` だけが違う送り直し) も、読んで確かめて `Sent` を返します (Google は、このとき 400 を返します)。
   400 で断られて投稿も無ければ `Failed` (`Rejected`)。`RequestId` も同じ送り直しは、Google が初めの投稿をそのまま返します (本文を変えても、初めの投稿のまま)
-- 無いスペースへ送ると `Failed` (`Forbidden`)。Google は、無いスペースに 404 でなく 403 を返すので、Chat アプリのいないスペースと見分けられません (`SpaceNotFound` は 404 のときの理由で、実物では見ていません)。
+- 無いスペースへ送ると `Failed` (`Forbidden`)。Google は、無いスペースに 404 でなく 403 を返すので、理由コードでは、Chat アプリのいないスペースと見分けられません (どちらも `Forbidden`。Google の文言は違い、アプリのいないスペースは `This Chat app is not a member of this space.` です。`SpaceNotFound` は 404 のときの理由で、実物では見ていません)。
   スペースの ID の形が合わないとき (設定の書き誤り) は `Failed` (`Rejected`)
 
 `ReasonCode` (`GoogleChatReasonCodes`): `InvalidDestination`・`SpaceNotAllowed`・`LinkNotAllowed`・`InvalidTopic`・`InvalidMessageId`・`MessageTooLarge`・`DirectMessageNotFound`・`SpaceNotFound`・`Authentication`・`Forbidden`・`Rejected`・`Throttled`・`ServiceUnavailable`・`NotConfirmed`・`Canceled`。
 
 ## 制限
 
-- **`Topic` の中の記号は、書式になります。** Chat 構文では `*文字*` が太字、`_文字_` が斜体、`~文字~` が取り消し線、`` `文字` `` が等幅になります (`1*2*3` は 2 が太字になり、`*` は見えなくなります)。打ち消す書き方は、Google の公開資料にありません
+- **`Topic` の中の記号は、書式になります。** Chat 構文では `*文字*` が太字、`_文字_` が斜体、`~文字~` が取り消し線、`` `文字` `` が等幅になります (`1*2*3` は 2 が太字になり、`*` は見えなくなります。実物の画面で見たのは `*` と `_` で、`~` と `` ` `` は公開資料の読みです)。打ち消す書き方は、Google の公開資料にありません
 - **`Topic` の中の URL らしい文字は、リンクになります** (宛先は見えます)。`AllowedLinkOrigins` で確かめるのは、リンク (`DeepLink`) だけです。
   `Topic` に利用者が入力した文字 (案件の名前など) を入れるホストは、URL を含む文字がそのまま押せるリンクになることを踏まえてください
 - 通知を受け取る人が、先に自分でアプリをインストールして DM を開いておく必要があります (アプリの側から DM を作れません)。DM が無い人には `Failed` (`DirectMessageNotFound`)
