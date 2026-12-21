@@ -73,6 +73,7 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
 | `deleteDeveloperMetadata` の応答 | 外した目印が `deletedDeveloperMetadata` に入る。合う目印が無ければ `{"deleteDeveloperMetadata": {}}` |
 | `GET developerMetadata/{id}` (無いとき) | 404 `NOT_FOUND` (`No developer metadata with ID N.`) |
 | `values:batchGetByDataFilter` | `range` は A 列からタブの幅の最後の列まで (26 列のタブなら `Lab!A5:Z5`)。`values` は行の末尾の空の列を省く。数式は `=` で始まる文字 (`FORMULA`)。合う目印が無ければ `valueRanges` が無い |
+| 読むだけのスコープ (`spreadsheets.readonly`) | グリッドの読み出しは通る。`values:batchGetByDataFilter` と `GET developerMetadata/{id}` は 403 `PERMISSION_DENIED` (`Request had insufficient authentication scopes.`)。書き込みも 403 (2026-12-21 の実測) |
 | `values:batchUpdateByDataFilter` | `null` のセルは書かず、数えない。`""` は値と数式を消し、数える。セルの書式は残る。`updatedRange` は A 列から最後の `null` でない列まで。合う目印が無ければ数の項目も `responses` も無い |
 | `values:append` | 表 (`tableRange`) は、範囲の始まりの行から続く、値のある行のかたまり (全部が空の行の手前まで。先頭の列が空でもほかの列に値があれば表に入る)。そのすぐ下に行を挿し込み、下にある行は下へずれる (上書きしない)。`null` のセルは数えず、`""` は数える。`updatedRange` は最後の `null` でない列まで |
 
@@ -106,12 +107,13 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
 - `GET /v1/spaces`・`GET /v1/{space}/members` は受け付けません (コネクターは使いません)
 - `values:batchUpdate`・`values.get` の応答の形、Chat API の上に書いていない所、429 / 5xx の本文は、公開資料の読みのままです (実物で見ていません)
 - エラーの応答 (400 / 401 / 403 / 404) とトークンの口は、実物の応答を見ました (2026-12-18。`Docs/TestEnvironment.md` の 6 章の順 11) が、モックは公開資料の読みのまま作ってあり、次の所が実物と違います (2026-12-21 のレビューで分かったもの。コネクターの動きには効きません)
-  - トークンの口: モックは `exp - iat` が 3,600 秒を超える JWT を断ります (実物は 3,601 秒でも通り、2 時間は断ります)。モックは `iat` を今の時刻と比べません (実物は、10 分未来・2 時間過去の `iat` を断ります)。
+  - トークンの口: モックは `exp - iat` が 3,600 秒を超える JWT を断ります。モックは `iat` を今の時刻と比べません。実物は、`iat` が 5 分先まで・`exp` が 65 分先まで (過ぎた `exp` は 5 分前まで) の JWT を通します (2026-12-21 の実測)。
     居ないサービス アカウントの文言は、実物は `Invalid grant: account not found`、モックは鍵を登録してあるときだけ `Invalid JWT Signature.` です (登録が無ければ通します)
   - `findDirectMessage`: 実物は、作り物の ID の値によっては 400 `INVALID_ARGUMENT` (`Invalid user resource name`)、`users/メールアドレス` は 403 を返します。モックは、登録していない宛先をどれも 404 にします
   - Chat アプリのいないスペース: 実物の文言は `This Chat app is not a member of this space.` (無いスペースのときと違う)。モックは、無いスペースと同じ文言を返します
   - `error.details` (`reason` など) は返しません
-- 読むだけのスコープ (`spreadsheets.readonly`) のトークンで、`values:batchGetByDataFilter` と `GET developerMetadata/{id}` を通します。実物では通らない、というのが公開資料の読みです (REQ-01 の 35。実物では見ていません。コネクターは、この 2 つを `AllowWrite=true` のときにしか送りません)
+- 保護された範囲・保護されたタブはありません (実物は、編集できる人に入っていない保護のセルへの書き込みと、保護した列のあるタブでの行の挿入・削除を 400 `INVALID_ARGUMENT` で断ります。2026-12-21 の実測)。
+  閲覧者で共有したブック (読めるが、書き込みは 403)・Sheets API を無効にしたプロジェクト (403・`SERVICE_DISABLED`)・目印の数の上限 (1 つのタブに、コネクターの形の目印が 555 個まで) もありません
 - Markdown の「行末の空白 2 つ + 改行」で、モックは空白 2 つを消します。実測の記録は「改行が残る」ことだけで、空白が消えるかは見ていません
 - 行を別の行の上書きで貼り付ける操作 (実物では、目印は動かず行の値だけが変わる) は、テストでセルを直接書き換えて作ります。ブックのコピー (実物では、残っていた目印が同じ ID で付いてくる) はありません
 

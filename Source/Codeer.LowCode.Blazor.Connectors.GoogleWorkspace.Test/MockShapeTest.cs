@@ -544,7 +544,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             //REQ-01 の 42。コードは 401 で 1 回だけトークンを取り直す
             AssertError(SendAs("Bearer broken-token", "GET", Root), 401, "UNAUTHENTICATED", "Request had invalid authentication credentials.");
 
-            //REQ-01 の 35 (D35 の代わり)。読むだけのスコープで書くと 403 (読み出しは通る)
+            //REQ-01 の 35。読むだけのスコープで書くと 403 (読み出しは通る)
             var readOnly = "Bearer " + RequestToken(MockGoogleWorkspace.ReadOnlyScope)!["access_token"]!.GetValue<string>();
             SendAs(readOnly, "GET", Root);
             Assert.That(_status, Is.EqualTo(200));
@@ -553,6 +553,26 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
                 ("valueInputOption", "RAW"), ("insertDataOption", "INSERT_ROWS"));
             AssertError(write, 403, "PERMISSION_DENIED", "Request had insufficient authentication scopes.");
             Assert.That(Keys(9), Is.EqualTo(new object?[] { "Key", "a1", "a2" }));
+        }
+
+        [Test]
+        public void 読むだけのトークンでは目印で指す読み出しと目印のGETは403()
+        {
+            //REQ-01 の 35 (D35b・D35d。2026-12-21 に実測)。グリッドの読み出し (D35a) は通る。コードがこの 2 つを送るのは AllowWrite=true (読み書きのスコープ) のときだけ
+            var id = Mark(9, 2).Id;
+            var readOnly = "Bearer " + RequestToken(MockGoogleWorkspace.ReadOnlyScope)!["access_token"]!.GetValue<string>();
+
+            SendAs(readOnly, "GET", Root, null, ("ranges", "'Add'!1:10"), ("fields", "sheets(data(rowData(values(effectiveValue))))"));
+            Assert.That(_status, Is.EqualTo(200));
+            var byFilter = SendAs(readOnly, "POST", Root + "/values:batchGetByDataFilter", JsonNode.Parse(
+                "{\"dataFilters\":[{\"developerMetadataLookup\":{\"metadataId\":" + id + "}}],\"majorDimension\":\"ROWS\",\"valueRenderOption\":\"FORMULA\"}"));
+            AssertError(byFilter, 403, "PERMISSION_DENIED", "Request had insufficient authentication scopes.");
+            var get = SendAs(readOnly, "GET", Root + "/developerMetadata/" + id);
+            AssertError(get, 403, "PERMISSION_DENIED", "Request had insufficient authentication scopes.");
+
+            //読み書きのスコープでは、どちらも通る
+            Send("GET", Root + "/developerMetadata/" + id);
+            Assert.That(_status, Is.EqualTo(200));
         }
     }
 }

@@ -371,13 +371,19 @@ namespace GoogleWorkspace.Mock
             }
             if (after.Length == 0 && method == "GET") return GetSpreadsheet(spreadsheet, query, ranges);
             PruneMetadata(spreadsheet);
+            //目印の GET と、目印で指す読み出しは、読むだけのスコープでは通らない (実測。REQ-01 の 35。グリッドの読み出しは通る)
             if (after.StartsWith("developerMetadata/", StringComparison.Ordinal) && method == "GET")
             {
+                if (!canWrite) throw new MockError(403, "Request had insufficient authentication scopes.");
                 var id = long.TryParse(Uri.UnescapeDataString(after["developerMetadata/".Length..]), NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : -1;
                 var metadata = spreadsheet.DeveloperMetadata.FirstOrDefault(e => e.MetadataId == id) ?? throw new MockError(404, "No developer metadata with ID " + id.ToString(CultureInfo.InvariantCulture) + ".");
                 return new MockResponse(200, MetadataJson(metadata));
             }
-            if (after == "values:batchGetByDataFilter" && method == "POST") return BatchGetByDataFilter(spreadsheet, body);
+            if (after == "values:batchGetByDataFilter" && method == "POST")
+            {
+                if (!canWrite) throw new MockError(403, "Request had insufficient authentication scopes.");
+                return BatchGetByDataFilter(spreadsheet, body);
+            }
             if (after == "values:batchUpdateByDataFilter" && method == "POST")
             {
                 if (!canWrite) throw new MockError(403, "Request had insufficient authentication scopes.");
