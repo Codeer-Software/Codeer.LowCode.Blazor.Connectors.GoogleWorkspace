@@ -23,7 +23,7 @@ REQ-01 への公開資料による回答は [05-GoogleWorkspace-REQ-01.md](05-Go
 | 3.4 サービス アカウントと鍵 | 済み (2026-12-17。鍵を作れた。読み取り・読み書きのスコープでトークンを取得できた) |
 | 3.5 ブックを 2 つ作って共有する | 済み (2026-12-17。2 つとも 200・`Asia/Tokyo`・タブが揃っている。REQ-01 の 1・2 は `A01a`・`A01b` を送った: タブの ID が 0 のタブでも `sheetId: 0` が応答に入っていた。モックは省いていたので、2026-12-18 に実物に合わせた。コードは「無ければ 0」で読むので、直していない) |
 | 3.6 実測用のタブ | 済み (2026-12-17。入った値は [Details/Req01Rows.md](Details/Req01Rows.md)。D8 の 19 桁の数だけ、数値でなく文字で入った) |
-| 6 最初に確かめること (REQ-01 の実測) | 途中 (順 1〜10 は 2026-12-17、順 12 (Chat) は 2026-12-18 に済ませた。結果は 6 章「実測の結果」。順 12 で、前提と違う所が出た: 本文が Markdown として読まれる・同じ `messageId` の重なりは 409 でなく 400。同じ日に、コード・モック・テスト・文書を直した。コピーのブック `ClbReq01Copy` も作った。順 11 (エラーの応答の形) も 2026-12-18 に済ませた (前提どおり)。コピーのブックで見る項目も 2026-12-18 に済ませ、配列数式の列で問題が 2 つ見つかり、同じ日にコード・モック・テスト・文書を直した (配列数式の列がある表への `Live/` のテストも成功)。5,000 行のタブも 2026-12-18 に測った (前提どおり。コードは直していない)。Chat の残りのうち協力者の要るもの (利用者 B) は保留。**REQ-01 の 73 項目のうち、実測したのは 26 項目・小問の一部が残るのが 20 項目で、結果の記載が無かった項目が 8 つある** (2026-12-21 のレビュー。項目ごとの扱いと、残りを進めるときの準備は [Details/Req01Status.md](Details/Req01Status.md)))。**2026-12-21 に、環境を戻して 2 回目の実測を行った** (保護・API の無効・共有ドライブ・目印の上限・配列数式のほかの形・Chat の利用者 B など。REQ-01 の実測は 73 項目のうち 41 項目。結果は 6 章の「2 回目の実測」。コードは直していない・モックを 1 か所直した) |
+| 6 最初に確かめること (REQ-01 の実測) | 途中 (順 1〜10 は 2026-12-17、順 12 (Chat) は 2026-12-18 に済ませた。結果は 6 章「実測の結果」。順 12 で、前提と違う所が出た: 本文が Markdown として読まれる・同じ `messageId` の重なりは 409 でなく 400。同じ日に、コード・モック・テスト・文書を直した。コピーのブック `ClbReq01Copy` も作った。順 11 (エラーの応答の形) も 2026-12-18 に済ませた (前提どおり)。コピーのブックで見る項目も 2026-12-18 に済ませ、配列数式の列で問題が 2 つ見つかり、同じ日にコード・モック・テスト・文書を直した (配列数式の列がある表への `Live/` のテストも成功)。5,000 行のタブも 2026-12-18 に測った (前提どおり。コードは直していない)。Chat の残りのうち協力者の要るもの (利用者 B) は保留。**REQ-01 の 73 項目のうち、実測したのは 26 項目・小問の一部が残るのが 20 項目で、結果の記載が無かった項目が 8 つある** (2026-12-21 のレビュー。項目ごとの扱いと、残りを進めるときの準備は [Details/Req01Status.md](Details/Req01Status.md)))。**2026-12-21 に、環境を戻して 2 回目の実測を行った** (保護・API の無効・共有ドライブ・目印の上限・配列数式のほかの形・Chat の利用者 B など。REQ-01 の実測は 73 項目のうち 37 項目 (2 回目のレビューで分け方を直した後の数。`Docs/Details/Req01Status.md`)。結果は 6 章の「2 回目の実測」。コードは直していない・モックを 1 か所直した) |
 | 3.7 Live 用のタブ | 済み (2026-12-17。書式を付けてから「値のみ貼り付け」で入れた。グリッドで読むと、`ProjectId` は文字 (`TEXT`)・金額は数値・日付は `DATE` のシリアル値。範囲が 1 行目・A 列から始まる応答に `startRow`・`startColumn` は無かった) |
 | 3.8 コネクターの要求で確かめる | 済み (2026-12-17。`Live/` の読み出しの 2 件が成功: 表の定義の推定・一覧の読み出し。書き込みの 1 件 (追加・更新・削除) も、同じ日に順 10 として流して成功。Chat の 1 件は、2026-12-18 に流して成功) |
 | 4 Chat の準備 | 済み (2026-12-18。Chat アプリの構成 (受け口は届かない URL)・Chat 用の鍵・利用者 A との DM・テスト用のスペース。Chat 用の鍵でトークンが取れ、利用者 A との DM を引けた。見たことは 4 章の「「構成」の画面で見たこと」と「準備の後に API で確かめたこと」。利用者 B は未定。投稿の実測 (6 章の順 12) と Live の Chat の 1 件も、同じ日に済ませた) |
@@ -388,7 +388,7 @@ Chat 用のサービス アカウント `clb-chat-test` (ロールなし) の鍵
 | `GET v1/spaces` | 200。アプリが入っている所が 2 つ: 利用者 A との DM (`spaceType: DIRECT_MESSAGE`・`singleUserBotDm: true`) と、テスト用のスペース (`spaceType: SPACE`・`displayName` あり)。どちらも `name` は `spaces/...` |
 | `GET v1/{space}/members` (DM とスペース) | 200。人のメンバーが `member.name: users/数字`・`type: HUMAN` で返る (`displayName` も入る)。アプリ自身は一覧に出ない。**利用者の `users/数字` は、ここから引ける** (REQ-01 の 48。管理者の Directory API を使わずに済む。ただし、その利用者がアプリを DM かスペースに入れた後でないと引けない) |
 | `GET v1/spaces:findDirectMessage?name=users/数字` (利用者 A) | 200。DM のスペースがそのまま返る (`GET v1/spaces` の DM と同じ `name`) (REQ-01 の 46) |
-| 同じ要求を、居ない利用者の ID で | 404 `NOT_FOUND` (`The specified direct message doesn't exist.`)。アプリを入れていない実在の利用者 (利用者 B) では、まだ見ていない |
+| 同じ要求を、居ない利用者の ID で | 404 `NOT_FOUND` (`The specified direct message doesn't exist.`)。アプリを入れていない実在の利用者 (利用者 B) では、この時点では見ていない (→ 2026-12-21 に見た: 同じ 404。6 章の「2 回目の実測」) |
 
 - スペースの ID と利用者 A の `users/数字` は、5 章のファイルの `ChatSpace`・`ChatUser` に書きました (リポジトリには書かない)
 - スペースの ID は、画面の URL から控えなくても `GET v1/spaces` で分かります
@@ -740,13 +740,13 @@ Claude Code が、キットの番号で 1 つずつ送ります (5 章の `Invok
 | REQ-01 | 送った要求 | 結果 | 前提との違い |
 |---|---|---|---|
 | 1 | `A01a`・`A01b` | 200。タブの `sheetType` は `GRID`。`timeZone` は `Asia/Tokyo` | なし |
-| 2 | `A01a`・`A02a` | タブの ID が 0 のタブでも `sheetId: 0` が入る。`index: 0` も入る。`merges` の 0 は見ていない (`Lab` の A1:B1 を結合して送る分が残っている) | **違う** (省かれる前提だった)。コードは「無ければ 0」で読むので動く。モックは 0 のとき省いている |
+| 2 | `A01a`・`A02a` | タブの ID が 0 のタブでも `sheetId: 0` が入る。`index: 0` も入る。`merges` の 0 は見ていない (`Lab` の A1:B1 を結合して送る分が残っている。→ 2026-12-18 にコピーのブックで見た: 0 でも省かれない) | **違う** (省かれる前提だった)。コードは「無ければ 0」で読むので動く。モックは 0 のとき省いている |
 | 61 | `H61a`・`H61d`・`H61e` | `startRow`・`startColumn` は 0 のとき無く、1 のときは入る。全部が空の行は `{}`、途中の空のセルは `{}`。行の末尾の空のセルとタブの末尾の空の行は無い (13 行目まで値のあるタブで `rowData` は 13 個)。`numberValue: 0` と `boolValue: false` は入る | なし |
 | 61 | `H61b`・`H61c` | `fields` に書式を足すと、書式だけのセルも返る。列全体に書式を付けたタブでは、タブの全部の行が返る (値は 13 行目までで `rowData` は 1000 個・約 726 KB)。`userEnteredValue/formulaValue` の指定では、数式でないセルに `userEnteredValue: {}` が付く | 前提に無かった。型の推定 (メタ情報の更新) の応答が、行の数に比例して大きくなる |
-| 62 | `H62a` (コピーのブックが無いので、`copyBook` に実測用のブックを入れて送った) | `DIVIDE_BY_ZERO` (`message` あり・表示 `#DIV/0!`)・`N_A` (`message` なし・表示 `#N/A`)・`REF` (`message` あり・表示 `#REF!`)。文字で入れた `#N/A` は `stringValue` | なし。ほかの種類 (`VALUE`・`NAME`・`NUM`・`NULL_VALUE` など) は見ていない |
+| 62 | `H62a` (コピーのブックが無いので、`copyBook` に実測用のブックを入れて送った) | `DIVIDE_BY_ZERO` (`message` あり・表示 `#DIV/0!`)・`N_A` (`message` なし・表示 `#N/A`)・`REF` (`message` あり・表示 `#REF!`)。文字で入れた `#N/A` は `stringValue` | なし。ほかの種類 (`VALUE`・`NAME`・`NUM`・`NULL_VALUE` など) は見ていない (→ 2026-12-18 にコピーのブックで見た。`LOADING` だけが残り) |
 | 63 | `H63a` | 日付・日時・時刻・経過時間・通貨は `numberValue`。チェックボックスは `boolValue` (オフは `false` が入る)。数式 `=""` のセルは `effectiveValue` が無い (`stringValue: ""` ではない) | `=""` だけ違う (どちらも空として読むので動く) |
 | 13 | `B13a`・`B13b` | 数式は、`values.get` の `FORMULA` では `=` で始まる文字、グリッドでは `userEnteredValue.formulaValue` | なし |
-| 13・14 | `H61b` | `numberFormat.type` は `TEXT`・`NUMBER`・`CURRENCY`・`DATE`・`DATE_TIME`・`TIME`。画面の「経過時間」も `TIME` (`pattern` が `[h]:mm:ss`)。書式が「自動」のセルとチェックボックスには `numberFormat` が無い | なし。`B13c`・`B14a` (コピーのブック) は送っていない |
+| 13・14 | `H61b` | `numberFormat.type` は `TEXT`・`NUMBER`・`CURRENCY`・`DATE`・`DATE_TIME`・`TIME`。画面の「経過時間」も `TIME` (`pattern` が `[h]:mm:ss`)。書式が「自動」のセルとチェックボックスには `numberFormat` が無い | なし。`B13c`・`B14a` (コピーのブック) は送っていない (→ 2026-12-18 に送った。下の「コピーのブック」の表) |
 
 2026-12-17 (順 4〜7。書き込みの土台。相手は `ClbReq01` の `Lab` の使い捨ての行だけ):
 
@@ -754,7 +754,7 @@ Claude Code が、キットの番号で 1 つずつ送ります (5 章の `Invok
 |---|---|---|---|
 | 29・71 | `Z01` → `D29a` → `H66a` → `H71b` → `D29b` → `H71b` → `D29c` → `H71b` | `null` の列は書かれない。A のキー・C と E の数式・C と E の書式 (太字と背景色) が残り、B と D だけ変わった。応答は `totalUpdatedCells: 2`・`updatedRange: "Lab!A5:D5"`。`""` を入れた列は値と数式が消える (書式は残る。更新したセルに数えられる) | なし |
 | 66 | `H66a`・`H66b` | `metadataId` は数値。`location` は `locationType: "ROW"` と `dimensionRange` (`sheetId`・`startIndex`・`endIndex`)。2 行を指すと 400 `INVALID_ARGUMENT` (`DimensionRange must represent a single row or column.`) | なし |
-| 68 | `H68a`・`H68b` | 目印の行を読むと `range` は `Lab!A5:Z5` (タブの名前に引用符が付かない。列はタブの幅の Z まで)。`values` は行の末尾の空の列を省く。数式は `=` で始まる文字。`developerMetadata:search` は位置を数値 (`dimensionRange`) で返す | 引用符が無い (前提は `'Lab'!A5:Z5`)。コードは `!` の後ろから行番号を取るので動く。引用符の要る名前のタブは見ていない |
+| 68 | `H68a`・`H68b` | 目印の行を読むと `range` は `Lab!A5:Z5` (タブの名前に引用符が付かない。列はタブの幅の Z まで)。`values` は行の末尾の空の列を省く。数式は `=` で始まる文字。`developerMetadata:search` は位置を数値 (`dimensionRange`) で返す | 引用符が無い (前提は `'Lab'!A5:Z5`)。コードは `!` の後ろから行番号を取るので動く。引用符の要る名前のタブは見ていない (→ 後で見た: 空白を含む名前と、セルの番地に見える名前 `R2` には引用符が付く) |
 | 30・67 | `H67a` (2 回)・`D30a`・`H68a`・`H68b`・`H69a` | 外すと `deletedDeveloperMetadata` に外した目印が入る。もう一度外すと 200 で `deleteDeveloperMetadata: {}`。合う目印が無い書き込みは 200 で `spreadsheetId` だけ (`totalUpdatedCells` も `responses` も無い)。読み出しも `spreadsheetId` だけ (`valueRanges` が無い)。検索は `{}`。`GET developerMetadata/{id}` は 404 `NOT_FOUND` | なし |
 | 69 | `H66a` → `H69a` → `H68b` → `Z04` → `H69a` → `H69b` | 行を消すと目印も消える。`GET developerMetadata/{id}` は 404 `NOT_FOUND` (`No developer metadata with ID ….`)、キーと値の検索は `{}`。消した後の書き込みと読み出しも 0 件の形 | なし |
 
@@ -766,7 +766,7 @@ Claude Code が、キットの番号で 1 つずつ送ります (5 章の `Invok
 | 20 | `Z01` → `Z02` → `C20a`〜`C20e` (それぞれ作り直してから) | 基準: 表のすぐ下 (4 行目) に入る。**途中に全部が空の行があるとき: `tableRange` は空の行の上まで (`Lab!A1:F2`) で、新しい行は空の行の上 (3 行目) に挿入され、空の行とその下の行が 1 行ずれる。** 表の下に離れた注記: 表のすぐ下に入り、注記が 1 行ずれる。結合したセル: 変わらない。見出しのない H 列の値: 表は伸びず 4 行目に入り、H の値の行が 1 行ずれる。A が空で B に値のある行: 表に含まれ、その下 (5 行目) に入る。どの場合も、既にある値を上書きしなかった | 途中に空の行があると「最後の行の下」でなく、最初のかたまりの下に入る。コネクターは空の行を飛ばして全部の行を読むので、足した行は読める |
 | 22 | `C22a` | `RAW` で送った文字は文字のまま (`000034`・`=1+1`・`2026-12-14`・`TRUE` はどれも `stringValue`。数式・日付・真偽に変わらない)。JSON の数値は数値、`true` は真偽。末尾の `null` の列は `updatedRange` に入らない (`Lab!A4:G4`) | なし |
 
-- 見たままの記録: `C19a` で足した行の B には、列全体に付けてあった `TEXT` の書式が見えませんでした (F の `DATE` は付いていた)。足した行が書式をどう引き継ぐかは `C24a` で見ます (まだ)
+- 見たままの記録: `C19a` で足した行の B には、列全体に付けてあった `TEXT` の書式が見えませんでした (F の `DATE` は付いていた)。足した行が書式をどう引き継ぐかは `C24a` で見ます (→ 2026-12-18 に見た。下の「コピーのブック」の表の 24・23)
 - `C20b`〜`C20e` の「画面で:」(空の行の挿入・注記・結合・H6 と B4 の値) は、画面でなく API で用意しました
 - `D29a` の「画面で:」(C5 と E5 に太字と背景色) は、画面でなく API (`repeatCell`) で付けました
 - 送り終えた後、`Lab` は空で、このキーの目印は残っていません (`H73a` が `{}`)。`Requests` は元の 2 行に戻しました。行の挿入と削除で、`Lab` は 1006 行になっています
@@ -808,7 +808,7 @@ Claude Code が、キットの番号で 1 つずつ送ります (5 章の `Invok
 | REQ-01 | キット | 結果 | 前提との違い |
 |---|---|---|---|
 | 55 | `F55a` | 4 章の「準備の後に API で確かめたこと」のとおり。DM は `spaceType: DIRECT_MESSAGE` | 受け口なしの設定では、公開する相手を指定できない (4 章)。受け口に届かない URL を入れた設定で DM ができた |
-| 46 | `F46a`・`F46c` | DM のある利用者は 200 でスペースが返る。キットの `users/999999999999999999999` (9 が 21 個) は 400 `INVALID_ARGUMENT` (`Invalid user resource name`)。21 桁の別の作り物の ID (`users/100000000000000000001`) は 404 `NOT_FOUND` (`The specified direct message doesn't exist.`) | 居ない利用者の ID は、値によって 400 にも 404 にもなる。コードは 404 を `DirectMessageNotFound` にする (400 は別の失敗になる)。`F46b` (アプリを入れていない実在の利用者) は、利用者 B が未定なので、まだ |
+| 46 | `F46a`・`F46c` | DM のある利用者は 200 でスペースが返る。キットの `users/999999999999999999999` (9 が 21 個) は 400 `INVALID_ARGUMENT` (`Invalid user resource name`)。21 桁の別の作り物の ID (`users/100000000000000000001`) は 404 `NOT_FOUND` (`The specified direct message doesn't exist.`) | 居ない利用者の ID は、値によって 400 にも 404 にもなる。コードは 404 を `DirectMessageNotFound` にする (400 は別の失敗になる)。`F46b` (アプリを入れていない実在の利用者) は、利用者 B が未定なので、まだ (→ 2026-12-21 に見た: 404) |
 | 49 | `F49a` → `F49b` → `F49c` | 投稿は 200。応答に `name` (`spaces/.../messages/サーバーの ID`)・`sender` (`type: BOT`)・`createTime`・`text`・`formattedText`・`thread`・`space`・`clientAssignedMessageId`・`markupSyntax` が入る。同じ `requestId` と `messageId` でもう一度送ると、200 で同じ `name` の投稿が返り、新しい投稿はできない。本文を変えて送っても、返るのは初めの投稿 (本文も初めのまま) | なし |
 | 50 | `F50a` | 同じ `messageId` を別の `requestId` で送ると、**400 `INVALID_ARGUMENT`** (文言は `Failed to create a message with the specified request id ... A message may have already been created with the same request id, but a different thread key.`)。投稿はできない | **前提は 409 (`ALREADY_EXISTS`)。** コードは 409 のときだけ投稿を読んで確かめる。400 は失敗として返すので、`RequestId` だけを変えて送り直した呼び出し側には「失敗」と伝わる (投稿は 1 件のまま。重なりはしない) |
 | 50 | `F50b`・`F50f` | `client-...` の ID で、DM の投稿もスペースの投稿も読める (200)。応答の `name` はサーバーの ID で、`clientAssignedMessageId` に `client-...` が入る。**無い ID を読むと 403 `PERMISSION_DENIED`** (`... or the resource doesn't exist.`) | 無い投稿は 404 でなく 403。コードは「読めなければ `Unknown`」なので、結果は同じ |
@@ -837,13 +837,13 @@ Claude Code が、キットの番号で 1 つずつ送ります (5 章の `Invok
 - 反映 (2026-12-18): コードは、投稿に `markupSyntax: MARKUP_SYNTAX_CHAT` を付け、400 で断られたときも投稿を読んで確かめるようにした (あれば `Sent`、無ければ `Failed`・`Rejected`)。モックは、重なりの 400・無い投稿の 403・書式の種類と Markdown の改行を実物に合わせた (`MockShapeTest`)。
   直した後に Live テストの Chat の 1 件をもう一度流して成功 (`RequestId` だけを変えた送り直しが `Sent` で同じ投稿を返すことも見る)。`.Test` は 151 件成功。
   直した後の投稿は、担当者の画面で、題とリンクが 2 行に分かれて見えた
-- 順 12 のうち、まだのもの: `F46b` (利用者 B)。キットのほかの Chat の要求のうち `F51`・`F52b` は、下の「Chat の残り」で送った
+- 順 12 のうち、まだのもの: `F46b` (利用者 B。→ 2026-12-21 に見た)。キットのほかの Chat の要求のうち `F51`・`F52b` は、下の「Chat の残り」で送った
 
 2026-12-18 (Chat の残りのうち、担当者の操作が要らないもの。投稿には `markupSyntax: MARKUP_SYNTAX_CHAT` を付けた = コネクターが送る形):
 
 | REQ-01 | キット | 結果 | 前提との違い |
 |---|---|---|---|
-| 51 | `F51c` | **本文 (`text`) は UTF-8 で 32,000 バイトまで通り、32,001 バイトで 400 `INVALID_ARGUMENT`** (`After markup processing, the total message size (text and cards) is too large.`)。半角だけの本文でも、日本語 (1 文字 3 バイト) の本文でも同じ境目 = 文字数でなくバイト数で数える | なし (コードは 32,000 バイトを超えたら送らない)。文言は「マークアップを処理した後の大きさ」と言っている。メンションつきの本文で境目がずれるかは見ていない |
+| 51 | `F51c` | **本文 (`text`) は UTF-8 で 32,000 バイトまで通り、32,001 バイトで 400 `INVALID_ARGUMENT`** (`After markup processing, the total message size (text and cards) is too large.`)。半角だけの本文でも、日本語 (1 文字 3 バイト) の本文でも同じ境目 = 文字数でなくバイト数で数える | なし (コードは 32,000 バイトを超えたら送らない)。文言は「マークアップを処理した後の大きさ」と言っている。メンションつきの本文で境目がずれるかは見ていない (→ 同じ日に見た: 境目は同じ。下の「Chat の残りの続き」) |
 | 52 | `F52b` | **存在しないスペースへの投稿は、404 でない。** 実在の ID の 1 文字を替えた ID (形は実物と同じ) は 403 `PERMISSION_DENIED` (`Permission denied to perform the requested action on the specified resource, or the resource doesn't exist.`)。キットの作り物の ID (`spaces/AAAAclbreq01absent`) と `spaces/clb-req01-absent` は 400 `INVALID_ARGUMENT` (`Missing or malformed space resource name in the request. ...`)。スペースを読む要求 (`GET v1/{space}`) と投稿を読む要求でも、同じ分かれ方 | 前提は「404 → `SpaceNotFound`」。実物では、形の合う無いスペースは `Forbidden` になる (無いスペースと、権限の無いスペースは見分けられない)。**形の合わない ID は 400 で、そのときのコードでは `Unknown` になった** (下。同じ日に直した) |
 | 51 | (キットに無い) | コネクターが送る形 (題 + 改行 + URL)。URL にクエリ (`?tab=detail&id=000031`) があるものと、`_`・`*`・`~`・かっこ・エンコードした日本語と空白を含むものを送った。どちらも 200 で、応答の `text` と `formattedText` は送ったまま。`annotations` は無い (リンクの範囲は応答から分からない)。**画面では、どちらも URL の全体が 1 つのリンクになった** (クエリの最後まで。URL の中の `_`・`*`・`~`・かっこは書式にならず、リンクも切れない) | なし (コードは `Uri.AbsoluteUri` を送るので、日本語・空白・`|`・`<`・`>` はエンコードされている) |
 | 51 | `F51a`・`F51b` | `<URL|文字>` の形 (コネクターは使っていない)。200。応答の `text` は見える文字だけになり、`formattedText` に送ったままの形が入る。画面では、`F51a` は「記録を開く」のリンクになる。`F51b` は、エンコードした URL の行は「エンコード」のリンクになり、`|`・`>`・空白をそのまま入れた行はリンクが崩れる (初めの `|` から初めの `>` までの「b」だけがリンクになり、残りは文字のまま出る) | コードはこの形を使っていない。使うときは URL をエンコードする |
@@ -853,7 +853,7 @@ Claude Code が、キットの番号で 1 つずつ送ります (5 章の `Invok
 - モックは、無いスペースに 404 を返していた。実物に合わせて、形の合う ID は 403、形の合わない ID は 400 にした (`MockShapeTest`)。大きすぎる本文の文言も実物のものにした。
   直した後、`.Test` は 155 件成功。Live テストに 1 件足して (`無いスペースへの投稿は断られてFailed`: 形の合わない ID は `Rejected`、テスト用のスペースの ID の 1 文字を替えた ID は `Forbidden`)、Chat の 2 件を実物で流して成功
 - 送った投稿は、DM に 6 件 (32,000 バイトの本文が 2 件・リンクの形が 4 件)。断られた要求は投稿になっていない。DM の投稿は合わせて 13 件、テスト用のスペースは 6 件 (直した後の Live テストで 1 件増えた)
-- まだのもの: `F48` (メールアドレスでの指定。担当者のメールアドレスを要求に入れるので、断ってから)・`F52a`・`F52c`・`F52d` (アプリのいないスペース・外したスペース・メンバーでない利用者。準備が要る)・`F52e`・`F53`・`F54` (`F52e` とメンションつきの本文の大きさは、下の「Chat の残りの続き」で送った)
+- まだのもの: `F48` (メールアドレスでの指定。担当者のメールアドレスを要求に入れるので、断ってから)・`F52a`・`F52c`・`F52d` (アプリのいないスペース・外したスペース・メンバーでない利用者。準備が要る)・`F52e`・`F53`・`F54` (`F52e` とメンションつきの本文の大きさは、下の「Chat の残りの続き」で送った。`F52d` は 2026-12-21 に送った)
 
 2026-12-18 (Chat の残りの続き。担当者の操作が要らないもの。相手はテスト用のスペース):
 
@@ -892,13 +892,13 @@ Claude Code が、キットの番号で 1 つずつ送ります (5 章の `Invok
   | DM への投稿 (コネクターが送る形)・その投稿を `client-...` の ID で読む | どちらも 200。応答の項目は、オンのときと同じ |
   | テスト用のスペースへの投稿 (メンションつき)・メンバーを読む | どちらも 200。`annotations` に `USER_MENTION` が入る |
 
-  前提との違いは無い (コードは、構成の設定を見ていない)。**既に開いてある DM・アプリが入っているスペースへは、インタラクティブ機能をオフにしても投稿できる。** オフのままで、新しい利用者がアプリを見つけて DM を開けるかは、見ていない (4 章の試行 1 では、検索の画面で見つからなかった)。
+  前提との違いは無い (コードは、構成の設定を見ていない)。**既に開いてある DM・アプリが入っているスペースへは、インタラクティブ機能をオフにしても投稿できる。** オフのままで、新しい利用者がアプリを見つけて DM を開けるかは、見ていない (4 章の試行 1 では、検索の画面で見つからなかった。→ 2026-12-21 に見た: 見つからない。「2 回目の実測」の 55)。
   時間がたってからも同じかは、見ていない。投稿は、表示の誤りで送り直した分を含めて、DM に 2 件・テスト用のスペースに 2 件
-- Chat の残りで、まだのもの: `F54` (429。わざと超えさせないので、出たときに控える)・スマートフォンで、ミュートしたとき・通知を止めたときの通知の出方 (ミュートしていないときの投稿は、担当者のスマートフォンの Gmail アプリで、どれも通知が出て投稿が見えた。担当者が見た。Chat アプリは入れていない)・表示名の長い利用者へのメンションつきの本文の大きさ
+- Chat の残りで、まだのもの: `F54` (429。わざと超えさせないので、出たときに控える)・スマートフォンで、ミュートしたとき・通知を止めたときの通知の出方 (→ ミュートしたときは 2026-12-21 に見た: 通知なし。残りは「通知を一時的にミュート」。ミュートしていないときの投稿は、担当者のスマートフォンの Gmail アプリで、どれも通知が出て投稿が見えた。担当者が見た。Chat アプリは入れていない)・表示名の長い利用者へのメンションつきの本文の大きさ
 - **`F48` の注 (初めに送ったアドレスの誤り)**: 担当者に断ってから送ったが、初めに送ったのは、担当者の会社のアカウントのアドレスではなく、PC の git の設定 (`user.email`) にあった担当者の別のドメインのアドレスだった (Claude Code が、確かめずに同じものとして使った。後で担当者に聞かれて気づいた)。
   担当者に断って、会社のアカウントのアドレスで送り直した (同じ日)。上の表の「組織の外のアドレス」が初めの分、「組織のアカウント」が送り直した分。
   メールアドレスは、リポジトリのファイルに書いていない。テスト用のスペースの投稿のうち 2 件に、アドレスが文字のまま見えている (メンバーは担当者だけ)
-- `F46b`・`F52d` (アプリを入れていない実在の利用者 = 利用者 B) は、保留にした (初めは「行わないことにした」と書いていたが、担当者のつもりは保留で、利用者 B を用意すれば行える。2026-12-21 に確かめた。片付けの後なので、行うには Chat の準備 (4 章: 鍵・テスト用のスペース) をやり直す。担当者の判断。利用者 B の ID を調べるには、B をスペースへ入れてもらう必要がある)。「確認できず」。居ない利用者の ID で 404 になることは確かめてある (4 章)
+- `F46b`・`F52d` (アプリを入れていない実在の利用者 = 利用者 B) は、保留にした (初めは「行わないことにした」と書いていたが、担当者のつもりは保留で、利用者 B を用意すれば行える。2026-12-21 に確かめた。片付けの後なので、行うには Chat の準備 (4 章: 鍵・テスト用のスペース) をやり直す。担当者の判断。利用者 B の ID を調べるには、B をスペースへ入れてもらう必要がある)。「確認できず」。居ない利用者の ID で 404 になることは確かめてある (4 章)。→ 2026-12-21 に利用者 B を用意して、どちらも実測した (「2 回目の実測」の 46・52)
 
 2026-12-18 (順 11。エラーの応答の形・認証の失敗の形。読むだけの要求と、トークンの口への要求。書き込みはしていない):
 
@@ -907,16 +907,16 @@ Claude Code が、キットの番号で 1 つずつ送ります (5 章の `Invok
 | 6 | `A06b` | 存在しないブックの ID は 404 `NOT_FOUND` (`Requested entity was not found.`。ID は文言に入らない) | なし (コードは `NotFound`) |
 | 6 | `A06a` | 共有していないサービス アカウントで読むと 403 `PERMISSION_DENIED` (`The caller does not have permission`)。共有していないブックを作るかわりに、Chat 用のサービス アカウントの鍵で Sheets のトークンを取って `ClbReq01` を読んだ | なし (コードは `Forbidden`)。存在しない ID (404) と、共有していない (403) は見分けられる |
 | 56 | `G56a`・`G56b` | 範囲の誤りも、存在しないタブも 400 `INVALID_ARGUMENT` (`Unable to parse range: 'タブ名'!A1`)。コードの読み出しの形 (グリッドの `ranges`) でも同じ。文言にタブの名前と範囲が入る (ブックの ID は入らない)。`error.details` は無い | なし (コードは `InvalidRequest`。コードはタブの今の名前を引いてから読むので、ふつうは起きない) |
-| 42 | (`E42a` の代わり) | 壊れたトークンは 401 `UNAUTHENTICATED` (`Request had invalid authentication credentials. ...`)。ヘッダーは `WWW-Authenticate: Bearer realm="https://accounts.google.com/", error="invalid_token"` | なし (コードは 401 で 1 回だけトークンを取り直す)。1 時間たって期限の切れたトークン (`E42a`) と、取り消したトークン (`E42b`) は見ていない |
+| 42 | (`E42a` の代わり) | 壊れたトークンは 401 `UNAUTHENTICATED` (`Request had invalid authentication credentials. ...`)。ヘッダーは `WWW-Authenticate: Bearer realm="https://accounts.google.com/", error="invalid_token"` | なし (コードは 401 で 1 回だけトークンを取り直す)。1 時間たって期限の切れたトークン (`E42a`) と、取り消したトークン (`E42b`) は見ていない (→ 片付けのときに見た。下の「片付けのときに見たこと」) |
 | - | (キットに無い) | `Authorization` のヘッダーなしは、401 でなく 403 `PERMISSION_DENIED` (`Permission denied on the service.`・`details` に `reason: ACCESS_DENIED`) | コードは必ずトークンを付けるので、起きない |
 | 35 | (`D35` の代わり) | 読むだけのトークンで書くと 403 `PERMISSION_DENIED` (`Request had insufficient authentication scopes.`・`details` に `reason: ACCESS_TOKEN_SCOPE_INSUFFICIENT` と `metadata.method`) | なし (モックも同じ文言)。コードは `AllowWrite=false` のとき書き込みを送らない |
 | 40 | `E40a`・`E40c` | トークンの応答は `access_token`・`expires_in: 3599`・`token_type: Bearer` の 3 つだけ (`kid` なしの JWT で通る)。`exp` が `iat` + 3601 秒でも通る | なし |
-| 41 | `E41f` と、`iat` をずらした JWT | `exp` が `iat` + 2 時間・`iat` が 10 分未来・`iat` が 2 時間過去は、どれも 400 `invalid_grant` (`Invalid JWT: Token must be a short-lived token (60 minutes) and in a reasonable timeframe. Check your iat and exp values in the JWT claim.`)。`iat` が 10 分過去は通る | なし。**サーバーの時計が進んでいると、トークンが取れない** (10 分の進みで失敗した。どこまで許されるかの境目は見ていない) |
+| 41 | `E41f` と、`iat` をずらした JWT | `exp` が `iat` + 2 時間・`iat` が 10 分未来・`iat` が 2 時間過去は、どれも 400 `invalid_grant` (`Invalid JWT: Token must be a short-lived token (60 minutes) and in a reasonable timeframe. Check your iat and exp values in the JWT claim.`)。`iat` が 10 分過去は通る | なし。**サーバーの時計が進んでいると、トークンが取れない** (10 分の進みで失敗した。どこまで許されるかの境目は見ていない。→ 2026-12-21 に見た: `iat` は 5 分先まで。「2 回目の実測」の 40) |
 | 41 | `E41a` | 別の鍵で署名した JWT は 400 `invalid_grant` (`Invalid JWT Signature.`) | なし (コードは `Authentication`) |
 | 41 | `E41b` | 居ないサービス アカウントの `iss` は 400 `invalid_grant` (`Invalid grant: account not found`) | なし |
 | 41 | `E41e` | **スコープの綴りを誤ると、エラーにならない。** 200 で `id_token` だけが返り、`access_token` は無い | 前提は「失敗の応答」。コードはスコープを自分で決めている (設定で変えられない) ので起きない。`access_token` の無い 200 は `Authentication` の例外にしていて、応答の本文は文言に入れない |
 
-- まだのもの: `E40b` (`kid` 付き)。`A06c` (ゴミ箱に入れたブック)・`E41c` (無効にしたサービス アカウント)・`E41d` (消した鍵)・`E42a`・`E42b` にあたることは、片付けのときに見た (下の「片付けのときに見たこと」。キットを通さずに、同じ形の要求を送った)
+- まだのもの: `E40b` (`kid` 付き。→ 2026-12-21 に見た: 付けても、合わない値でも通る)。`A06c` (ゴミ箱に入れたブック)・`E41c` (無効にしたサービス アカウント)・`E41d` (消した鍵)・`E42a`・`E42b` にあたることは、片付けのときに見た (下の「片付けのときに見たこと」。キットを通さずに、同じ形の要求を送った)
 - この実測のために、5 章のスクリプトに JWT の一部を変える口 (`New-GoogleAssertion` の `-Variant`)・トークンの口の応答を見る `Invoke-GoogleTokenRequest`・`Invoke-GoogleApi` の `-Variant` / `-Bearer` を足しました
 - **実測の途中で、`E41e` の応答の `id_token` が伏せられずに、Claude Code の画面に 1 回表示されました** (伏せる処理が `access_token` だけを見ていたため。すぐに `id_token` も伏せるように直した)。
   表示されたのは、宛先 (`aud`) が綴りを誤ったスコープの文字になっている ID トークンで、有効なのは 1 時間。サービス アカウントの鍵ではなく、Google の API を呼べるアクセス トークンでもありません。リポジトリと記録フォルダには書かれていません
@@ -926,7 +926,7 @@ Claude Code が、キットの番号で 1 つずつ送ります (5 章の `Invok
 | REQ-01 | キット | 結果 | 前提との違い |
 |---|---|---|---|
 | 62 | `H62a` の形 | エラーの種類: `="a"+1` は `VALUE`、`=NOSUCHFUNC()` は `NAME`、`=SQRT(-1)` は `NUM`、解析できない数式 (`=A1:A2 B1:B2`) は `ERROR` (表示 `#ERROR!`)、自分を指す数式は `REF` (`Circular dependency detected. ...`)。どれも `effectiveValue.errorValue` に `type` と `message`。`=IFERROR(1/0,"")` は `effectiveValue` が無い (空) | なし (コードは `errorValue` があれば、種類を問わず例外)。`LOADING` は見ていない |
-| 62 | (キットに無い) | **エラーの文字 (`#N/A`・`#VALUE!`・`#REF!`・`#NAME?`・`#NUM!`・`#NULL!`・`#ERROR!`・`#DIV/0!`) を `USER_ENTERED` で書式なしのセルに入れると、文字でなくエラーの値になる** (`userEnteredValue` も `effectiveValue` も `errorValue`。`type` だけで `message` は無い。`#NULL!` は `NULL_VALUE`)。`'#REF!` (先頭にアポストロフィ) と、`RAW` で入れたものは `stringValue` | 順 2 の記録「文字で入れた `#N/A` は `stringValue`」は、**貼り付けで入れたセル** (`Projects` の I7。書式なし) の結果。入れ方で変わる。画面で直に打ったときは見ていない。コードは `RAW` で書くので、コネクターが書いた `#N/A` は文字のまま |
+| 62 | (キットに無い) | **エラーの文字 (`#N/A`・`#VALUE!`・`#REF!`・`#NAME?`・`#NUM!`・`#NULL!`・`#ERROR!`・`#DIV/0!`) を `USER_ENTERED` で書式なしのセルに入れると、文字でなくエラーの値になる** (`userEnteredValue` も `effectiveValue` も `errorValue`。`type` だけで `message` は無い。`#NULL!` は `NULL_VALUE`)。`'#REF!` (先頭にアポストロフィ) と、`RAW` で入れたものは `stringValue` | 順 2 の記録「文字で入れた `#N/A` は `stringValue`」は、**貼り付けで入れたセル** (`Projects` の I7。書式なし) の結果。入れ方で変わる。画面で直に打ったときは見ていない (→ 同じ日に見た。下の「画面で直に打ったエラーの文字」)。コードは `RAW` で書くので、コネクターが書いた `#N/A` は文字のまま |
 | 13 | `B13c` | 配列数式 (`Projects` の L2 に `=ARRAYFORMULA(D2:D7*2)`): 起点の L2 だけ `userEnteredValue.formulaValue` があり、**流し込み先 (L3〜L7) は `userEnteredValue` が無く `effectiveValue` だけ** | 前提どおり (`formulaValue` があれば数式の列)。ただし、起点がデータの行に無い配列数式 (見出しの行に起点を置く書き方・ほかの列から横に流し込む書き方) の列は、数式の列と推定されていなかった (下の「見つかった問題」。直した) |
 | 14 | `B14a` | 書式を付けずに入れた `2026-12-14` は `numberValue: 46370`・`numberFormat.type: DATE` (`pattern: yyyy-mm-dd`)。`25%` は `0.25`・`PERCENT` (`0%`) | なし (日付は Date、`PERCENT` はほかの数値と同じ Number) |
 | 15 | `B15a` | ブックのタイムゾーンを `Asia/Tokyo` → `America/New_York` に変えても、入力した日付・日時の `numberValue` は変わらない。`=NOW()` は、ブックのタイムゾーンの壁時計の時刻に変わる (14 時間ずれた)。戻した | なし (壁時計の時刻) |
@@ -1044,7 +1044,7 @@ Claude Code が、キットの番号で 1 つずつ送ります (5 章の `Invok
 | REQ-01 | 操作 | 結果 | 前提との違い |
 |---|---|---|---|
 | 35 | (`D35a`〜`d`) 読むだけのスコープのトークンで、グリッド・`values:batchGetByDataFilter`・`developerMetadata:search`・`GET developerMetadata/{id}` | グリッドは 200。**ほかの 3 つは 403 `PERMISSION_DENIED`** (`Request had insufficient authentication scopes.`。`error.details` の `reason` は `ACCESS_TOKEN_SCOPE_INSUFFICIENT`、`metadata.method` に呼んだ口の名前)。読み書きのスコープでは、どれも 200 | コードはなし (この 3 つを送るのは `AllowWrite=true` のときだけ)。**モックは `values:batchGetByDataFilter` と目印の GET を読むだけのトークンで通していたので、403 に直した** (`MockShapeTest` に 1 件) |
-| 30 | 上の `values:batchGetByDataFilter` の応答の `range` | タブの名前が `R2` のとき `'R2'!A3:F3` (セルの番地に見える名前には引用符が付く) | なし (コードは応答の `range` を使わない) |
+| 68 | 上の `values:batchGetByDataFilter` の応答の `range` | タブの名前が `R2` のとき `'R2'!A3:F3` (セルの番地に見える名前には引用符が付く) | なし (コードは応答の `range` を使わない) |
 | 38 | 「閲覧者」で共有したサービス アカウント (読み書きのスコープ) で、コードが送る書き込みの 5 つの形 (`values:append`・`createDeveloperMetadata`・`values:batchUpdateByDataFilter`・`deleteDeveloperMetadata`・`deleteDimension`) | 読み出しは 200。書き込みはどれも 403 `PERMISSION_DENIED` (`The caller does not have permission`。共有していないブックと同じ文言)。何も書かれない。コネクター: 追加・更新・削除とも `Forbidden` (`Google Sheets: The caller does not have permission (HTTP 403, PERMISSION_DENIED).`) | なし |
 | 38 | (`D38a`) 「警告を表示」の保護を付けたセルに書く | 200 で書ける (API からは `warningOnly: true` と見える)。コネクターの更新も通る | なし |
 | 38 | (`D38b`) 編集できる人にサービス アカウントを入れた保護のセルに書く | 200 で書ける。コネクターの更新も通る | なし |
@@ -1066,13 +1066,13 @@ Claude Code が、キットの番号で 1 つずつ送ります (5 章の `Invok
 | 59 | この回に送った要求の応答の状態 (リダイレクトに従わない設定で数えた。トークンの口を除く 180 件ほど) | 3xx は 1 件も無い | なし |
 | 63 | コピーのブックに、`QUERY`・`FILTER`・配列リテラル (見出しのセルに `={"Lit";範囲}`)・`SORT`・`UNIQUE`・`SEQUENCE`・`MAP` (`LAMBDA`) の列を作る (`USER_ENTERED` で数式を置いた) | **どれも `ARRAYFORMULA` と同じ形**: 起点のセルだけに `formulaValue` があり、流し込み先は `effectiveValue` だけで `userEnteredValue` が無い。流し込み先に `RAW` の `""` を書くと、7 つとも起点が `#REF!` になる (`values:clear` で戻る)。`null` で足した行は壊さない | なし。コネクターの型の推定は、7 列とも読み取り専用にする。ほかの列の更新は通り、配列数式は壊れない。`Live/` の配列数式の表のテストを、このタブを相手に流して成功 |
 | 63 | ピボット テーブル (API の `updateCells` で作成) | 出力のセルは、見出しも含めて `effectiveValue` だけ (`userEnteredValue` が無い)。出力のセルに値を書くと、左上のセルが `#REF!` (`Array result was not expanded because it would overwrite data in  B2.`) になり、`values:clear` で戻る | なし。コネクター: キーを書かない表としては読める (全部の列が読み取り専用)。キーを書くと `NotSupported` (`the key column 'Name' of table 'T' has formulas. A key column must hold plain values.`) |
-| 63・62 | `IMPORTRANGE` (コピーのブックから REQ-01 用のブックを読む) | 許可の前: `#REF!` (`Please use a desktop web browser to connect this sheet.`)。担当者が画面で許可した後: 起点だけに `formulaValue`、流し込み先は `effectiveValue` だけ。範囲を書き換えた直後に続けて読む (3 回 × 2) と、読み出しが 1.7〜2.1 秒かかって結果が返り、**`LOADING` は 1 回も出なかった**。1 回だけ `#REF!` (`Result was not automatically expanded, please insert more rows (789).`) の後、次の読み出しでは展開されていた | なし (`LOADING` は起こせなかった)。見出しのセルがエラーのタブでは、コネクターは `InvalidRequest` (`has no header row (row 1)`) を出す (文言は実態とずれている。直していない) |
+| 63・62 | `IMPORTRANGE` (コピーのブックから REQ-01 用のブックを読む) | 許可の前: `#REF!` (`Please use a desktop web browser to connect this sheet.`)。担当者が画面で許可した後: 起点だけに `formulaValue`、流し込み先は `effectiveValue` だけ。範囲を書き換えた直後に続けて読む (3 回 × 2) と、読み出しが 1.7〜2.1 秒かかって結果が返り、**`LOADING` は 1 回も出なかった**。1 回だけ `#REF!` (`Result was not automatically expanded, please insert more rows (789).`) の後、次の読み出しでは展開されていた | なし (`LOADING` は起こせなかった)。見出しのセルがエラーのタブでは、コネクターは `InvalidRequest` (`has no header row (row 1)`) を出す (文言は実態とずれている。実測の時点では直していない。→ 同じ日に、見出しのセルを示す文言に直した。確かめたのはモックだけ) |
 | 10 | 画面で、書式が自動のセルに 16 桁・17 桁・18 桁の整数と `0.1234567890123456789` を打つ | 整数は 3 つとも `stringValue` (文字として入る)。小数は `numberValue: 0.123456789012345` (15 桁) | なし。画面で入れた数値が 15 桁を超えることは無い (19 桁が文字になるのは前に見た) |
 | 11 | 画面で、半角の空白 3 つだけを打つ | `stringValue: "   "`。コネクターは空白のまま返す (空にしない) | なし |
 | 14 | 画面で、表示形式を「指数」にする | `numberFormat.type` は `SCIENTIFIC` (`pattern` は `0.00E+00`)、値は `numberValue` | なし (コードは日付・日時のほかの数値を Number にする) |
 | 15 | 画面で `2026/12/14 9:30:15.123` を打つ・日時の書式の列をコネクターで読む | `numberValue: 46370.396008368058` (表示は秒まで)。コネクターは `09:30:15.123` (ミリ秒まで)、`23:59:59.999` も同じ。`Kind` は `Unspecified` | なし |
 | 34 | (`D34a` の画面の側) 目印の付いた行を、担当者が画面で見る | 目印を見る・消す手段は、画面に無い | なし (公開資料の読みどおり)。別のプロジェクトのサービス アカウントからは見ていない |
-| 44 | (`E44a`) 検証用のプロジェクトで Sheets API を無効にして、読み出し・書き込み・トークンの取得 | **無効にした直後から 403 `PERMISSION_DENIED`** (読みも書きも)。`error.details` の `reason` は **`SERVICE_DISABLED`** (`domain` は `googleapis.com`。`metadata` に `consumer`・`activationUrl`・`serviceTitle`・`service` など)。文言は「Google Sheets API has not been used in project (番号) before or it is disabled. Enable it by visiting (コンソールの URL) then retry. …」で、**プロジェクトの番号と URL が入る**。トークンは取れる。Chat API は 200 のまま。有効に戻すと、すぐ 200 | 7 章の「403 になる見込み」のとおり。コネクターは `Forbidden` で、Google の文言がそのまま出る (500 字に収まる。プロジェクトの番号を含む)。**コードは直していない** (番号を文言に出してよいかは未定) |
+| 44 | (`E44a`) 検証用のプロジェクトで Sheets API を無効にして、読み出し・書き込み・トークンの取得 | **無効にした直後から 403 `PERMISSION_DENIED`** (読みも書きも)。`error.details` の `reason` は **`SERVICE_DISABLED`** (`domain` は `googleapis.com`。`metadata` に `consumer`・`activationUrl`・`serviceTitle`・`service` など)。文言は「Google Sheets API has not been used in project (番号) before or it is disabled. Enable it by visiting (コンソールの URL) then retry. …」で、**プロジェクトの番号と URL が入る**。トークンは取れる。Chat API は 200 のまま。有効に戻すと、すぐ 200 | 実測の前の見込み (403) のとおり。コネクターは `Forbidden` で、Google の文言がそのまま出る (500 字に収まる。プロジェクトの番号を含む)。**コードは直していない** (番号を文言に出してよいかは未定) |
 | 45 | 共有ドライブに作ったブックを、ファイルの共有でサービス アカウントに「編集者」で共有する (担当者)。コネクターで表の定義・読み出し・追加・更新・削除 | 共有できた。どれも通り、マイドライブのブックと同じに動く (目印も残らない)。共有していないサービス アカウントは 403。新しく作ったブックの `timeZone` は `Etc/GMT` だった | なし。サービス アカウントを共有ドライブのメンバーにする形は見ていない |
 | 6・56 | コネクターを通した例外の文言 (存在しないブック・共有していないブック・無いタブの ID) | `NotFound` (`Google Sheets: Requested entity was not found. (HTTP 404, NOT_FOUND).`)・`Forbidden` (`Google Sheets: The caller does not have permission (HTTP 403, PERMISSION_DENIED).`)・`NotFound` (`the spreadsheet has no tab with the sheet id 999999 (table 'T'). Check Sheets of the connection string (the gid in the URL of the tab).`) | なし (文言にブックの ID・ホスト名は入らない) |
 | (Live) | `Live/` の Sheets の 3 件と、配列数式の表の 1 件 (相手は上の `Arr2`)、Chat の 2 件 | 6 件とも成功。応答を gzip で受け取る直し (`5d51cea` の `IsTransport` の直しも) の後では、初めて実物で流した | なし |
