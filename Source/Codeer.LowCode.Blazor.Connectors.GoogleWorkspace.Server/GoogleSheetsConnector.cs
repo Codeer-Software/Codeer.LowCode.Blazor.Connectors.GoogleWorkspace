@@ -11,7 +11,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
     /// Sheets API には行を絞る条件が無いので、読み出しはタブを丸ごと読み、条件・並び・ページ・件数・結合・集計をメモリで処理する。
     /// ホストは DbAccessor (Codeer.LowCode.Blazor.DbAccess) の Connectors に渡す: <c>new DbAccessor(dataSources) { Connectors = connections.Select(e => new GoogleSheetsConnector(e, metadataFile)).ToArray() }</c>。
     /// 書き込みは接続文字列の AllowWrite=true のときだけ。トランザクションに入らない (1 件ごとに確定し、ロールバックで戻らない)。
-    /// 行は行番号で書くので、読んでから書くまでの間にほかの人が行を並べ替え・挿入・削除すると別の行に書くことがある (書く直前にキーを読み直して狭めているが、なくせない)。
+    /// 更新は、行に一時の目印 (Developer Metadata) を付けて、目印で指して書く (確かめた後にほかの人が行を並べ替え・挿入・削除しても、別の行に書かない)。
+    /// 削除だけは行番号でしか指せないので、目印の位置を読んでから消すまでの間に行が動くと別の行を消すことがある (消した後に目印の残りで気づき、WriteResultUnknown で伝える)。
     /// </summary>
     public class GoogleSheetsConnector : IDataSourceConnector
     {

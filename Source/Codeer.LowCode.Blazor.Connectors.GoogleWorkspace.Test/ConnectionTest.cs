@@ -250,6 +250,76 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             await app.StopAsync();
         }
 
+        //既定の送信 (SocketsHttpHandler) に、gzip と名乗る展開できない本文を返すループバックのサーバー。トークンの口だけは正しく返す
+        static async Task<(WebApplication App, string Url, System.Collections.Concurrent.ConcurrentQueue<string> Paths)> StartBrokenGzipServerAsync()
+        {
+            var builder = WebApplication.CreateSlimBuilder();
+            builder.WebHost.UseUrls("http://127.0.0.1:0");
+            builder.Logging.ClearProviders();
+            var app = builder.Build();
+            var paths = new System.Collections.Concurrent.ConcurrentQueue<string>();
+            app.Run(async context =>
+            {
+                paths.Enqueue(context.Request.Path);
+                context.Response.ContentType = "application/json; charset=UTF-8";
+                if (context.Request.Path == "/token")
+                {
+                    await context.Response.Body.WriteAsync(Encoding.UTF8.GetBytes("{\"access_token\":\"fake-token\",\"expires_in\":3599,\"token_type\":\"Bearer\"}"));
+                    return;
+                }
+                context.Response.Headers.ContentEncoding = "gzip";
+                await context.Response.Body.WriteAsync(Encoding.UTF8.GetBytes("this is not a gzip stream, but the header says it is"));
+            });
+            await app.StartAsync();
+            return (app, app.Urls.Single().TrimEnd('/'), paths);
+        }
+
+        GoogleSheetsConnection CreateForLoopback(string url, bool allowWrite)
+        {
+            var connectionString = TestKeys.ConnectionString(
+                ("Provider", "GoogleSheets"), ("SpreadsheetId", "sheet-1"), ("Sheets", "Projects:101:ProjectId"),
+                ("ServiceAccountEmail", TestKeys.Email), ("PrivateKey", TestKeys.PrivateKeyEscaped), ("AllowWrite", allowWrite ? "true" : "false"),
+                ("ApiUrl", url + "/"), ("TokenUrl", url + "/token"));
+            return new GoogleSheetsConnection(GoogleSheetsConnectionSettings.FromDataSource(new DataSource { Name = "GS", ConnectionString = connectionString })!, null)
+            {
+                Delay = e =>
+                {
+                    _delays.Add(e);
+                    return Task.CompletedTask;
+                },
+            };
+        }
+
+        [Test]
+        public async Task 展開できないgzipの応答は読み出しなら送り直してから失敗にする()
+        {
+            //展開の失敗は InvalidDataException (HttpRequestException でも IOException でもない)。通信の失敗と同じに扱う
+            var (app, url, paths) = await StartBrokenGzipServerAsync();
+            await using var _ = app;
+
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => CreateForLoopback(url, false).GetSheetsAsync())!;
+
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.ServiceUnavailable));
+            Assert.That(paths.Count(p => p != "/token"), Is.EqualTo(4));
+            AssertNoSecret(e);
+            await app.StopAsync();
+        }
+
+        [Test]
+        public async Task 展開できないgzipの応答は書き込みなら結果不明で送り直さない()
+        {
+            //応答が返っているので、Google は要求を受け取っている。書けたかどうかは分からない
+            var (app, url, paths) = await StartBrokenGzipServerAsync();
+            await using var _ = app;
+
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => CreateForLoopback(url, true).DeleteRowAsync(101, 2))!;
+
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.WriteResultUnknown));
+            Assert.That(paths.Count(p => p != "/token"), Is.EqualTo(1));
+            AssertNoSecret(e);
+            await app.StopAsync();
+        }
+
         [Test]
         public void リダイレクトには従わない()
         {

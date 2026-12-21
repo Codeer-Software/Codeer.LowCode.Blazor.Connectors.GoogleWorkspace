@@ -153,9 +153,10 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         static bool IsNotSent(Exception e)
             => e is HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError or HttpRequestError.ConnectionError or HttpRequestError.SecureConnectionError or HttpRequestError.ProxyTunnelError };
 
-        //通信の失敗・タイムアウト (呼び出し側が取り消したものは含めない)
+        //通信の失敗・タイムアウト (呼び出し側が取り消したものは含めない)。
+        //InvalidDataException は、gzip の応答を展開できなかったとき (本文が途中で切れた・壊れた)。応答は返り始めているので、つながる前の失敗 (IsNotSent) にはならない
         static bool IsTransport(Exception e, CancellationToken cancellationToken)
-            => e is HttpRequestException || e is IOException || (e is TaskCanceledException && !cancellationToken.IsCancellationRequested);
+            => e is HttpRequestException || e is IOException || e is InvalidDataException || (e is TaskCanceledException && !cancellationToken.IsCancellationRequested);
 
         /// <summary>
         /// Google の API に送る。url は API の URL からの相対パス (クエリを含めてよい)。

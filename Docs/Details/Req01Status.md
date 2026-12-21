@@ -115,13 +115,21 @@ REQ-01 は、コードが置いた前提の一覧です。前提のほかに、�
 
 ## レビューで見つけた、コードとモックの気になる所
 
-直してはいません (2026-12-21)。直すかどうかを決めたら、[TODO.md](../TODO.md) の 1 から消してください。
+2026-12-21 に直した所と、直していない所です。直した後、`.Test` は 173 件成功 (SeleniumTest・DesignerTest・Live は流していない)。
 
-- **壊れた gzip の応答**: 展開の失敗 (`InvalidDataException`) は、`GoogleClient` の通信の失敗の判定 (`IsTransport`: `HttpRequestException`・`IOException`・時間切れ) に入っていない。
-  書き込みの応答で起きると、「結果不明」(`WriteResultUnknown`) にならず、素の例外が出る見込み (コードの読みだけで、実行して確かめていない)
-- **見出しのセルが数式の列は、列の全体が読み取り専用になる**: 見出しだけ `="名前"` のような数式で、データは手入力、という列にも書けなくなる (安全側。直すなら、流し込み先かどうかをデータの行で見分ける)
-- **Chat のテストの抜け**: 投稿が 409 のときの経路・`findDirectMessage` が 400 のとき・400 の後の確かめが 404 のとき・`SpaceNotFound`。どれも `GoogleChatNotifierTest` に無い
-- **古いコメント**: `GoogleSheetsConnector` のクラスの説明が「行は行番号で書く」のまま (いまは目印で指して書く)。`MockShapeTest` の型の推定の `fields` のコメント・`MockGoogleWorkspace` と `MockShapeTest` の冒頭の「エラーとトークンの口は実物で確かめていない」
-- **モックと実物の違いで、[GoogleWorkspaceMock.md](../GoogleWorkspaceMock.md) の「実物との違い」に足したもの**: トークンの口 (`exp - iat` が 3601 秒・未来の `iat`・居ないサービス アカウントの文言)、`findDirectMessage` の 400 と `users/メールアドレス` の 403、アプリのいないスペースの 403 の文言、`error.details`。
-  エラーとトークンの口の実測 (順 11) の形は、`MockShapeTest` に入っていない
+直した所:
+
+- **展開できない gzip の応答**: 展開の失敗 (`InvalidDataException`) が、`GoogleClient` の通信の失敗の判定 (`IsTransport`) に入っておらず、素の例外が出ていた (ループバックのサーバーで再現した)。
+  判定に足して、読み出しはやり直してから `ServiceUnavailable`、書き込みは送り直さずに `WriteResultUnknown` にした (`ConnectionTest` に 2 件)
+- **Chat のテストの抜け**: 投稿が 409 のとき (投稿があれば `Sent`・読めなければ `Unknown`)・投稿が 404 のとき (`SpaceNotFound`)・`findDirectMessage` が 400 のとき (`Rejected`)・400 の後の確かめが 404 のとき (`Rejected`) を `GoogleChatNotifierTest` に足した (5 件。コードは直さずに通った)
+- **エラーとトークンの口の実測 (順 11) の形**: モックが実物と同じ所 (トークンの応答・別の鍵の署名・存在しないブック・範囲の誤りと無いタブ・壊れたトークン・読むだけのトークンでの書き込み) を `MockShapeTest` に足した (4 件)
+- **古いコメント**: `GoogleSheetsConnector` のクラスの説明 (「行は行番号で書く」→ 目印で指して書く)・`MockShapeTest` の型の推定の `fields` のコメント・`MockGoogleWorkspace` と `MockShapeTest` の冒頭
+
+直していない所:
+
+- **見出しのセルが数式の列は、列の全体が読み取り専用になる**: 見出しだけ `="名前"` のような数式で、データは手入力、という列にも書けない。わざと緩めていない:
+  流し込み先に入力が無いことを実物で見たのは `ARRAYFORMULA` だけで、データの行で見分けて書けるようにすると、見ていない形 (`QUERY`・`IMPORTRANGE` など) の配列数式を壊すおそれがある。
+  緩めるなら、ほかの形の流し込み先を実物で見てから ([GoogleSheets.md](../GoogleSheets.md) の「制限」に書いてある)
+- **モックと実物の違い** ([GoogleWorkspaceMock.md](../GoogleWorkspaceMock.md) の「実物との違い」に書いてある): トークンの口 (`exp - iat` が 3601 秒・未来の `iat`・居ないサービス アカウントの文言)、`findDirectMessage` の 400 と `users/メールアドレス` の 403、アプリのいないスペースの 403 の文言、`error.details`。
+  境目の値を実物で見ていない (期限は 3601 秒が通り 2 時間が通らない、まで) ので、モックを合わせていない。コネクターの動きには効かない
 - **モックの Markdown の扱い**: 「行末の空白 2 つ + 改行」で、モックは空白 2 つを消す。実測の記録は「改行が残る」だけで、空白が消えるかの根拠は無い

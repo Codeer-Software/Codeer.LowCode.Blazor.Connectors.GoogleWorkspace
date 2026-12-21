@@ -236,7 +236,9 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             var types = new SheetsColumnType?[headers.Count];
             var mixed = new bool[headers.Count];
             var readOnly = new bool[headers.Count];
-            //見出しが数式の列 (見出しの行に起点を置いた配列数式 ={"見出し";ARRAYFORMULA(...)} など) は、データの行が無くても読み取り専用
+            //見出しが数式の列 (見出しの行に起点を置いた配列数式 ={"見出し";ARRAYFORMULA(...)} など) は、データの行が無くても読み取り専用。
+            //見出しだけが数式 (="名前") で下の行は手入力、という列も読み取り専用になる。わざと緩めていない: 流し込み先に入力が無いことを実物で見たのは
+            //ARRAYFORMULA だけで (QUERY・IMPORTRANGE などは見ていない)、データの行で見分けて書けるようにすると、見ていない形の配列数式を壊すおそれがある
             for (var c = 0; c < headers.Count; c++) readOnly[c] = HasFormula(headerCells[c]);
             var count = 0;
             for (var r = 1; r < rows.Count; r++)

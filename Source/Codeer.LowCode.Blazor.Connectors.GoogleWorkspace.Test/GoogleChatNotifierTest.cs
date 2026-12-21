@@ -261,6 +261,81 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         [Test]
+        public async Task 投稿が400で断られて確かめの要求が404でもFailed()
+        {
+            //実物は、無い投稿を読むと 403 を返す (実測)。404 が返る形になっても、同じ「投稿は無い」として扱う
+            _h.Mock.AddFault(new MockFault { Method = "POST", PathContains = "/messages", Status = 400 });
+            _h.Mock.AddFault(new MockFault { Method = "GET", PathContains = "/messages/client-", Status = 404 });
+
+            var result = await _notifier.SendAsync(Notification(new ChatDirect(User1)));
+
+            Assert.That(result.Status, Is.EqualTo(GoogleChatNotificationStatus.Failed));
+            Assert.That(result.ReasonCode, Is.EqualTo(GoogleChatReasonCodes.Rejected));
+            Assert.That(result.Retryable, Is.False);
+            Assert.That(_h.Mock.Messages, Is.Empty);
+        }
+
+        [Test]
+        public async Task 投稿が409なら投稿を確かめてSent()
+        {
+            //実物は、同じ messageId の重なりに 409 でなく 400 を返す (実測)。409 が返る形 (公開資料の読み) も、投稿を読んで確かめる
+            var first = await _notifier.SendAsync(Notification(new ChatDirect(User1)));
+            _h.Mock.AddFault(new MockFault { Method = "POST", PathContains = "/messages", Status = 409 });
+
+            var result = await _notifier.SendAsync(Notification(new ChatDirect(User1), requestId: Guid.NewGuid()));
+
+            Assert.That(result.Status, Is.EqualTo(GoogleChatNotificationStatus.Sent));
+            Assert.That(result.MessageName, Is.EqualTo(first.MessageName));
+            Assert.That(ChatRequests.Last().Path, Is.EqualTo("/v1/spaces/mock-dm-0001/messages/client-mention-0001"));
+            Assert.That(_h.Mock.Messages, Has.Count.EqualTo(1));
+        }
+
+        [Test]
+        public async Task 投稿が409で投稿を読めなければUnknown()
+        {
+            //409 は「同じ ID の投稿がある」のはずなので、読めない (無い投稿は 403) ときは Failed にせず、確かめられなかったとして返す
+            _h.Mock.AddFault(new MockFault { Method = "POST", PathContains = "/messages", Status = 409 });
+
+            var result = await _notifier.SendAsync(Notification(new ChatDirect(User1)));
+
+            Assert.That(result.Status, Is.EqualTo(GoogleChatNotificationStatus.Unknown));
+            Assert.That(result.ReasonCode, Is.EqualTo(GoogleChatReasonCodes.NotConfirmed));
+            Assert.That(result.Retryable, Is.True);
+            Assert.That(ChatRequests.Count(e => e.Method == "POST"), Is.EqualTo(1));
+            Assert.That(_h.Mock.Messages, Is.Empty);
+        }
+
+        [Test]
+        public async Task 投稿が404ならスペースが無いとしてFailed()
+        {
+            //実物の無いスペースは 403 (実測)。404 が返る形 (公開資料の読み) のときの理由は SpaceNotFound。投稿は読まない
+            _h.Mock.AddFault(new MockFault { Method = "POST", PathContains = "/messages", Status = 404 });
+
+            var result = await _notifier.SendAsync(Notification(new ChatSpace(Team)));
+
+            Assert.That(result.Status, Is.EqualTo(GoogleChatNotificationStatus.Failed));
+            Assert.That(result.ReasonCode, Is.EqualTo(GoogleChatReasonCodes.SpaceNotFound));
+            Assert.That(result.Retryable, Is.False);
+            Assert.That(ChatRequests.Count(e => e.Method == "GET"), Is.EqualTo(0));
+            Assert.That(_h.Mock.Messages, Is.Empty);
+        }
+
+        [Test]
+        public async Task DMを引く要求が400で断られたら送らずにFailed()
+        {
+            //実物は、居ない利用者の ID の値によっては、404 でなく 400 を返す (実測)。DM が無いとは言えないので、理由は Rejected
+            _h.Mock.AddFault(new MockFault { Method = "GET", PathContains = "findDirectMessage", Status = 400 });
+
+            var result = await _notifier.SendAsync(Notification(new ChatDirect(User1)));
+
+            Assert.That(result.Status, Is.EqualTo(GoogleChatNotificationStatus.Failed));
+            Assert.That(result.ReasonCode, Is.EqualTo(GoogleChatReasonCodes.Rejected));
+            Assert.That(result.Retryable, Is.False);
+            Assert.That(ChatRequests.Where(e => e.Method == "POST"), Is.Empty);
+            Assert.That(_h.Mock.Messages, Is.Empty);
+        }
+
+        [Test]
         public async Task 形の合わないスペースのIDは確かめの要求も断られてFailed()
         {
             //設定の書き誤り。実物は投稿も投稿の読み出しも 400 で断る (実測。モックも同じ)。断られた宛先に投稿はできていないので、Unknown にしない

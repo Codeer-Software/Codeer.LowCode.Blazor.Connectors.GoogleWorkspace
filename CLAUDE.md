@@ -76,12 +76,12 @@ dotnet build-server shutdown
   (`"C:/Program Files/Microsoft Visual Studio/<版>/<エディション>/MSBuild/Current/Bin/MSBuild.exe" <csproj> -restore -m:1 -v:m -p:UseSharedCompilation=false -nodeReuse:false`)
 - dotnet CLI は `MSBUILDDISABLENODEREUSE=1` と `-m:1`。終わったら `dotnet build-server shutdown`
 - ソース (`.cs`・`.csproj`・`.md`・`.json`) は CRLF・UTF-8
-- `.Test` は 162 件・2 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
+- `.Test` は 173 件・2 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
   - `SettingsTest`: 接続文字列の読み取りと誤り・鍵が文言に出ないこと
-  - `ConnectionTest`: 偽物の HTTP (`FakeHandler`) で、JWT の形と署名・トークンの持ち回り・401 / 429 / 5xx・書き込みを送り直さないこと・リダイレクト。既定の送信が応答を gzip で求めて展開すること (ループバックのサーバー)
+  - `ConnectionTest`: 偽物の HTTP (`FakeHandler`) で、JWT の形と署名・トークンの持ち回り・401 / 429 / 5xx・書き込みを送り直さないこと・リダイレクト。既定の送信が応答を gzip で求めて展開すること・展開できない gzip の応答を通信の失敗として扱うこと (ループバックのサーバー)
   - `DefinitionTest`: 型の推定・見出しの誤り・メタ情報のファイル (書き出し・KeepType・読めないファイル)
   - `ReadTest` / `WriteTest`: モック + 本物のコネクター + 本体の `ModuleDataIO` (`MockHarness`)。データはモックの `mock-data.json` (テストごとに作り直す)
-  - `MockShapeTest`: モックの応答の形が、実物で見た形 (`Docs/TestEnvironment.md` の 6 章) と同じこと。コネクターを通さずにモックへ要求を渡して JSON を見る。実測した範囲だけ
+  - `MockShapeTest`: モックの応答の形が、実物で見た形 (`Docs/TestEnvironment.md` の 6 章) と同じこと。コネクターを通さずにモックへ要求を渡して JSON を見る。実測した範囲だけ (エラーとトークンの口は、モックが実物と同じ所だけ)
   - `GoogleChatNotifierTest`: モックの Chat API
   - `Live/`: 実物の Google (環境変数 `ConnectionStrings__GoogleSheetsLive`、書き込みは `GoogleWorkspaceTest__AllowWrite=1`、Chat は `GoogleWorkspaceTest__ChatKeyFile`・`ChatSpace`・`AllowSend=1`、配列数式の列がある表は `ConnectionStrings__GoogleSheetsLiveArray`)。足す行のキーは `clb-live-` で始め、最後に消す
 - SeleniumTest (13 件・50 秒ほど。Chrome が要る): `MSBUILDDISABLENODEREUSE=1 dotnet build Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest -m:1` → `dotnet test ... --no-build`。
@@ -144,7 +144,8 @@ dotnet build-server shutdown
 - トークン: JWT (iss・scope・aud = トークンの URL・iat・exp = 1 時間) を jwt-bearer で送る。期限の 5 分前まで持ち回る。スコープは Sheets が `spreadsheets.readonly` (AllowWrite=false) / `spreadsheets`、Chat が `chat.bot`
 - 401 は 1 回だけトークンを取り直す。読み出しは 429・500 / 502 / 503 / 504・通信の失敗をやり直す (4 回まで。`Retry-After` が 60 秒を超えたら待たない)。書き込みは 429 だけ
 - 書き込みの 5xx・3xx と、つながった後の通信の失敗は `WriteResultUnknown` (送り直さない)。つながる前の失敗 (名前解決・接続・TLS) は `ServiceUnavailable`
-- 応答は gzip で受け取る (既定の送信 `GoogleClient.CreateDefaultHandler` の `AutomaticDecompression`。タブを丸ごと読むグリッドの応答が大きいため)
+- 応答は gzip で受け取る (既定の送信 `GoogleClient.CreateDefaultHandler` の `AutomaticDecompression`。タブを丸ごと読むグリッドの応答が大きいため)。
+  展開できない応答 (`InvalidDataException`) は、通信の失敗と同じに扱う (読み出しはやり直し、書き込みは `WriteResultUnknown`)
 - リダイレクトに従わない。Cookie を使わない。本文の無い POST を作らない (`{}` を付ける)
 - エラーの文言は Google の `error.message` (500 字まで)・HTTP の状態・`error.status`。秘密・ホスト名を入れない
 
@@ -296,16 +297,16 @@ Live テストを流し直すには、サービス アカウントを有効に�
 ### モックと偽物の HTTP で確かめたこと
 
 - 接続文字列の読み取りと誤り、鍵 (PEM・JSON の鍵) と文言に鍵が出ないこと
-- JWT の形と署名 (テストで作った鍵の公開鍵で検証)、トークンの持ち回りと期限前の取り直し、401 の取り直し、429 の `Retry-After`、読み出しの 5xx・通信の失敗のやり直し、書き込みの 5xx・応答なしを送り直さないこと、リダイレクトに従わないこと
+- JWT の形と署名 (テストで作った鍵の公開鍵で検証)、トークンの持ち回りと期限前の取り直し、401 の取り直し、429 の `Retry-After`、読み出しの 5xx・通信の失敗のやり直し、書き込みの 5xx・応答なしを送り直さないこと、リダイレクトに従わないこと、展開できない gzip の応答 (読み出しは 4 回送って `ServiceUnavailable`、書き込みは 1 回で `WriteResultUnknown`)
 - 型の推定 (数値・日付・日時・真偽・混在・空・書式だけのセルが続くタブ)・見出しの誤り・キーの列の誤り・メタ情報のファイル (書き出し・KeepType・読めないファイル・表が無い)
 - 本体の `ModuleDataIO` を通して: 一覧 (先頭ゼロ・0 円・日本語・日付)、条件 (一致・大小・部分一致・空・and / or・否定)、並び・2 ページ目・総件数、Id での 1 件、リンクの結合とリンク越しの条件・並び、一覧の項目での条件 (exists)、集計 (合計 23,000・U01 かつ進行中 2 件・軸)
 - 追加 (RAW・INSERT_ROWS・シリアル値・途中に空の行があるタブ)・GUID の採番・キーの重なり・更新 (書く列だけ・書式が残る)・削除・タブの ID が 0 のタブ・AllowWrite=false・キーの無い表・数式の列・行のずれの検出・倍精度で表せない数
 - 配列数式: 流し込み先の列と見出しのセルが数式の列を読み取り専用と推定すること・その列がある表に行を足しても配列数式が壊れないこと (モックは、流し込み先に値や `""` を書くと起点を `#REF!` にする)・値の無い列に `""` を送らないこと
 - キーの重複 / 空・見出しの変更・MaxRows 超え・セルのエラー・型に合わない値の例外、タブの名前を変えても読めること、途中の空行
-- Chat: DM・DM なし・スペース (許可 / 不許可)・宛先 / リンク / 題 / messageId の誤り・大きすぎる本文・429・応答なしからの確かめ (Sent / Unknown)・送り直しで重ならないこと・書式の指定・400 で断られたときの確かめ (Sent / Failed / Unknown)・無いスペース (Forbidden)・形の合わないスペースの ID (Rejected)
+- Chat: DM・DM なし・スペース (許可 / 不許可)・宛先 / リンク / 題 / messageId の誤り・大きすぎる本文・429・応答なしからの確かめ (Sent / Unknown)・送り直しで重ならないこと・書式の指定・400 で断られたときの確かめ (Sent / Failed / Unknown)・無いスペース (Forbidden)・形の合わないスペースの ID (Rejected)・投稿が 409 のときの確かめ (Sent / Unknown)・投稿が 404 (SpaceNotFound)・DM を引く要求が 400 (Rejected)
 - 行の目印: 目印を付ける前・確かめた後の行の挿入・並べ替え・削除 (モックの目印は行と一緒に動く。実物でも同じだった)。削除の後の目印の残りで別の行を消したことに気づくこと
 - セルのエラー (`errorValue`) とエラーの文字を入力したセルの区別
-- モックの応答の形が実測と同じこと (`MockShapeTest`)
+- モックの応答の形が実測と同じこと (`MockShapeTest`。トークンの応答・別の鍵の署名・存在しないブック・範囲の誤りと無いタブ・壊れたトークン・読むだけのトークンでの書き込みも)
 - Designer: Example のデザイナで、メタ情報が無いときの案内・あるときは案内なし・接続文字列の誤り (開ける・案内・更新のエラー)・メニューの更新がモック相手に成功すること (DesignerTest)
 - Example: モックにつないで、一覧 (先頭ゼロ・0 円・日本語)・検索・並び・詳細・追加 / 更新 / 削除がモックに反映されること・AllowWrite=false・5xx の文言・キーの重なりの文言・行のずれの文言 (SeleniumTest)。起動のスクリプト (`-Mock`) で一覧と集計を画面で
 
@@ -330,7 +331,8 @@ Live テストを流し直すには、サービス アカウントを有効に�
 - Example の残り: デザイナの手順 (メニューのメタ情報の更新・デプロイ) と `start-example.ps1` を実物で通すこと、本番の設定での文言、保存の途中で画面から行を動かしたときの動き
 - 会社の組織の設定と違う組織 (組織の外との共有を止めている・鍵の作成を止めている) での動き
 - 本体の新しい版 (1.4 系) での動き (参照は 1.3.76)・NuGet パッケージとして別のホストに入れたときの動き (Example はプロジェクト参照。相手はモックで足りる。管理者の権限は要らない見込み)
-- 実測の根拠が弱い所 (生の記録は消してある・コピーのブックの項目は画面でなく API で用意したタブ・同時の追加は 2 つずつ 10 回) と、レビューで見つけたコードの気になる所 (壊れた gzip の応答が「結果不明」にならない見込み・見出しが数式の列は列の全体が読み取り専用・Chat のテストの抜け) は `Docs/Details/Req01Status.md`。直していない
+- 実測の根拠が弱い所 (生の記録は消してある・コピーのブックの項目は画面でなく API で用意したタブ・同時の追加は 2 つずつ 10 回) と、モックと実物の違いの残りは `Docs/Details/Req01Status.md`。レビューで見つけたコードの気になる所は 2026-12-21 に直した (展開できない gzip の応答の分類・Chat のテストの抜け・古いコメント・エラーとトークンの口の形の `MockShapeTest`)。
+  見出しのセルが数式の列を列ごと読み取り専用にする動きは、わざと変えていない (流し込み先に入力が無いことを見たのは `ARRAYFORMULA` だけなので、緩めると見ていない形の配列数式を壊すおそれがある)
 
 ### 未実装
 

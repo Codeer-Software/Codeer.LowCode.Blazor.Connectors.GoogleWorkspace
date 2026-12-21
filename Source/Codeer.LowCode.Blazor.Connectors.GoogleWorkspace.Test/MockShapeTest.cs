@@ -1,4 +1,5 @@
 using GoogleWorkspace.Mock;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -9,7 +10,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
     /// <summary>
     /// モックの応答の形が、実物の Google で見た形 (2026-12-17・18 の実測。Docs/TestEnvironment.md の 6 章「実測の結果」) と同じこと。
     /// コネクターを通さずに、モックに要求を直接渡して応答の JSON を見る (モックが実物から離れたら、ここで気づく)。
-    /// ID・値は作り物。実測した範囲だけを確かめる (エラーの応答の形は、ここに書いたもの以外は実物で見ていないので入れない)。
+    /// ID・値は作り物。実測した範囲だけを確かめる。エラーとトークンの口は、モックが実物と同じ所だけを入れてある
+    /// (違うと分かっている所は Docs/GoogleWorkspaceMock.md の「実物との違い」。429・5xx は実物で見ていないので入れない)。
     /// </summary>
     public class MockShapeTest
     {
@@ -198,7 +200,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         [Test]
         public void グリッドに書式を求めると書式だけのセルと行も返る()
         {
-            //REQ-01 の 61 (H61b・H61c)。型の推定 (メタ情報の更新) が送る fields
+            //REQ-01 の 61 (H61b・H61c) で送った fields。型の推定 (メタ情報の更新) がいま送るのは userEnteredValue の全体 (配列数式の流し込み先を見分けるため)
             var rows = Grid("'Zero'!1:1000", "values(effectiveValue,effectiveFormat/numberFormat/type,userEnteredValue/formulaValue)")["data"]![0]!["rowData"]!.AsArray();
 
             Assert.That(rows, Has.Count.EqualTo(7));
@@ -457,6 +459,100 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             var chat = Post("spaces/shape-team", "題 *a* [b](https://example.com/c)\nhttps://example.com/a", "r4", null, "MARKUP_SYNTAX_CHAT")!;
             Assert.That(chat["markupSyntax"]!.GetValue<string>(), Is.EqualTo("MARKUP_SYNTAX_CHAT"));
             Assert.That(chat["text"]!.GetValue<string>(), Is.EqualTo("題 *a* [b](https://example.com/c)\nhttps://example.com/a"));
+        }
+
+        // ---------------------------------------------------------------- エラーとトークンの口 (2026-12-18 の実測。Docs/TestEnvironment.md の 6 章の順 11)
+
+        const string ShapeAccount = "shape@mock-project.iam.gserviceaccount.com";
+
+        //トークンの口に JWT を送る (署名は作り物。鍵を登録していないモックは署名を見ない)
+        JsonNode? RequestToken(string scope, string iss = ShapeAccount)
+        {
+            static string Part(string json) => Convert.ToBase64String(Encoding.UTF8.GetBytes(json)).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+            var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var jwt = Part("{\"alg\":\"RS256\",\"typ\":\"JWT\"}") + "." +
+                Part("{\"iss\":\"" + iss + "\",\"scope\":\"" + scope + "\",\"aud\":\"http://localhost/token\",\"iat\":" + now + ",\"exp\":" + (now + 3600) + "}") + ".c2ln";
+            var form = "grant_type=" + Uri.EscapeDataString("urn:ietf:params:oauth:grant-type:jwt-bearer") + "&assertion=" + jwt;
+            var (response, _) = _mock.Handle("POST", "/token", "/token", new(), new(), form, null);
+            _status = response.Status;
+            return response.Body;
+        }
+
+        JsonNode? SendAs(string authorization, string method, string rawPath, JsonNode? body = null, params (string Key, string Value)[] query)
+        {
+            var (response, _) = _mock.Handle(method, rawPath, Uri.UnescapeDataString(rawPath), query.ToDictionary(e => e.Key, e => e.Value),
+                query.Where(e => e.Key == "ranges").Select(e => e.Value).ToList(), body?.ToJsonString() ?? string.Empty, authorization);
+            _status = response.Status;
+            return response.Body;
+        }
+
+        //API のエラーは error.code・error.message・error.status の形 (ここで見る 4 つの応答に error.details は無いか、あってもコードは使わない)
+        void AssertError(JsonNode? body, int status, string statusName, string message)
+        {
+            Assert.That(_status, Is.EqualTo(status));
+            var error = body!["error"]!.AsObject();
+            Assert.That(error["code"]!.GetValue<int>(), Is.EqualTo(status));
+            Assert.That(error["status"]!.GetValue<string>(), Is.EqualTo(statusName));
+            Assert.That(error["message"]!.GetValue<string>(), Does.StartWith(message));
+        }
+
+        [Test]
+        public void トークンの応答は3つの項目だけで期限は3599秒()
+        {
+            //REQ-01 の 40 (E40a)。kid の無い JWT で通る
+            var body = RequestToken(MockGoogleWorkspace.ReadOnlyScope)!.AsObject();
+
+            Assert.That(_status, Is.EqualTo(200));
+            Assert.That(body.Select(e => e.Key), Is.EquivalentTo(new[] { "access_token", "expires_in", "token_type" }));
+            Assert.That(body["expires_in"]!.GetValue<int>(), Is.EqualTo(3599));
+            Assert.That(body["token_type"]!.GetValue<string>(), Is.EqualTo("Bearer"));
+        }
+
+        [Test]
+        public void 別の鍵で署名したJWTは400のinvalid_grantでerrorは文字()
+        {
+            //REQ-01 の 41 (E41a)。トークンの口の失敗は API のエラーと形が違う: error は文字で、文言は error_description
+            using var key = RSA.Create(2048);
+            _mock.ServiceAccountKeys[ShapeAccount] = key;
+
+            var body = RequestToken(MockGoogleWorkspace.ReadOnlyScope)!.AsObject();
+
+            Assert.That(_status, Is.EqualTo(400));
+            Assert.That(body["error"]!.GetValue<string>(), Is.EqualTo("invalid_grant"));
+            Assert.That(body["error_description"]!.GetValue<string>(), Is.EqualTo("Invalid JWT Signature."));
+        }
+
+        [Test]
+        public void 存在しないブックは404で範囲の誤りと無いタブは400()
+        {
+            //REQ-01 の 6 (A06b)。ID は文言に入らない
+            var missing = Send("GET", "/v4/spreadsheets/no-such-book");
+            AssertError(missing, 404, "NOT_FOUND", "Requested entity was not found.");
+            Assert.That(Text(missing), Does.Not.Contain("no-such-book"));
+
+            //REQ-01 の 56 (G56a・G56b)。コードの読み出しの形 (グリッドの ranges) でも同じ。文言にタブの名前と範囲が入る (ブックの ID は入らない)
+            var noTab = Send("GET", Root, null, ("ranges", "'NoSuchTab'!1:10"), ("fields", "sheets(data(rowData(values(effectiveValue))))"));
+            AssertError(noTab, 400, "INVALID_ARGUMENT", "Unable to parse range: 'NoSuchTab'!1:10");
+            Assert.That(Text(noTab), Does.Not.Contain(Book));
+            var badRange = Send("GET", Root, null, ("ranges", "'Zero'!A1:"), ("fields", "sheets(data(rowData(values(effectiveValue))))"));
+            AssertError(badRange, 400, "INVALID_ARGUMENT", "Unable to parse range: 'Zero'!A1:");
+        }
+
+        [Test]
+        public void 壊れたトークンは401で読むだけのトークンでの書き込みは403()
+        {
+            //REQ-01 の 42。コードは 401 で 1 回だけトークンを取り直す
+            AssertError(SendAs("Bearer broken-token", "GET", Root), 401, "UNAUTHENTICATED", "Request had invalid authentication credentials.");
+
+            //REQ-01 の 35 (D35 の代わり)。読むだけのスコープで書くと 403 (読み出しは通る)
+            var readOnly = "Bearer " + RequestToken(MockGoogleWorkspace.ReadOnlyScope)!["access_token"]!.GetValue<string>();
+            SendAs(readOnly, "GET", Root);
+            Assert.That(_status, Is.EqualTo(200));
+            var write = SendAs(readOnly, "POST", Root + "/values/" + Uri.EscapeDataString("'Add'!A1:F1") + ":append",
+                new JsonObject { ["range"] = "'Add'!A1:F1", ["majorDimension"] = "ROWS", ["values"] = new JsonArray(JsonNode.Parse("[\"x\"]")) },
+                ("valueInputOption", "RAW"), ("insertDataOption", "INSERT_ROWS"));
+            AssertError(write, 403, "PERMISSION_DENIED", "Request had insufficient authentication scopes.");
+            Assert.That(Keys(9), Is.EqualTo(new object?[] { "Key", "a1", "a2" }));
         }
     }
 }

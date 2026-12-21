@@ -18,7 +18,7 @@ Elaphos (Codeer.LowCode.Blazor) を Google Workspace につなぐコネクター
 | Server (コネクター・Chat の通知) | 実装済み。ビルドの警告 0 |
 | Designer (メニュー・デザインチェック・AI 用の仕様) | 実装済み。Example のデザイナに組み込んで、DesignerTest で動かしている |
 | モック (`GoogleWorkspace.Mock`) | 実装済み。単独でも動く |
-| テスト (`.Test`) | 162 件、全部通る (2 秒ほど)。モック + 本物のコネクター + 本体の `ModuleDataIO` と、偽物の HTTP、モックの応答の形 (`MockShapeTest`)。ほかに Live テスト 6 件 (環境変数が無ければ Ignore) |
+| テスト (`.Test`) | 173 件、全部通る (2 秒ほど)。モック + 本物のコネクター + 本体の `ModuleDataIO` と、偽物の HTTP、モックの応答の形 (`MockShapeTest`)。ほかに Live テスト 6 件 (環境変数が無ければ Ignore) |
 | Example (`Source/Example`) | Web アプリ + デザイナ + サンプルのデザイン。モックにつないで画面で動かした (`Docs/Example.md`) |
 | SeleniumTest | 13 件 (50 秒ほど)。Example のサーバーとモックをテストの中で起動する。モックを実物に合わせた後と、配列数式の列の直し・gzip の直しの後 (2026-12-18) も、全部通る。キーの重なりの文言のテストを 1 件足した (2026-12-18) |
 | DesignerTest | 5 件 (30 秒ほど)。Example のデザイナを起動し、モック相手のメタ情報の更新まで。同じく、モックを直した後も全部通る |
