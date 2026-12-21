@@ -167,6 +167,14 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         internal static decimal ToSerial(DateTime value)
             => (decimal)(DateTime.SpecifyKind(value, DateTimeKind.Unspecified) - SerialEpoch).Ticks / TimeSpan.TicksPerDay;
 
+        /// <summary>グリッドのセルがエラー (effectiveValue.errorValue) なら、画面に出るエラーの文字。エラーでなければ null。</summary>
+        internal static string? ErrorTextOf(JsonElement cell)
+        {
+            if (cell.ValueKind != JsonValueKind.Object || !cell.TryGetProperty("effectiveValue", out var value) || value.ValueKind != JsonValueKind.Object) return null;
+            if (!value.TryGetProperty("errorValue", out var error)) return null;
+            return ErrorText(error.ValueKind == JsonValueKind.Object && error.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null);
+        }
+
         /// <summary>
         /// グリッドのセル (spreadsheets.get の CellData) → 列の型の .NET の値。effectiveValue が無い・"" は null。
         /// エラーのセル (effectiveValue.errorValue) は、どの行のどの列かを示して GoogleWorkspaceException。エラーの文字と同じ文字を入力したセルは文字のまま。
@@ -174,10 +182,9 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         internal static object? FromCell(string table, SheetsColumnDefinition column, int rowNumber, JsonElement cell)
         {
             if (cell.ValueKind != JsonValueKind.Object || !cell.TryGetProperty("effectiveValue", out var value) || value.ValueKind != JsonValueKind.Object) return null;
-            if (value.TryGetProperty("errorValue", out var error))
+            if (ErrorTextOf(cell) is { } errorText)
             {
-                var type = error.ValueKind == JsonValueKind.Object && error.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
-                throw new GoogleWorkspaceException($"Google Sheets: the cell of row {Row(rowNumber)}, column '{column.Name}' of table '{table}' is an error ({ErrorText(type)}). Fix the cell in the spreadsheet.",
+                throw new GoogleWorkspaceException($"Google Sheets: the cell of row {Row(rowNumber)}, column '{column.Name}' of table '{table}' is an error ({errorText}). Fix the cell in the spreadsheet.",
                     GoogleWorkspaceErrorKind.InvalidRequest);
             }
             foreach (var name in new[] { "numberValue", "stringValue", "boolValue" })

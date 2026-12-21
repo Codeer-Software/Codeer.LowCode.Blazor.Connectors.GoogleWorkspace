@@ -28,7 +28,7 @@ NuGet パッケージ `Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server` 
   - `Docs/04-GoogleWorkspace-ResearchRequest.md`: 追加調査の依頼書 (73 項目。番号は 1〜73。実装で置いた前提を実物で確かめる。文中の REQ-01)。**このファイルは書き換えない**。
     外部の回答を待たずに、自分たち (担当者 + Claude Code) が実物の Google で確かめている。環境の作り方・実測の順・結果は `Docs/TestEnvironment.md`、
     公開資料による回答は `Docs/05-GoogleWorkspace-REQ-01.md`、実測で送る要求は検証キット `Docs/GoogleWorkspace-REQ-01.http` (キットのファイルも書き換えない。実物の ID はリポジトリの外に置く)。
-    項目ごとに、実測したか・何が残っているか・進めるときの準備と、実測で出た「決めていないこと」は `Docs/Details/Req01Status.md` (2026-12-21 のレビューと 2 回目の実測。実測を足したら、そこの行も直す)。
+    項目ごとに、実測したか・何が残っているか・進めるときの準備と、実測で出た「決めたこと」「決めていないこと」は `Docs/Details/Req01Status.md` (2026-12-21 のレビューと 2 回目の実測。実測を足したら、そこの行も直す)。
     前提と違う所が見つかったら、**コード (`.Server`)・モック (`GoogleWorkspace.Mock`)・文書 (`Docs/GoogleSheets.md`・`GoogleWorkspaceMock.md`・このファイル) の 3 か所で** 直す
     (モックだけ・コードだけを直すと、テストが実物と違う前提のまま通り続ける)。モックを実物に合わせたら、その形を `.Test` の `MockShapeTest` に足す
 
@@ -76,10 +76,10 @@ dotnet build-server shutdown
   (`"C:/Program Files/Microsoft Visual Studio/<版>/<エディション>/MSBuild/Current/Bin/MSBuild.exe" <csproj> -restore -m:1 -v:m -p:UseSharedCompilation=false -nodeReuse:false`)
 - dotnet CLI は `MSBUILDDISABLENODEREUSE=1` と `-m:1`。終わったら `dotnet build-server shutdown`
 - ソース (`.cs`・`.csproj`・`.md`・`.json`) は CRLF・UTF-8
-- `.Test` は 174 件・2 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
+- `.Test` は 178 件・2 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
   - `SettingsTest`: 接続文字列の読み取りと誤り・鍵が文言に出ないこと
   - `ConnectionTest`: 偽物の HTTP (`FakeHandler`) で、JWT の形と署名・トークンの持ち回り・401 / 429 / 5xx・書き込みを送り直さないこと・リダイレクト。既定の送信が応答を gzip で求めて展開すること・展開できない gzip の応答を通信の失敗として扱うこと (ループバックのサーバー)
-  - `DefinitionTest`: 型の推定・見出しの誤り・メタ情報のファイル (書き出し・KeepType・読めないファイル)
+  - `DefinitionTest`: 型の推定・見出しの誤り (見出しのセルがエラーのときは、そのセルを示す)・メタ情報のファイル (書き出し・KeepType・読めないファイル)
   - `ReadTest` / `WriteTest`: モック + 本物のコネクター + 本体の `ModuleDataIO` (`MockHarness`)。データはモックの `mock-data.json` (テストごとに作り直す)
   - `MockShapeTest`: モックの応答の形が、実物で見た形 (`Docs/TestEnvironment.md` の 6 章) と同じこと。コネクターを通さずにモックへ要求を渡して JSON を見る。実測した範囲だけ (エラーとトークンの口は、モックが実物と同じ所だけ)
   - `GoogleChatNotifierTest`: モックの Chat API
@@ -106,7 +106,7 @@ dotnet build-server shutdown
 ### 表と列
 
 - タブは sheetId で選び、読むたびに今のタイトルを引いて A1 記法にする (`'` は重ねて引用符で囲む)
-- 列は見出しの行。見出しの検査は `SheetsTableDefinition.GetHeaderProblem`
+- 列は見出しの行。見出しの検査は `SheetsTableDefinition.GetHeaderProblem`。見出しのセルがエラー (許可の前の `IMPORTRANGE` など) なら、そのセルの列とエラーの文字を示して例外 (型の推定と読み出しの両方。見出しより右のセルは見ない)
 - 型はメタ情報の更新のときに推定する (`GoogleSheetsConnection.InferColumnsAsync`。グリッド (`ReadGridAsync`) の `effectiveValue`・`numberFormat.type`・`userEnteredValue`)。DATE → Date、DATE_TIME → DateTime、ほかの数値 → Number、真偽 → Bool、混在・空 → String。
   数式の列は ReadOnly。配列数式が値を流し込んでいる列 (値があるのに `userEnteredValue` が無いセルのある列) と、見出しのセルが数式の列も ReadOnly (流し込み先には `formulaValue` が無い。書くと配列数式が壊れる)
 - `DbColumnDefinition`: `RawDbTypeName` は `sheets_text`・`sheets_number`・`sheets_date`・`sheets_datetime`・`sheets_bool`・`sheets_row`。どの列も IsNullable。`IsUtcInstant` は立てない
@@ -223,7 +223,7 @@ dotnet build-server shutdown
 
 ### 実物の Google で確かめたこと (2026-12-17・18・21。会社の Google Workspace の組織の設定での結果)
 
-**検証の環境は片付けてある** (2026-12-18・21。21 日に環境を戻して 2 回目の実測を行い、同じ日に同じ形へ片付け直した。`Docs/TestEnvironment.md` の 8 章「片付けた結果」): 鍵 (コンソールの一覧と手元のファイル) と実測の生の記録は消した。プロジェクト・サービス アカウント (Sheets 用は無効)・Live 用のブックは残してある。検証のためにもらった特権管理者の権限は、まだ返していない (2026-12-21。残りの実測のために持ち続ける理由は無い)。
+**検証の環境は片付けてある** (2026-12-18・21。21 日に環境を戻して 2 回目の実測を行い、同じ日に同じ形へ片付け直した。`Docs/TestEnvironment.md` の 8 章「片付けた結果」): 鍵 (コンソールの一覧と手元のファイル) と実測の生の記録は消した。プロジェクト・サービス アカウント (Sheets 用は無効)・Live 用のブックは残してある。検証のためにもらった特権管理者の権限は、まだ返していない (2026-12-21。返すのはリリースの後、と担当者が決めた。リリースの前に前任者のレビューがあるため)。
 Live テストを流し直すには、サービス アカウントを有効に戻して鍵を作り直す (Chat は、アプリの入れ直しとスペースの作り直しも要る)。
 
 相手は検証用のブックと、利用者 1 人・テスト用のスペースだけ。項目ごとの結果と送った要求は `Docs/TestEnvironment.md` の 6 章「実測の結果」(REQ-01 の番号つき)。
@@ -317,7 +317,7 @@ Live テストを流し直すには、サービス アカウントを有効に�
 
 - 接続文字列の読み取りと誤り、鍵 (PEM・JSON の鍵) と文言に鍵が出ないこと
 - JWT の形と署名 (テストで作った鍵の公開鍵で検証)、トークンの持ち回りと期限前の取り直し、401 の取り直し、429 の `Retry-After`、読み出しの 5xx・通信の失敗のやり直し、書き込みの 5xx・応答なしを送り直さないこと、リダイレクトに従わないこと、展開できない gzip の応答 (読み出しは 4 回送って `ServiceUnavailable`、書き込みは 1 回で `WriteResultUnknown`)
-- 型の推定 (数値・日付・日時・真偽・混在・空・書式だけのセルが続くタブ)・見出しの誤り・キーの列の誤り・メタ情報のファイル (書き出し・KeepType・読めないファイル・表が無い)
+- 型の推定 (数値・日付・日時・真偽・混在・空・書式だけのセルが続くタブ)・見出しの誤り・見出しのセルがエラーのときの文言 (2026-12-21 に直した。実物では流していない)・キーの列の誤り・メタ情報のファイル (書き出し・KeepType・読めないファイル・表が無い)
 - 本体の `ModuleDataIO` を通して: 一覧 (先頭ゼロ・0 円・日本語・日付)、条件 (一致・大小・部分一致・空・and / or・否定)、並び・2 ページ目・総件数、Id での 1 件、リンクの結合とリンク越しの条件・並び、一覧の項目での条件 (exists)、集計 (合計 23,000・U01 かつ進行中 2 件・軸)
 - 追加 (RAW・INSERT_ROWS・シリアル値・途中に空の行があるタブ)・GUID の採番・キーの重なり・更新 (書く列だけ・書式が残る)・削除・タブの ID が 0 のタブ・AllowWrite=false・キーの無い表・数式の列・行のずれの検出・倍精度で表せない数
 - 配列数式: 流し込み先の列と見出しのセルが数式の列を読み取り専用と推定すること・その列がある表に行を足しても配列数式が壊れないこと (モックは、流し込み先に値や `""` を書くと起点を `#REF!` にする)・値の無い列に `""` を送らないこと
@@ -348,7 +348,7 @@ Live テストを流し直すには、サービス アカウントを有効に�
 - 本体の新しい版 (1.4 系) での動き (参照は 1.3.76)・NuGet パッケージとして別のホストに入れたときの動き (Example はプロジェクト参照。相手はモックで足りる。管理者の権限は要らない見込み)
 - 実測の根拠が弱い所 (1 回目の生の記録は消してある・コピーのブックの項目は画面でなく API で用意したタブ・同時の追加は 2 つずつ 10 回) と、モックと実物の違いの残りは `Docs/Details/Req01Status.md`。
 - **実測で分かったが、コードを直すかを決めていない所** (`Docs/Details/Req01Status.md` の「2 回目の実測で出た、決めていないこと」): 保護の 400 を `Forbidden` にするか・列を保護したタブへの追加を `OVERWRITE` で送るか・
-  Sheets API が無効のときの文言 (プロジェクトの番号が入る)・目印がいっぱいのときの文言・見出しのセルがエラーのときの文言・見出しのセルが数式の列を列ごと読み取り専用にする動き (わざと変えていない。2 回目の実測で、`ARRAYFORMULA` のほかの 8 つの形でも流し込み先に入力が無いことを見た)
+  Sheets API が無効のときの文言 (プロジェクトの番号が入る)・目印がいっぱいのときの文言・見出しのセルが数式の列を列ごと読み取り専用にする動き (わざと変えていない。2 回目の実測で、`ARRAYFORMULA` のほかの 8 つの形でも流し込み先に入力が無いことを見た)
 
 ### 未実装
 

@@ -220,6 +220,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             var headerCells = rows.Count == 0 ? new List<JsonElement>() : Cells(rows[0]);
             var headers = headerCells.Select(cell => Effective(cell) is { } e ? HeaderText(e) : string.Empty).ToList();
             while (headers.Count != 0 && headers[^1].Length == 0) headers.RemoveAt(headers.Count - 1);
+            ThrowIfHeaderError(table, headerCells, headers.Count == 0 ? headerCells.Count : headers.Count);
             if (headers.Count == 0) throw HeaderMissing(table);
             var seen = new HashSet<string>(StringComparer.Ordinal);
             for (var c = 0; c < headers.Count; c++)
@@ -292,6 +293,18 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             if (value.TryGetProperty("boolValue", out var b) && b.ValueKind is JsonValueKind.True or JsonValueKind.False) return b.GetBoolean() ? "TRUE" : "FALSE";
             //エラーのセルは使えない見出し (空と同じ)
             return string.Empty;
+        }
+
+        //見出しのセルがエラー (許可の前の IMPORTRANGE・壊れた配列数式など) なら、「見出しが無い」「メタ情報と違う」でなく、そのセルを示して断る。
+        //見るのは、見出しとして使う列まで (その右のセルは、読み出しでも見ない)
+        void ThrowIfHeaderError(string table, List<JsonElement> headerCells, int count)
+        {
+            for (var c = 0; c < headerCells.Count && c < count; c++)
+            {
+                if (SheetsValues.ErrorTextOf(headerCells[c]) is { } errorText)
+                    throw new GoogleWorkspaceException($"{Owner}: the header cell of column {SheetsTableDefinition.ColumnLetter(c)} (row {Settings.HeaderRow.ToString(CultureInfo.InvariantCulture)}) of table '{table}' is an error ({errorText}). " +
+                        "Fix the cell in the spreadsheet.", GoogleWorkspaceErrorKind.InvalidRequest);
+            }
         }
 
         GoogleWorkspaceException HeaderMissing(string table)
@@ -382,8 +395,9 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
 
             //見出しがメタ情報のとおりか
             var columns = definition.SheetColumns.ToList();
-            var header = rows.Count == 0 ? new List<string>()
-                : Cells(rows[0]).Select(cell => cell.ValueKind == JsonValueKind.Object && cell.TryGetProperty("effectiveValue", out var e) && e.ValueKind == JsonValueKind.Object ? HeaderText(e) : string.Empty).ToList();
+            var headerCells = rows.Count == 0 ? new List<JsonElement>() : Cells(rows[0]);
+            ThrowIfHeaderError(definition.Name, headerCells, columns.Count);
+            var header = headerCells.Select(cell => cell.ValueKind == JsonValueKind.Object && cell.TryGetProperty("effectiveValue", out var e) && e.ValueKind == JsonValueKind.Object ? HeaderText(e) : string.Empty).ToList();
             while (header.Count != 0 && header[^1].Length == 0) header.RemoveAt(header.Count - 1);
             if (!header.SequenceEqual(columns.Select(e => e.Name), StringComparer.Ordinal))
                 throw new GoogleWorkspaceException($"{Owner}: the header row of the tab of table '{definition.Name}' is different from the Google Sheets metadata " +

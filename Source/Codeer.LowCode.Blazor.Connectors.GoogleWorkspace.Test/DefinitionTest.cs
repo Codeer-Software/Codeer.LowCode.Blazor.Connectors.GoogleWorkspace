@@ -123,6 +123,40 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         [Test]
+        public void 見出しのセルがエラーならそのセルを示す()
+        {
+            //実物: 許可の前の IMPORTRANGE を見出しの行に置いたタブ (2026-12-21 の実測。直す前は「no header row」)
+            _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(1, 2, MockHarness.Cell(new JsonObject { ["error"] = "#REF!", ["formula"] = "=IMPORTRANGE(\"x\",\"A1\")" })));
+
+            var e = FindException(Assert.CatchAsync(() => _h.Connector.GetTableDefinitionAsync("Projects")))!;
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.InvalidRequest));
+            Assert.That(e.Message, Does.Contain("header cell of column C (row 1)").And.Contain("#REF!").And.Not.Contain("no header row"));
+        }
+
+        [Test]
+        public void 見出しが先頭のエラーのセルだけでも見出しが無いとは言わない()
+        {
+            _h.EditSheet(MockHarness.ProjectsSheet, s =>
+            {
+                s.SetCell(1, 0, MockHarness.Cell(new JsonObject { ["error"] = "#REF!", ["formula"] = "=IMPORTRANGE(\"x\",\"A1\")" }));
+                for (var c = 1; c < 8; c++) s.SetCell(1, c, null);
+            });
+
+            var e = FindException(Assert.CatchAsync(() => _h.Connector.GetTableDefinitionAsync("Projects")))!;
+            Assert.That(e.Message, Does.Contain("header cell of column A (row 1)").And.Contain("#REF!").And.Not.Contain("no header row"));
+        }
+
+        [Test]
+        public async Task 見出しより右のエラーのセルは見ない()
+        {
+            var before = await _h.Connector.GetTableDefinitionAsync("Projects");
+            _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(1, before!.Columns.Count + 1, MockHarness.Cell(new JsonObject { ["error"] = "#N/A", ["formula"] = "=NA()" })));
+
+            var after = await _h.Connector.GetTableDefinitionAsync("Projects");
+            Assert.That(after!.Columns.Select(e => e.Name), Is.EqualTo(before.Columns.Select(e => e.Name)));
+        }
+
+        [Test]
         public void キーの列が見出しに無ければエラー()
         {
             var (connector, _) = _h.CreateIO(MockHarness.ConnectionString(sheets: "Projects:101:Code"));
@@ -245,6 +279,17 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
 
             var e = FindException(Assert.CatchAsync(() => MockHarness.ListAsync(io, "Project", null)))!;
             Assert.That(e.Message, Does.Contain("Update the Google Sheets metadata"));
+        }
+
+        [Test]
+        public async Task 読み出しで見出しのセルがエラーならメタ情報の更新でなくセルを示す()
+        {
+            await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project);
+            var (_, io) = _h.CreateIO(MockHarness.ConnectionString(), GoogleSheetsMetadataFile.FromProject(_project));
+            _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(1, 2, MockHarness.Cell(new JsonObject { ["error"] = "#REF!", ["formula"] = "=A1:A2" })));
+
+            var e = FindException(Assert.CatchAsync(() => MockHarness.ListAsync(io, "Project", null)))!;
+            Assert.That(e.Message, Does.Contain("header cell of column C (row 1)").And.Contain("#REF!").And.Not.Contain("Update the Google Sheets metadata"));
         }
     }
 }
