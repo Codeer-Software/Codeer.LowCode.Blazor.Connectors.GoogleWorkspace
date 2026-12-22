@@ -88,7 +88,9 @@ dotnet build-server shutdown
   - `GoogleChatNotifierTest`: モックの Chat API
   - `GoogleChatMentionNotifierTest`: メンションの届け方 (`.Extras`)。モックの Chat API と、結果の写し方だけを見る偽物の `IGoogleChatNotifier`
   - `Live/`: 実物の Google (環境変数 `ConnectionStrings__GoogleSheetsLive`、書き込みは `GoogleWorkspaceTest__AllowWrite=1`、Chat は `GoogleWorkspaceTest__ChatKeyFile`・`ChatSpace`・`AllowSend=1`、配列数式の列がある表は `ConnectionStrings__GoogleSheetsLiveArray`)。足す行のキーは `clb-live-` で始め、最後に消す
-- SeleniumTest (17 件・1 分半ほど。Chrome が要る): `MSBUILDDISABLENODEREUSE=1 dotnet build Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest -m:1` → `dotnet test ... --no-build`。
+- SeleniumTest (17 件・1 分半ほど。Chrome が要る): `MSBUILDDISABLENODEREUSE=1 dotnet build Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest -m:1` → **`dotnet build Example/LowCodeApp.Server -m:1 --no-incremental`** → `dotnet test ... --no-build`。
+  **流す前に、いつも Example のサーバーを差分なしでビルドし直す** (テストのプロジェクトのビルドの後に。テストのプロジェクトのビルドが Example を差分ビルドすると、クライアントの出力が食い違って画面が動かない。
+  2026-12-22 に、これを飛ばして 2 回失敗した: Example のサーバーのコードを直した後と、テストのコードを直した後)
   Example のサーバー (`LowCodeApp.Server` のビルド出力) を別プロセスで起動し、DB と App.zip は一時フォルダに作る。モックは同じテストのプロセスの中 (Kestrel)
   - ログインしてから最初の画面が 10 秒以内に出なければ、テストを 1 つも走らせずに全体を失敗にする (`WebDriverManager.WaitClientStarted`。ふつうは 2 秒ほど。2026-12-22 に足した)。
     「The client (Blazor WebAssembly) did not start within 10 seconds after login.」と出たら、Example のクライアント (Blazor WebAssembly) のビルド出力の食い違い (`_framework` のファイルが 404)。`dotnet build Example/LowCodeApp.Server -m:1 --no-incremental` で作り直してから流す
