@@ -1,6 +1,6 @@
 # Codeer.LowCode.Blazor.Connectors.GoogleWorkspace
 
-Elaphos (Codeer.LowCode.Blazor) を Google Workspace につなぐコネクターです。2 つの機能を持ちます (片方だけでも使えます)。
+[Elaphos](https://github.com/Codeer-Software/Codeer.LowCode.Blazor.Manual) (NuGet: `Codeer.LowCode.Blazor`) を Google Workspace につなぐコネクターです。2 つの機能を持ちます (片方だけでも使えます)。
 
 - **Google スプレッドシート**: モジュールを Google スプレッドシートのタブ (シート) に結び付けます。DB のテーブルのモジュールと同じ作りで、一覧・検索・集計・リンク・追加・更新・削除ができます
 - **Google Chat の通知**: Google Chat の利用者 1 人の DM か、許可したスペースに、定型文とアプリへのリンクを投稿する部品です (`GoogleChatNotifier`)
@@ -28,7 +28,15 @@ Elaphos (Codeer.LowCode.Blazor) を Google Workspace につなぐコネクター
 
 (NuGet にはまだ公開していません。)
 
+前提: 本体 `Codeer.LowCode.Blazor` 1.4.1 以上。パッケージは .NET 8 向けです (`.Extras` は `Codeer.LowCode.Blazor.Extras.Server` 0.42.0 以上)。
+
 ### Google スプレッドシート
+
+先に、Google の側で 3 つ用意します (詳しくは [Docs/GoogleSheets.md](Docs/GoogleSheets.md) の「準備」):
+
+1. Google Cloud のプロジェクトで Google Sheets API を有効にする
+2. サービスアカウントを作り、JSON の鍵を作る
+3. 使うスプレッドシートを、サービスアカウントのメールアドレスに共有する (読むだけなら閲覧者、書き込むなら編集者)
 
 データソースの設定 (`appsettings.json` と、デザイナの設定):
 
@@ -39,6 +47,9 @@ Elaphos (Codeer.LowCode.Blazor) を Google Workspace につなぐコネクター
   "ConnectionString": "Provider=GoogleSheets;SpreadsheetId=<スプレッドシートの ID>;Sheets=Projects:101:ProjectId,Requests:102:OperationId;ServiceAccountKeyFile=C:\\secrets\\sa.json;AllowWrite=false"
 }
 ```
+
+`Sheets` には、使うタブを `表名:タブの ID:キーの列の見出し` で並べます (キーにできるのは 1 列だけです。タブの ID は、タブを開いたときの URL の `#gid=` の後の数字)。
+既定は読むだけです。書き込むときは `AllowWrite=true` にします。
 
 ホスト (サーバー):
 
@@ -63,9 +74,22 @@ new DbAccessor(dataSources) { Connectors = GoogleWorkspaceDesignerInitializer.Cr
 
 表の定義は、デザイナのメニュー **Tools > Google スプレッドシートのメタ情報を更新** でデザインのプロジェクトに保存し、デザインと一緒に配ります。
 
-詳しくは [Docs/GoogleSheets.md](Docs/GoogleSheets.md)。
+主な制限:
+
+- 読み出しのたびに、タブを丸ごと読みます。1 つのタブは、既定で 5,000 行までです (`MaxRows`。超えるとエラー。約 5,000 行で、1 回の読み出しは 1 秒ほど)
+- 書き込めるのは、キーの列を指定した表だけです。トランザクションと楽観ロックはありません (1 行ずつ確定します)
+- 認証はサービスアカウントだけです (ログインした本人の権限では読み書きしません)
+- 見出しが複数行の表・添付ファイルは扱えません
+
+設定の項目・動き・制限の全部は [Docs/GoogleSheets.md](Docs/GoogleSheets.md)。
 
 ### Google Chat の通知
+
+先に、Google の側で 3 つ用意します (詳しくは [Docs/GoogleChat.md](Docs/GoogleChat.md) の「準備」):
+
+1. Google Cloud のプロジェクトで Google Chat API を有効にし、Chat アプリを構成する
+2. サービスアカウントを作り、JSON の鍵を作る
+3. 通知を受け取る人が、それぞれ Chat でアプリをインストールして DM を開く (アプリの側からは DM を作れません)
 
 ```csharp
 var notifier = new GoogleChatNotifier(new GoogleChatSettings
@@ -79,7 +103,12 @@ var result = await notifier.SendAsync(new GoogleChatNotification(
 //result.Status は Sent / Failed / Unknown (例外は投げません)
 ```
 
-詳しくは [Docs/GoogleChat.md](Docs/GoogleChat.md)。
+- 宛先は、Chat の利用者のリソース名 (`users/数字`) です。**メールアドレスは使えません。**
+  `users/数字` は、Chat アプリの鍵で Chat API (`GET v1/spaces`・`GET v1/{space}/members`) を呼んで調べます (アプリを入れた後の人だけが出ます)
+- DM を開いていない人には送りません (結果は `Failed`。共有のスペースへ回しません)
+- `Sent` は「投稿できた」で、「通知が出た」ではありません (受け取る人が DM をミュートしていても同じです)
+
+設定の項目・結果の読み方・制限の全部は [Docs/GoogleChat.md](Docs/GoogleChat.md)。
 
 Codeer.LowCode.Blazor.Extras の RichTextField でメンションされた人に通知を出すなら、パッケージ `Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Extras` の `GoogleChatMentionNotifier` を、Extras の届け方の対応表に並べます
 (同じ文書の「メンションの通知を Google Chat に送る」。2026-12-22 に、実物の Google Chat で、利用者 1 人を相手に通しました)。
