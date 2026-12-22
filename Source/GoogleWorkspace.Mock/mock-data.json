@@ -41,6 +41,15 @@
       "users/100000000000000000001": "spaces/mock-dm-0001",
       "users/100000000000000000002": "spaces/mock-dm-0002"
     },
-    "spaces": [ "spaces/mock-team-0001", "spaces/mock-team-0002" ]
+    "spaces": [ "spaces/mock-team-0001", "spaces/mock-team-0002" ],
+    "users": {
+      "users/100000000000000000001": "利用者 A",
+      "users/100000000000000000002": "利用者 B",
+      "users/100000000000000000003": "利用者 C"
+    },
+    "spaceDetails": {
+      "spaces/mock-team-0001": { "displayName": "案件の連絡", "members": [ "users/100000000000000000001", "users/100000000000000000003" ] },
+      "spaces/mock-team-0002": { "displayName": "総務", "members": [] }
+    }
   }
 }

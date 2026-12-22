@@ -15,11 +15,11 @@ Elaphos (Codeer.LowCode.Blazor) を Google Workspace につなぐコネクター
 
 | 項目 | 状態 |
 |---|---|
-| Server (コネクター・Chat の通知) | 実装済み。ビルドの警告 0 |
+| Server (コネクター・Chat の通知) | 実装済み。ビルドの警告 0。Chat の利用者の ID (`users/数字`) を一覧にする口 (`GoogleChatMembers`) と、Example の道具 (`Tools/ListChatUsers`) を足した (2026-12-22。実物の Chat でも流した) |
 | Extras (メンションの通知を Google Chat に出す届け方) | 実装済み (2026-12-22)。Extras の RichTextField のメンション → `GoogleChatMentionNotifier` → Chat の DM。同じ日に、実物の Google Chat でも通した (利用者 1 人) |
 | Designer (メニュー・デザインチェック・AI 用の仕様) | 実装済み。Example のデザイナに組み込んで、DesignerTest で動かしている |
 | モック (`GoogleWorkspace.Mock`) | 実装済み。単独でも動く |
-| テスト (`.Test`) | 218 件、全部通る (2 秒ほど)。モック + 本物のコネクター + 本体の `ModuleDataIO` と、偽物の HTTP、モックの応答の形 (`MockShapeTest`)。ほかに Live テスト 6 件 (環境変数が無ければ Ignore) |
+| テスト (`.Test`) | 229 件、全部通る (3 秒ほど)。モック + 本物のコネクター + 本体の `ModuleDataIO` と、偽物の HTTP、モックの応答の形 (`MockShapeTest`)。ほかに Live テスト 6 件 (環境変数が無ければ Ignore) |
 | Example (`Source/Example`) | Web アプリ + デザイナ + サンプルのデザイン。モックにつないで画面で動かした (`Docs/Example.md`) |
 | SeleniumTest | 17 件 (1 分半ほど)。メンションの通知の通し 3 件を足した (2026-12-22。画面でメンションして保存 → モックの Chat に投稿)。Example のサーバーとモックをテストの中で起動する。モックを実物に合わせた後と、配列数式の列の直し・gzip の直しの後 (2026-12-18) も、全部通る。キーの重なりの文言のテストを 1 件足した (2026-12-18)。保護された列の文言のテストを 1 件足した (2026-12-22) |
 | DesignerTest | 5 件 (30 秒ほど)。Example のデザイナを起動し、モック相手のメタ情報の更新まで。同じく、モックを直した後も全部通る |

@@ -104,7 +104,8 @@ var result = await notifier.SendAsync(new GoogleChatNotification(
 ```
 
 - 宛先は、Chat の利用者のリソース名 (`users/数字`) です。**メールアドレスは使えません。**
-  `users/数字` は、Chat アプリの鍵で Chat API (`GET v1/spaces`・`GET v1/{space}/members`) を呼んで調べます (アプリを入れた後の人だけが出ます)
+  `users/数字` は、Chat アプリの鍵で一覧にできます (`GoogleChatMembers`。画面なしの道具が Example の `Tools/ListChatUsers` にあります。
+  出るのは、アプリを入れた人とアプリのいるスペースのメンバーの、ID と表示名です。[Docs/GoogleChat.md](Docs/GoogleChat.md) の「利用者の `users/数字` を調べる」)
 - DM を開いていない人には送りません (結果は `Failed`。共有のスペースへ回しません)
 - `Sent` は「投稿できた」で、「通知が出た」ではありません (受け取る人が DM をミュートしていても同じです)
 

@@ -34,6 +34,8 @@ Provider=GoogleSheets;SpreadsheetId=mock-spreadsheet-0001;Sheets=Projects:101:Pr
 | Notes | 103 | NoteId・ProjectId・Title・Body | demo-note-0001 (Example の連絡。Body は本文の HTML の文字。2026-12-22 に足した) |
 
 Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` → `spaces/mock-dm-0002`、スペース `spaces/mock-team-0001`・`spaces/mock-team-0002`。
+表示名は、利用者が「利用者 A」「利用者 B」「利用者 C」(`...0003`。DM は無い)、スペースが「案件の連絡」(メンバーは A と C)・「総務」(人のメンバーなし)
+(`chat.users` と `chat.spaceDetails`。2026-12-22 に足した。書いていなければ、表示名もメンバーも無い)。
 
 セルの書き方: 文字・数値・真偽はそのまま。`{"value": 46376, "format": "DATE"}` (書式つきの数値。`DATE`・`DATE_TIME`・`TIME` など)、`{"formula": "=A1*2", "value": 10}` (数式)、`{"error": "#DIV/0!"}` (エラー値)、`{"format": "DATE"}` (値が無く書式だけのセル)、`{"spill": 30000}` (配列数式が流し込んだ値。入力の無いセル。起点は、同じ列の上にある、数式に `ARRAYFORMULA` を含むセル)。
 
@@ -62,6 +64,8 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
 | `GET /v4/spreadsheets/{id}/developerMetadata/{metadataId}` | 目印を読む。無ければ 404 `NOT_FOUND` |
 | `POST /v4/spreadsheets/{id}:batchUpdate` | `deleteDimension` (行)・`updateSheetProperties` (タブの名前)・`createDeveloperMetadata` (1 行に付ける。2 行以上は 400)・`deleteDeveloperMetadata` (ID か key / value で指す。合う目印が無ければ中身の無い応答) |
 | `GET /v1/spaces:findDirectMessage?name=users/...` | DM を返す。無ければ 404 `NOT_FOUND` |
+| `GET /v1/spaces?pageSize=&pageToken=` | Chat アプリの入っている DM とスペースの一覧 (DM が先)。続きがあれば `nextPageToken` |
+| `GET /v1/{space}/members?pageSize=&pageToken=` | スペースの人のメンバー (`member.name: users/数字`・`displayName`・`type: HUMAN`)。Chat アプリ自身は返さない |
 | `POST /v1/{space}/messages?requestId=&messageId=` | 投稿。同じ `requestId` は前の投稿をそのまま返す。別の `requestId` で同じ `messageId` は 400 `INVALID_ARGUMENT`。本文の `markupSyntax` (`MARKUP_SYNTAX_CHAT` / `MARKUP_SYNTAX_MARKDOWN`) が無ければ Markdown として読む (1 つだけの改行が空白になる) |
 | `GET /v1/{space}/messages/{client-... か名前}` | 投稿を読む。無ければ 403 `PERMISSION_DENIED` |
 
@@ -94,6 +98,9 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
 | 要求 | 実物の形 |
 |---|---|
 | `findDirectMessage` | DM があれば `name`・`type: DM`・`singleUserBotDm: true`・`spaceType: DIRECT_MESSAGE` など。無ければ 404 `NOT_FOUND` (`The specified direct message doesn't exist.`) |
+| スペースの一覧 (`GET v1/spaces`。2026-12-22) | `spaces[]`。DM は `name`・`type: DM`・`singleUserBotDm: true`・`spaceThreadingState`・`spaceType: DIRECT_MESSAGE`・`spaceHistoryState`・`membershipCount.joinedDirectHumanUserCount`。スペースは `type: ROOM`・`displayName`・`spaceType: SPACE` (`singleUserBotDm` は無い) |
+| メンバーの一覧 (`GET v1/{space}/members`。2026-12-22) | `memberships[]`。`name` (`spaces/…/members/数字`)・`state: JOINED`・`member` (`name: users/数字`・`displayName`・`type: HUMAN`)・`role`。Chat アプリ自身は出ない。メールアドレスの項目は無い |
+| 一覧のページ (2026-12-22) | 頼んだ件数より少ないページ・中身が空のページにも `nextPageToken` が付く (空のときは `spaces`・`memberships` の項目ごと無い)。`pageSize=1` のメンバーの一覧は、1 人 + `nextPageToken` → `{}` |
 | 投稿 | 応答に `name` (サーバーの ID)・`sender.type: BOT`・`text`・`space`・`clientAssignedMessageId`・`markupSyntax` など。同じ `requestId` は、本文を変えても初めの投稿がそのまま返る |
 | 別の `requestId` で同じ `messageId` | 400 `INVALID_ARGUMENT` (`Failed to create a message with the specified request id ... and thread key ...`)。409 ではない |
 | `messageId` の形の誤り (64 文字・大文字・下線) | 400 `INVALID_ARGUMENT` (`Client assigned message IDs must be less than 64 characters ...`) |
@@ -118,7 +125,11 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
   モックは付けません (`R2!A3:F3`)。コネクターは応答の `range` の `!` より後ろしか使わないので、動きには効きません
 - 値のある行が 1 つも無いタブへの `values:append` (範囲の始まりの行に挿し込み、`tableRange` を返さない) と、書くセルが 1 つも無い `values:batchUpdateByDataFilter` (合う目印が無いときと同じ応答) は、実物で見ていません。コネクターはどちらも送りません
 - Markdown として読む本文は、実測した改行の扱いだけを再現します (記号の書式・`[文字](URL)` のリンク・一覧は再現しません)。メンションの解釈 (`annotations`)・`formattedText`・`thread` も返しません
-- `GET /v1/spaces`・`GET /v1/{space}/members` は受け付けません (コネクターは使いません)
+- スペースとメンバーの一覧: 時刻 (`createTime`・`lastActiveTime`)・`spaceUri`・`customer`・`domainId`・`affiliation` は返しません。`role` はどの人も `ROLE_MEMBER` です (実物は、スペースを作った人が `ROLE_MANAGER`)。
+  続きのトークンは作り物の形 (`mock-page-数字`) です。件数を書かないときの 100 件と上限の 1,000 件は、公開資料の読みです
+- 一覧の空のページ: 実物は、`GET v1/spaces?pageSize=1` で、スペース 1 つのページと空のページを交互に返しました (何が枠を使っているのかは分かりません)。
+  モックは、ふだんはスペースの一覧に空の枠を入れません。`ChatHiddenSlotsAfterEachSpace` に 1 を入れると、実物で見た並びになります (`ChatMaxPageSize` は、1 ページの上限を小さくするテスト用)。
+  メンバーの一覧の最後の空の枠 (Chat アプリ自身の分、と見ています) は、いつも入ります
 - `values:batchUpdate`・`values.get` の応答の形、Chat API の上に書いていない所、429 / 5xx の本文は、公開資料の読みのままです (実物で見ていません)
 - エラーの応答 (400 / 401 / 403 / 404) とトークンの口は、実物の応答を見ました (2026-12-18。`Docs/TestEnvironment.md` の 6 章の順 11) が、モックは公開資料の読みのまま作ってあり、次の所が実物と違います (2026-12-21 のレビューで分かったもの。コネクターの動きには効きません)
   - トークンの口: モックは `exp - iat` が 3,600 秒を超える JWT を断ります。モックは `iat` を今の時刻と比べません。実物は、`iat` が 5 分先まで・`exp` が 65 分先まで (過ぎた `exp` は 5 分前まで) の JWT を通します (2026-12-21 の実測)。

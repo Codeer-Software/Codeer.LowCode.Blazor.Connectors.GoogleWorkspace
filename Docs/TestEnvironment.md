@@ -1200,6 +1200,23 @@ Example は、ビルド出力を、一時フォルダの DB と App.zip で `htt
 - 保護の文言は、要求の形 (更新・追加・削除) によって前置きが違うが、3 つとも見分けられた
 - コネクターの操作は、`.Test` に一時のテストを置いて流し、終わった後に消した (リポジトリには入れていない)。足したタブは消した (ブックのタブと保護は前と同じ。目印は 0 個)
 
+2026-12-22 (利用者の ID を一覧にする道具。`.Server` の `GoogleChatMembers` と Example の `Tools/ListChatUsers` を作る前に、使う 2 つの要求の応答の形を見て、作った後に道具を流した。
+相手は、Chat アプリの入っている DM 1 つ (担当者) と、テスト用のスペース 1 つ (メンバーは担当者 1 人)。読むだけで、投稿はしていない。コードは、作ったばかりのもので、実測の後に直した所は無い):
+
+| REQ-01 | したこと | 結果 |
+|---|---|---|
+| 48 | `GET v1/spaces` | 200。`spaces[]` に 2 つ。DM: `name`・`type: DM`・`singleUserBotDm: true`・`spaceThreadingState: THREADED_MESSAGES`・`spaceType: DIRECT_MESSAGE`・`spaceHistoryState: HISTORY_ON`・`lastActiveTime`・`membershipCount.joinedDirectHumanUserCount: 1`・`spaceUri`。スペース: `type: ROOM`・`spaceType: SPACE`・`displayName`・`createTime`・`customer` が入り、`singleUserBotDm` は無い |
+| 48 | `GET v1/{space}/members` (DM とスペース) | 200。`memberships[]` に人が 1 人: `name` (`spaces/…/members/数字`)・`state: JOINED`・`member` (`name: users/数字` (21 桁)・`displayName`・`type: HUMAN`・`domainId`)・`createTime`・`role` (DM は `ROLE_MEMBER`、スペースは作った人なので `ROLE_MANAGER`)・`affiliation: INTERNAL`。Chat アプリ自身は出ない。メールアドレスの項目は無い |
+| 48 | `GET v1/spaces?pageSize=1` を、`nextPageToken` でたどる | 4 ページ: スペース 1 つ + `nextPageToken` → **`spaces` が無く `nextPageToken` だけ** → スペース 1 つ + `nextPageToken` → スペースもトークンも無い。`pageSize=2` では、1 つ + `nextPageToken` → 1 つ (トークンなし)。頼んだ件数より少ないページ・空のページにも続きがある (件数で終わりを決められない。何が枠を使っているのかは分からない) |
+| 48 | `GET v1/{space}/members?pageSize=1` (スペース) | 2 ページ: 1 人 + `nextPageToken` → 人もトークンも無い |
+| 48 | 道具 (`Tools/ListChatUsers`) を、Chat 用の鍵で流す (引数で渡す形と、環境変数 `GoogleChat__ServiceAccountKeyFile` で渡す形) | 終了コード 0 (約 1.8 秒)。見出しと 1 行: `users/数字` は 5 章のファイルの `ChatUser` と同じ値・表示名あり・DM「あり」・スペースの欄にテスト用のスペースの表示名。2 つの形で同じ出力 |
+| - | 道具を、同じプロジェクトの Sheets 用のサービス アカウントの鍵で流す | 同じ出力 (断られない)。**Chat アプリのプロジェクトのサービス アカウントなら、Chat アプリ用に作ったものでなくても、`chat.bot` のトークンで Chat アプリとして読める** (投稿は試していない) |
+
+- 前提と違った所: モックに、この 2 つの要求の口が無かった。足して、上の形 (時刻・`spaceUri`・`customer`・`domainId`・`affiliation` を除く) を `MockShapeTest` に入れた
+- 続きのページは、`nextPageToken` が無くなるまでたどる作りにした (空のページで止めると、後ろのスペースを落とす)
+- 見ていないこと: 2 人以上の一覧・アプリをインストールしていないスペースのメンバーが出るか (この回の相手は、DM も開いている 1 人だけ)・組織の外の利用者 (`affiliation`)・件数を書かないときに 1 ページに入る数
+- 出力の実物の値 (スペースの ID・`users/数字`・表示名) は、会話にも記録にも出していない (形と件数だけを見た)
+
 ### 会社の組織では送らない要求
 
 用意していない条件の要求は、`Invoke-GoogleKit` が送る前に断ります (変数かトークンが入っていないため)。「確認できず」として、理由と一緒に記録します。

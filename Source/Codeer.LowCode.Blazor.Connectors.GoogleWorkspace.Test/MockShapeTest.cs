@@ -65,7 +65,11 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
                   ]
                 }
               ],
-              "chat": { "directMessages": { "users/100000000000000000001": "spaces/shape-dm" }, "spaces": [ "spaces/shape-team" ] }
+              "chat": {
+                "directMessages": { "users/100000000000000000001": "spaces/shape-dm" }, "spaces": [ "spaces/shape-team" ],
+                "users": { "users/100000000000000000001": "利用者 A" },
+                "spaceDetails": { "spaces/shape-team": { "displayName": "連絡", "members": [ "users/100000000000000000001" ] } }
+              }
             }
             """;
 
@@ -356,6 +360,43 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             var absent = Chat("GET", "/v1/spaces:findDirectMessage", null, ("name", "users/100000000000000000002"));
             Assert.That(_status, Is.EqualTo(404));
             Assert.That(Text(absent!["error"]), Is.EqualTo("{\"code\":404,\"message\":\"The specified direct message doesn't exist.\",\"status\":\"NOT_FOUND\"}"));
+        }
+
+        [Test]
+        public void Chatのスペースの一覧はDMとスペースを返し空のページにも続きが付く()
+        {
+            //2026-12-22 の実測 (時刻・spaceUri・customer は、モックは返さない)
+            var all = Chat("GET", "/v1/spaces");
+            Assert.That(_status, Is.EqualTo(200));
+            const string dm = "{\"name\":\"spaces/shape-dm\",\"type\":\"DM\",\"singleUserBotDm\":true,\"spaceThreadingState\":\"THREADED_MESSAGES\",\"spaceType\":\"DIRECT_MESSAGE\",\"spaceHistoryState\":\"HISTORY_ON\",\"membershipCount\":{\"joinedDirectHumanUserCount\":1}}";
+            const string team = "{\"name\":\"spaces/shape-team\",\"type\":\"ROOM\",\"displayName\":\"連絡\",\"spaceThreadingState\":\"THREADED_MESSAGES\",\"spaceType\":\"SPACE\",\"spaceHistoryState\":\"HISTORY_ON\",\"membershipCount\":{\"joinedDirectHumanUserCount\":1}}";
+            Assert.That(Text(all), Is.EqualTo("{\"spaces\":[" + dm + "," + team + "]}"));
+
+            //返さないもの (実物では、抜けたスペースなど) もページの枠を使う: pageSize=1 では、中身のあるページと、空で nextPageToken だけのページが交互に返る
+            _mock.ChatHiddenSlotsAfterEachSpace = 1;
+            var page1 = Chat("GET", "/v1/spaces", null, ("pageSize", "1"))!;
+            Assert.That(Text(page1), Is.EqualTo("{\"spaces\":[" + dm + "],\"nextPageToken\":\"mock-page-1\"}"));
+            var page2 = Chat("GET", "/v1/spaces", null, ("pageSize", "1"), ("pageToken", "mock-page-1"))!;
+            Assert.That(Text(page2), Is.EqualTo("{\"nextPageToken\":\"mock-page-2\"}"));
+            var page3 = Chat("GET", "/v1/spaces", null, ("pageSize", "1"), ("pageToken", "mock-page-2"))!;
+            Assert.That(Text(page3), Is.EqualTo("{\"spaces\":[" + team + "],\"nextPageToken\":\"mock-page-3\"}"));
+            var page4 = Chat("GET", "/v1/spaces", null, ("pageSize", "1"), ("pageToken", "mock-page-3"))!;
+            Assert.That(Text(page4), Is.EqualTo("{}"));
+        }
+
+        [Test]
+        public void Chatのメンバーの一覧は人だけを返しアプリ自身の枠は空のページになる()
+        {
+            //2026-12-22 の実測 (createTime・domainId・affiliation は、モックは返さない。role は、実物ではスペースを作った人が ROLE_MANAGER)
+            const string member = "{\"name\":\"spaces/shape-dm/members/100000000000000000001\",\"state\":\"JOINED\",\"member\":{\"name\":\"users/100000000000000000001\",\"displayName\":\"利用者 A\",\"type\":\"HUMAN\"},\"role\":\"ROLE_MEMBER\"}";
+            var all = Chat("GET", "/v1/spaces/shape-dm/members");
+            Assert.That(_status, Is.EqualTo(200));
+            Assert.That(Text(all), Is.EqualTo("{\"memberships\":[" + member + "]}"));
+
+            var page1 = Chat("GET", "/v1/spaces/shape-dm/members", null, ("pageSize", "1"))!;
+            Assert.That(Text(page1), Is.EqualTo("{\"memberships\":[" + member + "],\"nextPageToken\":\"mock-page-1\"}"));
+            var page2 = Chat("GET", "/v1/spaces/shape-dm/members", null, ("pageSize", "1"), ("pageToken", "mock-page-1"))!;
+            Assert.That(Text(page2), Is.EqualTo("{}"));
         }
 
         [Test]

@@ -122,6 +122,21 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test.Harness
             return (connector, new ModuleDataIO(Design, new Auth(), new TestDbAccessor([]) { Connectors = [connector] }, null!));
         }
 
+        /// <summary>このモックの Chat のメンバーの一覧 (やり直しは待たない)。</summary>
+        internal GoogleChatMembers CreateMembers(Action<GoogleChatSettings>? edit = null)
+        {
+            var settings = new GoogleChatSettings { ServiceAccountEmail = TestKeys.Email, PrivateKey = TestKeys.PrivateKeyPem, ApiUrl = "http://localhost/", TokenUrl = "http://localhost/token" };
+            edit?.Invoke(settings);
+            return new GoogleChatMembers(settings, Handler)
+            {
+                Delay = e =>
+                {
+                    lock (Delays) Delays.Add(e);
+                    return Task.CompletedTask;
+                },
+            };
+        }
+
         /// <summary>このモックの Chat への通知 (やり直しは待たない)。</summary>
         internal GoogleChatNotifier CreateNotifier(Action<GoogleChatSettings>? edit = null)
         {

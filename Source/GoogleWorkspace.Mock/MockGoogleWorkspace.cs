@@ -28,6 +28,10 @@ namespace GoogleWorkspace.Mock
         List<MockSpreadsheet> _spreadsheets = new();
         Dictionary<string, string> _directMessages = new(StringComparer.Ordinal);
         HashSet<string> _spaces = new(StringComparer.Ordinal);
+        //Chat の利用者の表示名 (users/… → 名前)・スペースの表示名・スペースの人のメンバー (DM のメンバーは _directMessages から引く)
+        Dictionary<string, string> _userNames = new(StringComparer.Ordinal);
+        Dictionary<string, string> _spaceDisplayNames = new(StringComparer.Ordinal);
+        Dictionary<string, List<string>> _spaceMembers = new(StringComparer.Ordinal);
         readonly List<MockChatMessage> _messages = new();
         readonly Dictionary<string, HashSet<string>> _tokens = new(StringComparer.Ordinal);
         readonly List<MockRequest> _requests = new();
@@ -45,6 +49,17 @@ namespace GoogleWorkspace.Mock
         /// 要求を処理する前に呼ぶ (ロックの中。タブを直接変えてよい)。読んでから書くまでの間のほかの人の変更を作るテスト用。
         /// </summary>
         public Action<MockRequest, MockGoogleWorkspace>? BeforeHandle { get; set; }
+
+        /// <summary>
+        /// Chat の一覧 (spaces.list・spaces.members.list) の 1 ページの枠の上限。小さくすると、続きのページ (nextPageToken) を作れる。
+        /// </summary>
+        public int ChatMaxPageSize { get; set; } = 1000;
+
+        /// <summary>
+        /// spaces.list で、スペース 1 つの後ろに置く「返さない枠」の数。実物は、返さないものもページの枠を使うので、
+        /// 中身が空で nextPageToken だけのページを返すことがある (実測)。その形を作るテスト用。
+        /// </summary>
+        public int ChatHiddenSlotsAfterEachSpace { get; set; }
 
         /// <summary>トークンの有効期限 (秒)。</summary>
         public int TokenLifetimeSeconds { get; set; } = 3599;
@@ -91,6 +106,15 @@ namespace GoogleWorkspace.Mock
                 foreach (var (user, space) in chat?["directMessages"] as JsonObject ?? new()) _directMessages[user] = space!.GetValue<string>();
                 _spaces = new HashSet<string>((chat?["spaces"] as JsonArray ?? new()).Select(e => e!.GetValue<string>()), StringComparer.Ordinal);
                 foreach (var dm in _directMessages.Values) _spaces.Add(dm);
+                _userNames = new(StringComparer.Ordinal);
+                foreach (var (user, name) in chat?["users"] as JsonObject ?? new()) _userNames[user] = name!.GetValue<string>();
+                _spaceDisplayNames = new(StringComparer.Ordinal);
+                _spaceMembers = new(StringComparer.Ordinal);
+                foreach (var (space, detail) in chat?["spaceDetails"] as JsonObject ?? new())
+                {
+                    if (detail?["displayName"] is JsonNode displayName) _spaceDisplayNames[space] = displayName.GetValue<string>();
+                    _spaceMembers[space] = (detail?["members"] as JsonArray ?? new()).Select(e => e!.GetValue<string>()).ToList();
+                }
                 _messages.Clear();
                 _tokens.Clear();
                 _requests.Clear();
@@ -929,15 +953,22 @@ namespace GoogleWorkspace.Mock
                 if (!_directMessages.TryGetValue(user, out var space)) throw new MockError(404, "The specified direct message doesn't exist.");
                 return new MockResponse(200, new JsonObject { ["name"] = space, ["type"] = "DM", ["singleUserBotDm"] = true, ["spaceType"] = "DIRECT_MESSAGE" });
             }
-            //spaces/{space}/messages[/{message}]
+            //Chat アプリの入っている DM とスペースの一覧
+            if (path == "/v1/spaces" && method == "GET") return ChatPage("spaces", ChatSpaceSlots(), query);
+            //spaces/{space}/messages[/{message}]・spaces/{space}/members
             var parts = path["/v1/".Length..].Split('/');
-            if (parts.Length < 3 || parts[0] != "spaces" || parts[2] != "messages") throw new MockError(404, "Not found.");
+            if (parts.Length < 3 || parts[0] != "spaces" || (parts[2] != "messages" && parts[2] != "members")) throw new MockError(404, "Not found.");
             var spaceName = "spaces/" + parts[1];
             if (!_spaces.Contains(spaceName))
             {
                 //実物は、無いスペースに 404 を返さない (実測): 形の合う ID は 403 (権限が無いときと同じ)、形の合わない ID は 400。投稿でも読み出しでも同じ
                 if (RealSpaceIdPattern.IsMatch(parts[1])) throw new MockError(403, "Permission denied to perform the requested action on the specified resource, or the resource doesn't exist.");
                 throw new MockError(400, "Missing or malformed space resource name in the request. Make sure the space resource name follows this format: spaces/{space}");
+            }
+            if (parts[2] == "members")
+            {
+                if (parts.Length != 3 || method != "GET") throw new MockError(404, "Not found.");
+                return ChatPage("memberships", ChatMemberSlots(spaceName), query);
             }
             if (parts.Length == 3 && method == "POST")
             {
@@ -982,6 +1013,79 @@ namespace GoogleWorkspace.Mock
                 return new MockResponse(200, message.ToJson());
             }
             throw new MockError(404, "Not found.");
+        }
+
+        //spaces.list の枠 (DM が先、次にスペース)。null は「返さない枠」
+        //応答の項目は、2026-12-22 に実物で見たもののうち、時刻・spaceUri・customer を除いたもの
+        List<JsonObject?> ChatSpaceSlots()
+        {
+            var slots = new List<JsonObject?>();
+            void Add(JsonObject space)
+            {
+                slots.Add(space);
+                for (var i = 0; i < ChatHiddenSlotsAfterEachSpace; i++) slots.Add(null);
+            }
+            foreach (var dm in _directMessages.Values)
+            {
+                Add(new JsonObject
+                {
+                    ["name"] = dm, ["type"] = "DM", ["singleUserBotDm"] = true, ["spaceThreadingState"] = "THREADED_MESSAGES", ["spaceType"] = "DIRECT_MESSAGE", ["spaceHistoryState"] = "HISTORY_ON",
+                    ["membershipCount"] = new JsonObject { ["joinedDirectHumanUserCount"] = 1 },
+                });
+            }
+            foreach (var name in _spaces.Where(e => !_directMessages.ContainsValue(e)).OrderBy(e => e, StringComparer.Ordinal))
+            {
+                var space = new JsonObject { ["name"] = name, ["type"] = "ROOM" };
+                if (_spaceDisplayNames.TryGetValue(name, out var displayName)) space["displayName"] = displayName;
+                space["spaceThreadingState"] = "THREADED_MESSAGES";
+                space["spaceType"] = "SPACE";
+                space["spaceHistoryState"] = "HISTORY_ON";
+                space["membershipCount"] = new JsonObject { ["joinedDirectHumanUserCount"] = _spaceMembers.GetValueOrDefault(name)?.Count ?? 0 };
+                Add(space);
+            }
+            return slots;
+        }
+
+        //spaces.members.list の枠: 人のメンバーと、最後に Chat アプリ自身 (返さない枠。実物でも、アプリ自身は一覧に出ない)
+        //応答の項目は、2026-12-22 に実物で見たもののうち、createTime・domainId・affiliation を除いたもの
+        List<JsonObject?> ChatMemberSlots(string spaceName)
+        {
+            var users = _directMessages.Where(e => e.Value == spaceName).Select(e => e.Key).ToList();
+            if (users.Count == 0) users = _spaceMembers.GetValueOrDefault(spaceName) ?? new();
+            var slots = new List<JsonObject?>();
+            foreach (var user in users)
+            {
+                var member = new JsonObject { ["name"] = user };
+                if (_userNames.TryGetValue(user, out var displayName)) member["displayName"] = displayName;
+                member["type"] = "HUMAN";
+                slots.Add(new JsonObject { ["name"] = spaceName + "/members/" + user["users/".Length..], ["state"] = "JOINED", ["member"] = member, ["role"] = "ROLE_MEMBER" });
+            }
+            slots.Add(null);
+            return slots;
+        }
+
+        //一覧の 1 ページ。返さない枠もページの枠を使うので、中身が少ない・空のページに nextPageToken が付くことがある (実測)。空のときは、配列の項目ごと無い
+        MockResponse ChatPage(string property, List<JsonObject?> slots, Dictionary<string, string> query)
+        {
+            var size = Math.Min(100, Math.Max(1, ChatMaxPageSize));
+            if (query.TryGetValue("pageSize", out var sizeText))
+            {
+                if (!int.TryParse(sizeText, NumberStyles.None, CultureInfo.InvariantCulture, out var requested)) throw new MockError(400, "Invalid value at 'page_size'.");
+                if (0 < requested) size = Math.Min(requested, Math.Max(1, ChatMaxPageSize));
+            }
+            var offset = 0;
+            if (query.TryGetValue("pageToken", out var token) && 0 < token.Length)
+            {
+                const string prefix = "mock-page-";
+                if (!token.StartsWith(prefix, StringComparison.Ordinal) || !int.TryParse(token[prefix.Length..], NumberStyles.None, CultureInfo.InvariantCulture, out offset) || slots.Count < offset)
+                    throw new MockError(400, "Invalid page token.");
+            }
+            var items = new JsonArray();
+            foreach (var slot in slots.Skip(offset).Take(size)) if (slot != null) items.Add(slot);
+            var json = new JsonObject();
+            if (0 < items.Count) json[property] = items;
+            if (offset + size < slots.Count) json["nextPageToken"] = "mock-page-" + (offset + size).ToString(CultureInfo.InvariantCulture);
+            return new MockResponse(200, json);
         }
 
         //Markdown として読んだ本文 (実測した改行の扱いだけ): 1 つだけの改行は空白、行末の空白 2 つ + 改行は改行、続けた改行はそのまま

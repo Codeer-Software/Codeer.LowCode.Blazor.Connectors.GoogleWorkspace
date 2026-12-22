@@ -26,6 +26,7 @@ DB と App.zip は、SeleniumTest と同じ作り方で一時フォルダに作�
 | `Data/main.sql` | ログインするユーザーの表 (メンションの通知の宛先の列 `chat_user` を含む) と、最初のユーザー (admin / admin。管理者) |
 | `Data/start-example.ps1` | アプリを起動するスクリプト |
 | `Tools/UpdateMetadata` | メタ情報のファイルを、画面なしでスプレッドシートから取り直す道具 |
+| `Tools/ListChatUsers` | メンションの通知の宛先 (Chat の利用者の `users/数字`) を、Chat アプリの鍵で一覧にする道具 |
 
 .NET 10 の SDK・Visual Studio (WPF のビルド)・PowerShell 7 が要ります。Elaphos のライセンスを登録したマシンで動かします。以下のパス・ポートは例です。
 
@@ -176,7 +177,7 @@ pwsh Source/Example/Data/start-example.ps1 -Https   # https://localhost:7137 で
 | `Design/Modules/Note.mod.json` | 連絡: 案件へのリンク・件名・本文 `Body` (RichTextField)・候補の一覧 `MentionCandidates` (レイアウトに置かない ListField。`Member` を表示名の順に読む)・届け方の設定 `MentionNotifiers` (名前 `GoogleChat`・宛先の項目 `ChatUser`) |
 | `Design/Modules/UserAdmin.mod.json`・`Data/main.sql` | ユーザーの表の列 `chat_user` と、ユーザーの管理の画面の項目「Chat の利用者 (users/数字)」 |
 
-- 宛先は、その人の Google Chat の利用者のリソース名 (`users/数字`) です。**メールアドレスは使えません** (調べ方は [GoogleChat.md](GoogleChat.md) の「制限」)
+- 宛先は、その人の Google Chat の利用者のリソース名 (`users/数字`) です。**メールアドレスは使えません** (調べ方は [GoogleChat.md](GoogleChat.md) の「利用者の `users/数字` を調べる」)
 - 通知メールは設定していません (Google Chat だけに送ります)
 - 自分自身をメンションしても、通知は出ません (Extras の動き)。試すには、メンションする人とされる人の 2 人が要ります
 - メンションされる人が Chat アプリとの DM を開いていないと送れません。送れなかった通知は、サーバーのログに出るだけです (`Mention notification by 'GoogleChat' to user '<ユーザーの Id>' failed: …`)。保存は成功し、ほかの人への通知も止まりません。「Chat の利用者」が空の人には、何も送りません
@@ -196,7 +197,7 @@ pwsh Source/Example/Data/start-example.ps1 -Https   # https://localhost:7137 で
 2026-12-22 に実物で通したときは、アプリのビルド出力を、一時フォルダの DB と App.zip で `https://localhost:7137` に起動しました (メタ情報はリポジトリのファイルのまま)。
 同じ日に、下の手順 (デザイナの設定・メタ情報の更新・デプロイ・`start-example.ps1 -Https`) のとおりにも通しました。
 
-1. [GoogleChat.md](GoogleChat.md) の「準備 (Google の側)」を済ませる (Chat アプリと、サービス アカウントの鍵)。メンションされる人が、Chat アプリとの DM を開いておく。その人の `users/数字` を調べる
+1. [GoogleChat.md](GoogleChat.md) の「準備 (Google の側)」を済ませる (Chat アプリと、サービス アカウントの鍵)。メンションされる人が、Chat アプリとの DM を開いておく。その人の `users/数字` を調べる (`dotnet run --project Source/Example/Tools/ListChatUsers -- <鍵のファイル>`)
 2. スプレッドシートに連絡のタブを足し、接続文字列の `Sheets` に `Notes:<連絡のタブの ID>:NoteId` を足す (上の 1)。メタ情報を更新して (上の 3)、デプロイする (上の 5)
 3. 環境変数 `GoogleChat__ServiceAccountKeyFile` に、Chat アプリのプロジェクトのサービス アカウントの鍵のパスを入れる
 4. `start-example.ps1 -Https` で起動する (「メンションの通知 (Google Chat): 送る (環境変数 GoogleChat__* の設定を使う)」と出ます)
