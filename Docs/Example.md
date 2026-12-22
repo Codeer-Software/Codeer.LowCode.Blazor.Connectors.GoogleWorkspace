@@ -13,7 +13,8 @@ Google のアカウントが無くても、このリポジトリのモック (`S
 
 **2026-12-18: 実物の Google スプレッドシート (検証用のブック) につないで、ブラウザの画面で確かめました。** 一覧 (先頭ゼロ・0 円・日本語・日付)・案件名の部分一致の検索・金額の順の並べ替え・
 詳細 (案件と、その依頼の一覧)・依頼の一覧 (案件へのリンクの表示)・案件ごとの依頼の金額 (クロス集計)・追加・更新・削除と、セルのエラーがあるときの文言です。
-DB と App.zip は、SeleniumTest と同じ作り方で一時フォルダに作り、アプリのビルド出力を環境変数で起動しました (下の 2・4・5 のデザイナの手順と `start-example.ps1` は、実物では通していません)。
+DB と App.zip は、SeleniumTest と同じ作り方で一時フォルダに作り、アプリのビルド出力を環境変数で起動しました。
+**2026-12-22: 下の 2〜6 の手順 (デザイナの設定・`sql`・メニューのメタ情報の更新・デプロイ・`start-example.ps1 -Https`) も、書いてあるとおりに実物で通しました** (止まる所は出ませんでした。[TestEnvironment.md](TestEnvironment.md) の 6 章「手順書のとおりの通し」)。
 
 | フォルダ | 内容 |
 |---|---|
@@ -122,6 +123,7 @@ LowCodeApp.Designer.exe sql Source/Example/Design --datasource Main --file Sourc
 
 デザイナで `Source/Example/Design/app.clprj` を開き、デプロイします (画面なしなら、デザイナの設定の `DeployInfo.local` に `"AllowCliDeploy": true` を足して `LowCodeApp.Designer.exe deploy Source/Example/Design --out deploy-result.json`)。
 `C:\Codeer.LowCode.Blazor.Local\Designs\GoogleWorkspace\App.zip` ができます。アプリの `appsettings.Development.json` の `DesignFileDirectory` がこのフォルダを指しています。
+デザイナで開いてデプロイすると、デザインのファイル (`Modules/` の JSON と `app.clprj`) が書き直されることがあります (項目の順・`app.clprj` の `Versions`。リポジトリのファイルは、2026-12-22 に本体 1.4.1 のデザイナが保存した形です)。試すだけなら、後で `git checkout` で戻せます。
 
 ## 6. アプリを起動する
 
@@ -179,7 +181,7 @@ pwsh Source/Example/Data/start-example.ps1 -Https   # https://localhost:7137 で
 ### 実物の Google Chat で試す
 
 2026-12-22 に実物で通したときは、アプリのビルド出力を、一時フォルダの DB と App.zip で `https://localhost:7137` に起動しました (メタ情報はリポジトリのファイルのまま)。
-**下の手順のうち、デザイナの設定・メタ情報の更新・デプロイ・`start-example.ps1 -Https` は、そのとおりには流していません** (5・6 の画面の操作と結果は、実物で見たものです)。
+同じ日に、下の手順 (デザイナの設定・メタ情報の更新・デプロイ・`start-example.ps1 -Https`) のとおりにも通しました。
 
 1. [GoogleChat.md](GoogleChat.md) の「準備 (Google の側)」を済ませる (Chat アプリと、サービス アカウントの鍵)。メンションされる人が、Chat アプリとの DM を開いておく。その人の `users/数字` を調べる
 2. スプレッドシートに連絡のタブを足し、接続文字列の `Sheets` に `Notes:<連絡のタブの ID>:NoteId` を足す (上の 1)。メタ情報を更新して (上の 3)、デプロイする (上の 5)
