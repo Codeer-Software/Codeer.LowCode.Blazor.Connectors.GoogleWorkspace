@@ -556,6 +556,62 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         [Test]
+        public void 保護した列のあるタブは書き込みと行の追加と削除が400で目印は付け外しできる()
+        {
+            //REQ-01 の 38 (D38c と、列を保護したタブ。2026-12-21・22 に実測)。403 でなく 400 で、要求の形によって文言に前置きが付く
+            const string protectedMessage = "You are trying to edit a protected cell or object. Please contact the spreadsheet owner to remove protection if you need to edit.";
+            _mock.EditSheet(Book, 9, s => s.ProtectedColumns.Add(2));
+
+            //目印を付ける・目印の行を読む要求は通る
+            var id = Mark(9, 2).Id;
+            Assert.That(_status, Is.EqualTo(200));
+            ReadMarked(id);
+            Assert.That(_status, Is.EqualTo(200));
+
+            //保護していない列だけなら書ける。保護した列のセルに書くと断られる
+            WriteMarked(id, "[null,\"x\"]");
+            Assert.That(_status, Is.EqualTo(200));
+            var write = WriteMarked(id, "[null,null,5]");
+            Assert.That(Text(write!["error"]), Is.EqualTo("{\"code\":400,\"message\":\"Invalid dataFilterValueRange[0]: " + protectedMessage + "\",\"status\":\"INVALID_ARGUMENT\"}"));
+
+            //行の追加は、保護した列が null でも断られる (前置きなし)。行の削除も断られる
+            var append = Append("Add", "[\"a3\",\"b\",null,2,3,4]");
+            Assert.That(Text(append!["error"]), Is.EqualTo("{\"code\":400,\"message\":\"" + protectedMessage + "\",\"status\":\"INVALID_ARGUMENT\"}"));
+            var delete = Send("POST", Root + ":batchUpdate", JsonNode.Parse("{\"requests\":[{\"deleteDimension\":{\"range\":{\"sheetId\":9,\"dimension\":\"ROWS\",\"startIndex\":1,\"endIndex\":2}}}]}"));
+            Assert.That(Text(delete!["error"]), Is.EqualTo("{\"code\":400,\"message\":\"Invalid requests[0].deleteDimension: " + protectedMessage + "\",\"status\":\"INVALID_ARGUMENT\"}"));
+            Assert.That(Keys(9), Is.EqualTo(new object?[] { "Key", "a1", "a2" }));
+
+            //目印を外す要求も通る
+            Send("POST", Root + ":batchUpdate", new JsonObject { ["requests"] = new JsonArray(new JsonObject { ["deleteDeveloperMetadata"] = new JsonObject { ["dataFilter"] = Lookup(id) } }) });
+            Assert.That(_status, Is.EqualTo(200));
+            Assert.That(_mock.DeveloperMetadataCount(Book), Is.EqualTo(0));
+        }
+
+        [TestCase("N", 600)]
+        [TestCase("D", 555)]
+        public void 目印はタブごとにキーと値で30000文字まで(string format, int limit)
+        {
+            //REQ-01 の 33 (2026-12-22 に実測)。コードの形 (キー 18 文字 + 値 32 文字) は 600 個、値が 36 文字の形は 555 個まで。同じ行でも別の行でも同じ
+            JsonNode? MarkMany(int sheetId, int count) => Send("POST", Root + ":batchUpdate", new JsonObject
+            {
+                ["requests"] = new JsonArray(Enumerable.Range(0, count).Select(i => JsonNode.Parse("{\"createDeveloperMetadata\":{\"developerMetadata\":{\"metadataKey\":\"codeer.lowcode.row\",\"metadataValue\":\"" +
+                    Guid.NewGuid().ToString(format) + "\",\"location\":{\"dimensionRange\":{\"sheetId\":" + sheetId + ",\"dimension\":\"ROWS\",\"startIndex\":" + (i % 2) + ",\"endIndex\":" + (i % 2 + 1) +
+                    "}},\"visibility\":\"PROJECT\"}}}")).ToArray()),
+            });
+
+            MarkMany(9, limit);
+            Assert.That(_status, Is.EqualTo(200));
+            var over = MarkMany(9, 1);
+            Assert.That(Text(over!["error"]), Is.EqualTo("{\"code\":400,\"message\":\"Invalid requests[0].createDeveloperMetadata: Adding the requested developer metadata would exceed the allowed storage limit.\"," +
+                "\"status\":\"INVALID_ARGUMENT\"}"));
+
+            //上限はタブごと (いっぱいのタブがあっても、別のタブには付く)
+            MarkMany(10, 1);
+            Assert.That(_status, Is.EqualTo(200));
+            Assert.That(_mock.DeveloperMetadataCount(Book), Is.EqualTo(limit + 1));
+        }
+
+        [Test]
         public void 読むだけのトークンでは目印で指す読み出しと目印のGETは403()
         {
             //REQ-01 の 35 (D35b・D35d。2026-12-21 に実測)。グリッドの読み出し (D35a) は通る。コードがこの 2 つを送るのは AllowWrite=true (読み書きのスコープ) のときだけ

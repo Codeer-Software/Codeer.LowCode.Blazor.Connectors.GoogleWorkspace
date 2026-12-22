@@ -1,3 +1,4 @@
+using Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server;
 using Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test.Harness;
 using Codeer.LowCode.Blazor.DataIO;
 using Codeer.LowCode.Blazor.Repository.Data;
@@ -399,6 +400,95 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             var result = await _h.UpdateAsync("Project", "000031", d => d.Fields["Amount"] = new NumberFieldData { Value = 1m });
             Assert.That(result.ExceptionMessage, Does.Contain("formula"));
             Assert.That(_h.WriteRequests, Is.Empty);
+        }
+
+        //保護された範囲 (サービス アカウントが「編集できるユーザー」に入っていない)。実物は 403 でなく 400 で断る (REQ-01 の 38)。権限の問題なので Forbidden にする
+        static void AssertProtected(ModuleSubmitResult result)
+        {
+            var e = FindException(result.Exception)!;
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.Forbidden), e.Message);
+            Assert.That(e.StatusCode, Is.EqualTo(System.Net.HttpStatusCode.BadRequest));
+            Assert.That(e.ErrorStatus, Is.EqualTo("INVALID_ARGUMENT"));
+            Assert.That(e.Message, Does.Contain("You are trying to edit a protected cell or object").And.Contain("editors of the protected range"));
+        }
+
+        [Test]
+        public async Task 保護した列への更新はForbiddenで何も書かず目印も残さない()
+        {
+            _h.EditSheet(MockHarness.ProjectsSheet, s => s.ProtectedColumns.Add(4));
+            var before = _h.Rows(MockHarness.ProjectsSheet);
+
+            AssertProtected(await _h.UpdateAsync("Project", "000032", data => data.Fields["Amount"] = new NumberFieldData { Value = 500m }));
+
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet), Is.EqualTo(before));
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+        }
+
+        [Test]
+        public async Task 列を保護したタブは保護していない列の更新だけが通り追加と削除はForbidden()
+        {
+            _h.EditSheet(MockHarness.ProjectsSheet, s => s.ProtectedColumns.Add(4));
+
+            //保護していない列だけの更新は通る
+            AssertSucceeded(await _h.UpdateAsync("Project", "000032", data => data.Fields["Status"] = new TextFieldData { Value = "完了" }));
+            var before = _h.Rows(MockHarness.ProjectsSheet);
+            Assert.That(before[2][3], Is.EqualTo("完了"));
+
+            //行の追加と削除は、保護した列に値を書かなくても断られる (実測)
+            AssertProtected(await _h.AddAsync("Project", "000034", data => data.Fields["Name"] = new TextFieldData { Value = "研修室改修" }));
+            AssertProtected(await _h.DeleteAsync("Project", "000032"));
+
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet), Is.EqualTo(before));
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+        }
+
+        [Test]
+        public async Task ほかの400はInvalidRequestのまま()
+        {
+            _h.Mock.AddFault(new MockFault { Method = "POST", PathContains = "batchUpdateByDataFilter", Status = 400, Message = "Invalid data[0]: something else." });
+
+            var e = FindException((await _h.UpdateAsync("Project", "000032", data => data.Fields["Amount"] = new NumberFieldData { Value = 500m })).Exception)!;
+
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.InvalidRequest));
+            Assert.That(e.Message, Does.Not.Contain("protected range"));
+        }
+
+        [Test]
+        public async Task 目印がいっぱいのタブの更新と削除は掃除を案内して何も書かない()
+        {
+            //外しそこねた目印が、タブの上限まで溜まった形 (実測: キー 18 文字 + 値 32 文字の目印が 600 個で 30,000 文字。REQ-01 の 33)
+            for (var i = 0; i < 600; i++)
+                _h.Mock.AddDeveloperMetadata(MockHarness.SpreadsheetId, MockHarness.ProjectsSheet, 2, GoogleSheetsConnection.RowAnchorKey, Guid.NewGuid().ToString("N"));
+            var before = _h.Rows(MockHarness.ProjectsSheet);
+
+            foreach (var result in new[]
+            {
+                await _h.UpdateAsync("Project", "000032", data => data.Fields["Amount"] = new NumberFieldData { Value = 500m }),
+                await _h.DeleteAsync("Project", "000032"),
+            })
+            {
+                var e = FindException(result.Exception)!;
+                Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.InvalidRequest), e.Message);
+                Assert.That(e.Message, Does.Contain("full of row markers").And.Contain("Nothing was written").And.Contain("deleteDeveloperMetadata").And.Contain("'codeer.lowcode.row'"));
+                //Google の文言も残す
+                Assert.That(e.Message, Does.Contain("would exceed the allowed storage limit").And.Contain("HTTP 400"));
+            }
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet), Is.EqualTo(before));
+            Assert.That(_h.MarkerCount, Is.EqualTo(600));
+
+            //追加は目印を使わないので通る
+            AssertSucceeded(await _h.AddAsync("Project", "000034", FillProject));
+        }
+
+        [Test]
+        public async Task 目印が上限の1つ手前までなら更新できる()
+        {
+            for (var i = 0; i < 599; i++)
+                _h.Mock.AddDeveloperMetadata(MockHarness.SpreadsheetId, MockHarness.ProjectsSheet, 2, GoogleSheetsConnection.RowAnchorKey, Guid.NewGuid().ToString("N"));
+
+            AssertSucceeded(await _h.UpdateAsync("Project", "000032", data => data.Fields["Amount"] = new NumberFieldData { Value = 500m }));
+
+            Assert.That(_h.MarkerCount, Is.EqualTo(599));
         }
 
         [Test]

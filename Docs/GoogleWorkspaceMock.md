@@ -36,6 +36,17 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
 
 セルの書き方: 文字・数値・真偽はそのまま。`{"value": 46376, "format": "DATE"}` (書式つきの数値。`DATE`・`DATE_TIME`・`TIME` など)、`{"formula": "=A1*2", "value": 10}` (数式)、`{"error": "#DIV/0!"}` (エラー値)、`{"format": "DATE"}` (値が無く書式だけのセル)、`{"spill": 30000}` (配列数式が流し込んだ値。入力の無いセル。起点は、同じ列の上にある、数式に `ARRAYFORMULA` を含むセル)。
 
+## 保護と目印の上限
+
+実測 (REQ-01 の 38・33) に合わせた動きです。応答の形は `MockShapeTest` で確かめています。
+
+- **保護した列**: タブに `"protectedColumns": [4]` (0 が A 列) を書くか、テストで `EditSheet(..., s => s.ProtectedColumns.Add(4))` とすると、その列の全体が「サービス アカウントが編集できるユーザーに入っていない保護」になります。
+  その列のセルに書く要求 (`values:batchUpdateByDataFilter`・`values:batchUpdate`) と、そのタブへの行の追加 (`values:append`。保護した列が `null` でも)・行の削除 (`deleteDimension`) を、400 `INVALID_ARGUMENT` で断ります。
+  文言は実物と同じ `You are trying to edit a protected cell or object. Please contact the spreadsheet owner to remove protection if you need to edit.` で、要求の形によって前置き (`Invalid dataFilterValueRange[0]: `・`Invalid requests[0].deleteDimension: `) が付きます。
+  保護していない列だけの更新・読み出し・目印の付け外しは通ります
+- **目印の上限**: 1 つのタブの目印の、キーと値の文字数の合計が 30,000 文字を超える `createDeveloperMetadata` を、400 `INVALID_ARGUMENT` (`Invalid requests[0].createDeveloperMetadata: Adding the requested developer metadata would exceed the allowed storage limit.`) で断ります
+  (コネクターの形の目印は 50 文字なので、600 個まで)。溜まった形を作るには、`AddDeveloperMetadata` (上限を見ずに直接付ける) を使います
+
 ## 受け付ける要求
 
 | 要求 | 内容 |
@@ -114,8 +125,8 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
   - `findDirectMessage`: 実物は、作り物の ID の値によっては 400 `INVALID_ARGUMENT` (`Invalid user resource name`)、`users/メールアドレス` は 403 を返します。モックは、登録していない宛先をどれも 404 にします
   - Chat アプリのいないスペース: 実物の文言は `This Chat app is not a member of this space.` (無いスペースのときと違う)。モックは、無いスペースと同じ文言を返します
   - `error.details` (`reason` など) は返しません
-- 保護された範囲・保護されたタブはありません (実物は、編集できる人に入っていない保護のセルへの書き込みと、保護した列のあるタブでの行の挿入・削除を 400 `INVALID_ARGUMENT` で断ります。2026-12-21 の実測)。
-  閲覧者で共有したブック (読めるが、書き込みは 403)・Sheets API を無効にしたプロジェクト (403・`SERVICE_DISABLED`)・目印の数の上限 (1 つのタブに、コネクターの形の目印が 600 個まで) もありません
+- 保護は、列の全体の保護だけです (タブの `protectedColumns`。下の「保護と目印の上限」)。範囲の保護・見出しの行だけの保護・「警告を表示」の保護・編集できる人の区別はありません。
+  閲覧者で共有したブック (読めるが、書き込みは 403)・Sheets API を無効にしたプロジェクト (403・`SERVICE_DISABLED`) もありません
 - Markdown の「行末の空白 2 つ + 改行」で、モックは空白 2 つを消します。実測の記録は「改行が残る」ことだけで、空白が消えるかは見ていません
 - 行を別の行の上書きで貼り付ける操作 (実物では、目印は動かず行の値だけが変わる) は、テストでセルを直接書き換えて作ります。ブックのコピー (実物では、残っていた目印が同じ ID で付いてくる) はありません
 

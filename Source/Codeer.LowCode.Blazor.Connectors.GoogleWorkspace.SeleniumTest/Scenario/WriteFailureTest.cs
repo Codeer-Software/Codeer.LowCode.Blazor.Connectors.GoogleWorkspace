@@ -7,7 +7,7 @@ using OpenQA.Selenium;
 namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest.Scenario;
 
 /// <summary>
-/// 保存の失敗が利用者に分かる文言で出ること: 書き込みの 5xx (書けたか分からない)・キーの重なり・保存の途中の行のずれ・AllowWrite=false (読むだけ) の Web アプリ。
+/// 保存の失敗が利用者に分かる文言で出ること: 書き込みの 5xx (書けたか分からない)・キーの重なり・保存の途中の行のずれ・保護された列・AllowWrite=false (読むだけ) の Web アプリ。
 /// </summary>
 public class WriteFailureTest
 {
@@ -84,6 +84,28 @@ public class WriteFailureTest
 
         //挿し込んだ行を消して元に戻す
         mock.Mock.EditSheet(MockServer.SpreadsheetId, MockServer.ProjectsSheet, s => s.Rows.RemoveAt(1));
+    }
+
+    [Test]
+    public void 保護された列への保存は権限が無いことを伝えて何も書かない()
+    {
+        var mock = WebDriverManager.Mock;
+        var detail = OpenDetail(_driver, "000033");
+        //金額の列を保護して、サービス アカウントを「編集できるユーザー」に入れていない形 (実物は 400 で断る)
+        mock.Mock.EditSheet(MockServer.SpreadsheetId, MockServer.ProjectsSheet, s => s.ProtectedColumns.Add(4));
+        try
+        {
+            detail.Amount.Input.Edit("9999");
+            var message = _driver.WaitErrorMessage(() => detail.SubmitButton.Submit.Click());
+            message.Contains("書き込む権限がありません").IsTrue();
+            _driver.CloseErrorToasts();
+            mock.FindRow(MockServer.ProjectsSheet, "000033")![4].Is(8000m);
+            mock.Mock.DeveloperMetadataCount(MockServer.SpreadsheetId).Is(0);
+        }
+        finally
+        {
+            mock.Mock.EditSheet(MockServer.SpreadsheetId, MockServer.ProjectsSheet, s => s.ProtectedColumns.Clear());
+        }
     }
 
     [Test]

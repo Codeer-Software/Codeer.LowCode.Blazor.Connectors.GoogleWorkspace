@@ -466,6 +466,9 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         //行の目印 (Developer Metadata) のキー。目印は書き込み 1 回の間だけ付けて、終わったら消す
         internal const string RowAnchorKey = "codeer.lowcode.row";
 
+        //目印がタブの上限まで溜まっているときの、Google の文言 (400 INVALID_ARGUMENT。実測。REQ-01 の 33)
+        const string RowAnchorStorageFullMessage = "would exceed the allowed storage limit";
+
         static JsonObject AnchorFilter(long metadataId)
             => new() { ["developerMetadataLookup"] = new JsonObject { ["metadataId"] = metadataId } };
 
@@ -501,6 +504,15 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 //目印は行の値ではないので、行は何も書いていない (目印が残っても読み書きに影響しない)
                 throw new GoogleWorkspaceException($"{Owner}: could not mark the row of table '{table}' before writing. Nothing was written to the rows. Try again.",
                     GoogleWorkspaceErrorKind.ServiceUnavailable, e.StatusCode, e.ErrorStatus, e);
+            }
+            catch (GoogleWorkspaceException e) when (e.Kind == GoogleWorkspaceErrorKind.InvalidRequest && e.Message.Contains(RowAnchorStorageFullMessage, StringComparison.Ordinal))
+            {
+                //外しそこねた目印が、タブの上限 (30,000 文字。この目印で 600 個。実測) まで溜まっている。Google の文言だけでは、何をすればよいか分からないので案内を足す。
+                //自動では消さない (キーで消すと、ほかのプロセスが書いている途中の目印も消える)
+                throw new GoogleWorkspaceException($"{Owner}: could not mark the row of table '{table}' before writing, because the tab is full of row markers that earlier writes could not remove. " +
+                    "Nothing was written to the rows. Updates and deletes of this tab fail until the markers are removed: while the application is stopped, " +
+                    $"send deleteDeveloperMetadata with the metadataKey '{RowAnchorKey}' to spreadsheets.batchUpdate of the Google Sheets API (see the document of the connector). " +
+                    $"Google said: {e.Message}", GoogleWorkspaceErrorKind.InvalidRequest, e.StatusCode, e.ErrorStatus, e);
             }
             using var _ = json;
             if (json != null && json.RootElement.TryGetProperty("replies", out var replies) && replies.ValueKind == JsonValueKind.Array)

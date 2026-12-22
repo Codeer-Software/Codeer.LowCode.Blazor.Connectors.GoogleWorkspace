@@ -47,6 +47,8 @@ namespace LowCodeApp.Server.Infrastructure
                 result.ExceptionMessage = ToClientMessage(result.Exception!, context);
                 //書く値・タブの中身の問題 (型に合わない値・数式の列・見出しの変更・Google が断った 400)。本番の文言は「サーバーでエラー」で入力やタブの問題だと分からないので、見直すように伝える
                 if (IsRejectedByGoogleSheets(result.Exception)) result.ExceptionMessage = RejectedByGoogleSheetsText + " " + result.ExceptionMessage;
+                //書き込む権限が無い (共有が「閲覧者」・保護された範囲にサービス アカウントが入っていない)。入力の問題ではないので、管理者に伝えてもらう
+                else if (IsForbidden(result.Exception)) result.ExceptionMessage = ForbiddenText + " " + result.ExceptionMessage;
                 //ほかの行とキーが重なった・ほかの人がタブを変えている途中だった (行の並べ替え・挿入・キーの変更)。何も書いていないので、見直してやり直してもらう
                 else if (IsConflict(result.Exception)) result.ExceptionMessage = ConflictText + " " + result.ExceptionMessage;
                 //書けたか分からない (開発時は原文だけになるので、利用者向けの文言を先に付ける。本番の文言は ToClientMessage がこれにする)
@@ -106,6 +108,10 @@ namespace LowCodeApp.Server.Infrastructure
         const string ConflictText = "Google スプレッドシートに保存できませんでした。ほかの行とキーが重なっているか、保存の途中でほかの人が行を動かしました。この行は書き込んでいません。キーを確かめるか、再読み込みしてからやり直してください。";
 
         static bool IsRejectedByGoogleSheets(Exception? ex) => Find(ex, GoogleWorkspaceErrorKind.InvalidRequest);
+
+        const string ForbiddenText = "Google スプレッドシートに書き込む権限がありません。この行は書き込んでいません。管理者に、スプレッドシートの共有と、保護された範囲の「編集できるユーザー」にサービス アカウントが入っているかを確かめてもらってください。";
+
+        static bool IsForbidden(Exception? ex) => Find(ex, GoogleWorkspaceErrorKind.Forbidden);
 
         static bool IsConflict(Exception? ex) => Find(ex, GoogleWorkspaceErrorKind.Conflict);
 

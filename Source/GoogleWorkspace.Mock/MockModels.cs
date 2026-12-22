@@ -74,6 +74,12 @@ namespace GoogleWorkspace.Mock
         /// <summary>シートの行数 (gridProperties.rowCount)。行を足すと増え、消すと減る。</summary>
         public int RowCount { get; set; } = 1000;
         public List<List<MockCell?>> Rows { get; set; } = new();
+        /// <summary>
+        /// 保護されていて、サービス アカウントが「編集できるユーザー」に入っていない列 (0 が A 列。列の全体)。
+        /// 実物 (2026-12-21・22 の実測。REQ-01 の 38): その列のセルに書く要求は 400 INVALID_ARGUMENT。列を保護しているタブは、その列に値を書かなくても、
+        /// 行の追加 (INSERT_ROWS) と行の削除も 400。保護していない列だけの更新・目印の付け外し・読み出しは通る。
+        /// </summary>
+        public List<int> ProtectedColumns { get; set; } = new();
 
         public MockCell? Cell(int row, int column)
             => 0 < row && row <= Rows.Count && 0 <= column && column < Rows[row - 1].Count ? Rows[row - 1][column] : null;
@@ -108,7 +114,7 @@ namespace GoogleWorkspace.Mock
             }
         }
 
-        public MockSheet Clone() => new() { SheetId = SheetId, Title = Title, RowCount = RowCount, Rows = Rows.Select(r => r.Select(c => c?.Clone()).ToList()).ToList() };
+        public MockSheet Clone() => new() { SheetId = SheetId, Title = Title, RowCount = RowCount, ProtectedColumns = ProtectedColumns.ToList(), Rows = Rows.Select(r => r.Select(c => c?.Clone()).ToList()).ToList() };
     }
 
     public sealed class MockSpreadsheet

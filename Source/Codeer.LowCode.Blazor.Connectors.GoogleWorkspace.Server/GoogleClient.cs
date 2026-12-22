@@ -256,6 +256,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                             409 or 412 => GoogleWorkspaceErrorKind.Conflict,
                             429 => GoogleWorkspaceErrorKind.ServiceUnavailable,
                             _ when 500 <= status => isRead ? GoogleWorkspaceErrorKind.ServiceUnavailable : GoogleWorkspaceErrorKind.WriteResultUnknown,
+                            400 when IsProtectedRangeMessage(message) => GoogleWorkspaceErrorKind.Forbidden,
                             _ when 400 <= status => GoogleWorkspaceErrorKind.InvalidRequest,
                             //リダイレクトには従わない。書き込みへの 3xx は、受け取った側が処理したかどうか分からない
                             _ when 300 <= status => isRead ? GoogleWorkspaceErrorKind.Unknown : GoogleWorkspaceErrorKind.WriteResultUnknown,
@@ -266,6 +267,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                         detail.Append(" (HTTP ").Append(status.ToString(CultureInfo.InvariantCulture));
                         if (!string.IsNullOrEmpty(errorStatus)) detail.Append(", ").Append(errorStatus);
                         detail.Append(").");
+                        if (status == 400 && kind == GoogleWorkspaceErrorKind.Forbidden)
+                            detail.Append(" Nothing was written. Add the service account to the editors of the protected range, or remove the protection.");
                         if (kind == GoogleWorkspaceErrorKind.WriteResultUnknown) detail.Append(" Whether the write was processed is unknown. Check the data in Google before retrying.");
                         if (300 <= status && status < 400) detail.Append(" Redirects are not followed.");
                         throw new GoogleWorkspaceException(detail.ToString(), kind, response.StatusCode, errorStatus);
@@ -273,6 +276,13 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 }
             }
         }
+
+        //保護された範囲への書き込みを、Sheets API は 403 でなく 400 INVALID_ARGUMENT で断る (実測。REQ-01 の 38)。権限の問題なので Forbidden に分ける。
+        //見分ける手がかりは文言しか無い (error.status は、ほかの 400 と同じ)。要求の形によって前置きが付く (Invalid requests[0].deleteDimension: You are trying to …)。
+        //Google が文言を変えたら、InvalidRequest (ほかの 400 と同じ扱い) に戻るだけ
+        const string ProtectedRangeMessage = "You are trying to edit a protected cell or object";
+
+        internal static bool IsProtectedRangeMessage(string? message) => message != null && message.Contains(ProtectedRangeMessage, StringComparison.Ordinal);
 
         static async Task<string?> ReadTextAsync(HttpResponseMessage response, CancellationToken cancellationToken)
         {

@@ -9,11 +9,14 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         NotSupported,
         /// <summary>認証に失敗した (サービス アカウントの鍵が違う / 無効。401・トークンの取得の失敗)。</summary>
         Authentication,
-        /// <summary>権限が無い (403)。スプレッドシートの共有・API の有効化・スコープ・Chat アプリの設定を確かめる。</summary>
+        /// <summary>
+        /// 権限が無い (403)。スプレッドシートの共有・API の有効化・スコープ・Chat アプリの設定を確かめる。
+        /// 保護された範囲への書き込み (Google は 400 で断る) も、これにする (保護の「編集できるユーザー」にサービス アカウントを足す)。
+        /// </summary>
         Forbidden,
         /// <summary>対象が無い (404。その主体から見えないときも 404 になる)。</summary>
         NotFound,
-        /// <summary>要求の誤り・データの誤り (400・見出しの不一致・キーの重複・型に合わない値など)。</summary>
+        /// <summary>要求の誤り・データの誤り (400・見出しの不一致・キーの重複・型に合わない値など)。行の目印が溜まって付けられないときも、これ。</summary>
         InvalidRequest,
         /// <summary>ほかの更新と衝突した (409・412)。</summary>
         Conflict,

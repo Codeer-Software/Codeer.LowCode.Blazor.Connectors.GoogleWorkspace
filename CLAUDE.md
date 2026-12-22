@@ -76,7 +76,7 @@ dotnet build-server shutdown
   (`"C:/Program Files/Microsoft Visual Studio/<版>/<エディション>/MSBuild/Current/Bin/MSBuild.exe" <csproj> -restore -m:1 -v:m -p:UseSharedCompilation=false -nodeReuse:false`)
 - dotnet CLI は `MSBUILDDISABLENODEREUSE=1` と `-m:1`。終わったら `dotnet build-server shutdown`
 - ソース (`.cs`・`.csproj`・`.md`・`.json`) は CRLF・UTF-8
-- `.Test` は 191 件・2 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
+- `.Test` は 199 件・2 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
   - `SettingsTest`: 接続文字列の読み取りと誤り・鍵が文言に出ないこと
   - `ConnectionTest`: 偽物の HTTP (`FakeHandler`) で、JWT の形と署名・トークンの持ち回り・401 / 429 / 5xx・書き込みを送り直さないこと・リダイレクト。既定の送信が応答を gzip で求めて展開すること・展開できない gzip の応答を通信の失敗として扱うこと (ループバックのサーバー)
   - `DefinitionTest`: 型の推定・見出しの誤り (見出しのセルがエラーのときは、そのセルを示す。見出しの最後のセルがエラーのときも)・メタ情報のファイル (書き出し・KeepType・読めないファイル)
@@ -84,7 +84,7 @@ dotnet build-server shutdown
   - `MockShapeTest`: モックの応答の形が、実物で見た形 (`Docs/TestEnvironment.md` の 6 章) と同じこと。コネクターを通さずにモックへ要求を渡して JSON を見る。実測した範囲だけ (エラーとトークンの口は、モックが実物と同じ所だけ)
   - `GoogleChatNotifierTest`: モックの Chat API
   - `Live/`: 実物の Google (環境変数 `ConnectionStrings__GoogleSheetsLive`、書き込みは `GoogleWorkspaceTest__AllowWrite=1`、Chat は `GoogleWorkspaceTest__ChatKeyFile`・`ChatSpace`・`AllowSend=1`、配列数式の列がある表は `ConnectionStrings__GoogleSheetsLiveArray`)。足す行のキーは `clb-live-` で始め、最後に消す
-- SeleniumTest (13 件・50 秒ほど。Chrome が要る): `MSBUILDDISABLENODEREUSE=1 dotnet build Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest -m:1` → `dotnet test ... --no-build`。
+- SeleniumTest (14 件・1 分ほど。Chrome が要る): `MSBUILDDISABLENODEREUSE=1 dotnet build Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest -m:1` → `dotnet test ... --no-build`。
   Example のサーバー (`LowCodeApp.Server` のビルド出力) を別プロセスで起動し、DB と App.zip は一時フォルダに作る。モックは同じテストのプロセスの中 (Kestrel)
   - ほとんどのテストが 30 秒の時間切れになり、スクリーンショット (`bin/.../TestResults`) が読み込みの 98% と「An unhandled error has occurred.」のときは、
     Example のクライアント (Blazor WebAssembly) のビルド出力の食い違い (`_framework` のファイルが 404)。`dotnet build Example/LowCodeApp.Server -m:1 --no-incremental` で作り直してから流す
@@ -138,9 +138,9 @@ dotnet build-server shutdown
 - 同じプロセスの書き込みは `WriteLock` で 1 つずつ
 - **制限**: メタ情報を更新した後で配列数式を足した列は、更新するまで読み取り専用にならない (書くと配列数式が壊れる。更新の前の確かめは、流し込み先を数式と見分けられない)。
   更新で値を消すと `""` を送るので、何も無いセルでなく空の文字のセルになる (読み出しは空。`ISBLANK` は FALSE)
-- **制限** (実測): 保護の「編集できるユーザー」にサービスアカウントが入っていないセルへの書き込みは、Google が 400 `INVALID_ARGUMENT` で断る (`InvalidRequest`。403 でない)。
+- **制限** (実測): 保護の「編集できるユーザー」にサービスアカウントが入っていないセルへの書き込みは、Google が 403 でなく 400 `INVALID_ARGUMENT` で断る。コネクターは、文言 (`You are trying to edit a protected cell or object`) で見分けて `Forbidden` にする (2026-12-22 に直した。文言が変わると `InvalidRequest` に戻る)。
   列を保護しているタブでは、その列に値を書かなくても、行の追加 (`INSERT_ROWS`) と削除 (`deleteDimension`) が同じ 400 になる (保護していない列の更新は通る。見出しの行だけの保護なら全部通る)
-- **制限** (実測): 目印は、1 つのタブに 600 個まで (キー 18 文字 + 値 32 文字 = 50 文字 × 600 = 30,000 文字。行ごとの小さい上限は無く、ブックごとの上限は 66,755 個まで付けても当たらなかった)。外しそこねた目印がそこまで溜まると、更新と削除が 400 (`InvalidRequest`) になる。キーで指す `deleteDeveloperMetadata` で全部消せる
+- **制限** (実測): 目印は、1 つのタブに 600 個まで (キー 18 文字 + 値 32 文字 = 50 文字 × 600 = 30,000 文字。行ごとの小さい上限は無く、ブックごとの上限は 66,755 個まで付けても当たらなかった)。外しそこねた目印がそこまで溜まると、更新と削除が 400 (`InvalidRequest`) になる。そのときの例外の文言で、掃除 (キーで指す `deleteDeveloperMetadata`。全部消える) を案内する (`CreateRowAnchorAsync`。自動では消さない: ほかのプロセスの書き込みの途中の目印も消えるため)
 - **制限**: 削除は行番号でしか指せないので、目印の位置を読んでから `deleteDimension` までの間 (続けて送る 2 つの要求の間) に行が動くと別の行を消す (消した後に気づいて伝える)。楽観ロックに使える版は無い
 
 ### 接続 (`GoogleClient`)
@@ -188,7 +188,7 @@ dotnet build-server shutdown
 - M365 の Example の写しを Google 用に直したもの (Starter の Cookie 認証のホスト・.NET 10 + デザイナ (.NET 8) + デザイン)。動かし方は `Docs/Example.md`
 - データソース名は `GoogleSheets`。接続文字列は appsettings に書かず、環境変数 `ConnectionStrings__GoogleSheets` で渡す (`Data/start-example.ps1`。`-Mock` でモック用の使い捨ての鍵を作る)
 - 結線: サーバー `LowCodeApp.Server/Infrastructure/DataService.cs` (`GoogleSheetsMetadataFile.FromDeployedDesign`)、デザイナ `App.xaml.cs`・`DbAccessorFactory.cs`
-- 保存の失敗の文言は `Infrastructure/ExceptionHandlerUtils.cs` (Google が断った `InvalidRequest`・キーの重なりと行のずれ `Conflict`・結果不明 `WriteResultUnknown` を文言の先頭に付ける)
+- 保存の失敗の文言は `Infrastructure/ExceptionHandlerUtils.cs` (Google が断った `InvalidRequest`・書き込む権限が無い `Forbidden`・キーの重なりと行のずれ `Conflict`・結果不明 `WriteResultUnknown` を文言の先頭に付ける)
 - `Design/ServerFiles/googlesheets.GoogleSheets.metadata.json` はモックの初期データから作ったもの (タブの ID 101・102)。SeleniumTest の `ExampleMetadataTest` がモックから取り直したものと同じことを確かめる。デザインを変えたら取り直す
 - デザイン: 案件 `Project` (Id = ProjectId を手入力・依頼の一覧)・依頼 `Request` (Id = OperationId・案件へのリンク)・案件ごとの依頼の金額 `RequestSummary` (クロス集計)・ユーザー
 - `Design/designer.settings.Development.json`・`Design/.ide/` はリポジトリに入れない (`.gitignore`)
@@ -300,7 +300,7 @@ Live テストを流し直すには、サービス アカウントを有効に�
   - 共有ドライブのブック (ファイルの共有でサービスアカウントを編集者に): マイドライブのブックと同じに動く
   - 配列数式: `QUERY`・`FILTER`・`SORT`・`UNIQUE`・`SEQUENCE`・`MAP`・`IMPORTRANGE`・配列リテラルも、`ARRAYFORMULA` と同じ形 (流し込み先に入力が無い・書くと起点が `#REF!`・`values:clear` で戻る)。ピボット テーブルの出力は、見出しも含めて入力が無い (キーを書かない表としては読める)
   - 画面で打った 16〜18 桁の整数は文字として入る (小数は 15 桁の数値)。空白だけのセルは空白の文字。指数の書式は `SCIENTIFIC`。日時はミリ秒まで読める
-  - コネクターを通した例外: 存在しないブックは `NotFound`、共有していない・閲覧者の書き込み・API の無効は `Forbidden`、保護・目印の上限は `InvalidRequest`。文言にブックの ID・ホスト名は入らない (API の無効のときの Google の案内の URL を除く)
+  - コネクターを通した例外: 存在しないブックは `NotFound`、共有していない・閲覧者の書き込み・API の無効は `Forbidden`、保護・目印の上限は `InvalidRequest` (この回の結果。保護は、2026-12-22 に `Forbidden` へ直した)。文言にブックの ID・ホスト名は入らない (API の無効のときの Google の案内の URL を除く)
   - この回の 180 件ほどの応答に、3xx は 1 件も無い (6 章の 59。429・5xx も出なかった、というのは実測したセッションの記述で、数の記録は 3xx だけ)。`Live/` の 6 件が、gzip の直しの後に実物で成功
   - Chat: インタラクティブ機能をオフにしたままでは、新しい利用者はアプリを見つけられない (オンに戻すと入れ直せ、DM は前と同じスペース)。アプリを入れていない実在の利用者との DM は 404 (居ない利用者と同じ)。
     メンバーでない利用者へのメンションも 200 で投稿され、画面の見え方もメンバーのときと同じだが、その人には通知が届かない (足されもしない)。同じ `requestId` は 53 分後も初めの投稿が返る。ミュートした DM・スペースは、スマートフォンの Gmail アプリ・Chat アプリでも通知が出ない。
@@ -326,6 +326,7 @@ Live テストを流し直すには、サービス アカウントを有効に�
 - 本体の `ModuleDataIO` を通して: 一覧 (先頭ゼロ・0 円・日本語・日付)、条件 (一致・大小・部分一致・空・and / or・否定)、並び・2 ページ目・総件数、Id での 1 件、リンクの結合とリンク越しの条件・並び、一覧の項目での条件 (exists)、集計 (合計 23,000・U01 かつ進行中 2 件・軸)
 - 追加 (RAW・INSERT_ROWS・シリアル値・途中に空の行があるタブ)・GUID の採番・キーの重なり・更新 (書く列だけ・書式が残る)・削除・タブの ID が 0 のタブ・AllowWrite=false・キーの無い表・数式の列・行のずれの検出・倍精度で表せない数
 - 数値の読み出し: 計算の結果の端数を 15 桁に丸めること (丸めた値で一致の条件に合う)・指数表記の値・decimal に入らない大きさの値は読めないこと (実物の JSON の字面で)
+- 保護された列 (モックの `protectedColumns`): 保護した列への更新・列を保護したタブへの追加と削除が `Forbidden` で、何も書かず目印も残さないこと・保護していない列の更新は通ること・ほかの 400 は `InvalidRequest` のままなこと。目印がいっぱい (600 個) のタブの更新と削除が、掃除を案内する文言になること (追加は通る)。**この 2 つの直しは、実物では流していない** (検証の環境を片付けた後に直した。見分ける文言は、実測の記録のもの)
 - 配列数式: 流し込み先の列と見出しのセルが数式の列を読み取り専用と推定すること・その列がある表に行を足しても配列数式が壊れないこと (モックは、流し込み先に値や `""` を書くと起点を `#REF!` にする)・値の無い列に `""` を送らないこと
 - キーの重複 / 空・見出しの変更・MaxRows 超え・セルのエラー・型に合わない値の例外、タブの名前を変えても読めること、途中の空行
 - Chat: DM・DM なし・スペース (許可 / 不許可)・宛先 / リンク / 題 / messageId の誤り・大きすぎる本文・429・応答なしからの確かめ (Sent / Unknown)・送り直しで重ならないこと・書式の指定・400 で断られたときの確かめ (Sent / Failed / Unknown)・無いスペース (Forbidden)・形の合わないスペースの ID (Rejected)・投稿が 409 のときの確かめ (Sent / Unknown)・投稿が 404 (SpaceNotFound)・DM を引く要求が 400 (Rejected)
@@ -333,7 +334,7 @@ Live テストを流し直すには、サービス アカウントを有効に�
 - セルのエラー (`errorValue`) とエラーの文字を入力したセルの区別
 - モックの応答の形が実測と同じこと (`MockShapeTest`。トークンの応答・別の鍵の署名・存在しないブック・範囲の誤りと無いタブ・壊れたトークン・読むだけのトークンでの書き込みと目印の読み出しも)
 - Designer: Example のデザイナで、メタ情報が無いときの案内・あるときは案内なし・接続文字列の誤り (開ける・案内・更新のエラー)・メニューの更新がモック相手に成功すること (DesignerTest)
-- Example: モックにつないで、一覧 (先頭ゼロ・0 円・日本語)・検索・並び・詳細・追加 / 更新 / 削除がモックに反映されること・AllowWrite=false・5xx の文言・キーの重なりの文言・行のずれの文言 (SeleniumTest)。起動のスクリプト (`-Mock`) で一覧と集計を画面で
+- Example: モックにつないで、一覧 (先頭ゼロ・0 円・日本語)・検索・並び・詳細・追加 / 更新 / 削除がモックに反映されること・AllowWrite=false・5xx の文言・キーの重なりの文言・行のずれの文言・保護された列の文言 (SeleniumTest)。起動のスクリプト (`-Mock`) で一覧と集計を画面で
 
 ### 未確認 (実物の Google で見ていない。`Docs/TODO.md` の 1・項目ごとの一覧は `Docs/Details/Req01Status.md`)
 
@@ -353,8 +354,8 @@ Live テストを流し直すには、サービス アカウントを有効に�
 - 会社の組織の設定と違う組織 (組織の外との共有を止めている・鍵の作成を止めている) での動き
 - 本体の新しい版 (1.4 系) での動き (参照は 1.3.76)・NuGet パッケージとして別のホストに入れたときの動き (Example はプロジェクト参照。相手はモックで足りる。管理者の権限は要らない見込み)
 - 実測の根拠が弱い所 (1 回目の生の記録は消してある・コピーのブックの項目は画面でなく API で用意したタブ・同時の追加は 2 つずつ 10 回) と、モックと実物の違いの残りは `Docs/Details/Req01Status.md`。
-- **実測で分かったが、コードを直すかを決めていない所** (`Docs/Details/Req01Status.md` の「2 回目の実測で出た、決めていないこと」): 保護の 400 を `Forbidden` にするか・列を保護したタブへの追加を `OVERWRITE` で送るか・
-  Sheets API が無効のときの文言 (プロジェクトの番号が入る)・目印がいっぱいのときの文言・decimal に入らない大きさの数値の文言 (数値なのに「数値でない」と言う。小さすぎる値は 0 になる)・見出しのセルが数式の列を列ごと読み取り専用にする動き (わざと変えていない。2 回目の実測で、`ARRAYFORMULA` のほかの 8 つの形でも流し込み先に入力が無いことを見た)
+- **実測で分かったが、コードを直すかを決めていない所** (`Docs/Details/Req01Status.md` の「2 回目の実測で出た、決めていないこと」): 列を保護したタブへの追加を `OVERWRITE` で送るか・
+  Sheets API が無効のときの文言 (プロジェクトの番号が入る)・decimal に入らない大きさの数値の文言 (数値なのに「数値でない」と言う。小さすぎる値は 0 になる)・見出しのセルが数式の列を列ごと読み取り専用にする動き (わざと変えていない。2 回目の実測で、`ARRAYFORMULA` のほかの 8 つの形でも流し込み先に入力が無いことを見た)
 
 ### 未実装
 

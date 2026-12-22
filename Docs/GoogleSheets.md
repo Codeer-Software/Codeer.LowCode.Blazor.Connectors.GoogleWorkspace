@@ -27,7 +27,7 @@ Elaphos のモジュールを、Google スプレッドシートのタブ (シー
 | 403 で「Google Sheets API has not been used in project … before or it is disabled.」 | 1 の Sheets API を有効にしていない。文言に、有効にする画面の URL とプロジェクトの番号が入ります。有効にすると、すぐ通ります |
 | 403 で「The caller does not have permission」 | 読み出しで出るなら、3 の共有をしていない。書き込みだけで出るなら、共有が「閲覧者」になっている |
 | 404 で「Requested entity was not found.」 | スプレッドシートの ID が違う |
-| 400 で「You are trying to edit a protected cell or object.」 | 書こうとしたセルが保護されている (下の「制限」の「保護」) |
+| 400 で「You are trying to edit a protected cell or object.」(例外の種類は `Forbidden`) | 書こうとしたセルが保護されている (下の「制限」の「保護」)。Google は 403 でなく 400 で断りますが、権限の問題なので、コネクターは `Forbidden` にします |
 
 アクセスを止めたいとき:
 
@@ -123,10 +123,11 @@ Provider=GoogleSheets;SpreadsheetId=<スプレッドシートの ID>;Sheets=Proj
 - 削除だけは行の番号で消します (Google の行の削除は番号でしか指せないため)。目印の位置を読んでから消すまでのごく短い間に行が動くと、**別の行を消してしまう**ことがあります。そのときは消した後の確かめ (目印が残っている = 頼んだ行が残っている) で気づき、別の行を消したこと・スプレッドシートの版の履歴から戻すことを伝えるエラー (結果不明の扱い) になります
 - 目印を外すのに失敗すると、目印が行に残ります (画面には出ず、画面から見る・消す手段もありません)。数が少ないうちは動作に影響しませんが、**1 つのタブに 600 個溜まると、そのタブの更新と削除ができなくなります**
   (目印を付ける要求が 400 で断られます。文言は「Adding the requested developer metadata would exceed the allowed storage limit.」。追加は通ります。実物で確かめました)。
+  このときの例外の文言には、下の掃除の要求の案内が入ります (`the tab is full of row markers …`。種類は `InvalidRequest`)。
   溜まった目印は、Sheets API の `spreadsheets.batchUpdate` に `{"requests":[{"deleteDeveloperMetadata":{"dataFilter":{"developerMetadataLookup":{"metadataKey":"codeer.lowcode.row"}}}}]}` を送ると、全部消えます (実物で確かめました)。
   目印には作った日時が無く、古いものだけを選べません。書き込みの途中の目印も消えるので、アプリを止めているときに送ります
 - **保護**: 保護された範囲への書き込みは、保護の「編集できるユーザー」にサービスアカウントが入っていれば通ります。「編集するときに警告を表示する」の保護は、書き込みを止めません。
-  サービスアカウントが入っていない保護のセルに書くと、Google が 400 で断ります (何も書かれません。実物で確かめました)
+  サービスアカウントが入っていない保護のセルに書くと、Google が 400 で断ります (何も書かれません。実物で確かめました)。例外の種類は、権限が無いときと同じ `Forbidden` です (Google の文言で見分けています。文言が変わると `InvalidRequest` になります)
   - **列を保護しているタブ (計算の列だけを保護している、など) には、行を追加・削除できません。** その列に値を書かなくても、行を挿し込む・消すことが、保護した列を触る扱いになるためです。保護していない列の更新は通ります。
     行を足す・消すなら、その保護の「編集できるユーザー」にサービスアカウントを足してください
   - 見出しの行だけを保護しているタブは、追加・更新・削除とも通ります

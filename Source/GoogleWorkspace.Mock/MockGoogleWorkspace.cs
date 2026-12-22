@@ -77,6 +77,7 @@ namespace GoogleWorkspace.Mock
                             SheetId = t!["sheetId"]?.GetValue<int>() ?? 0,
                             Title = t["title"]!.GetValue<string>(),
                             RowCount = t["rowCount"]?.GetValue<int>() ?? 1000,
+                            ProtectedColumns = (t["protectedColumns"] as JsonArray ?? new()).Select(e => e!.GetValue<int>()).ToList(),
                         };
                         foreach (var row in t["rows"] as JsonArray ?? new())
                             sheet.Rows.Add((row as JsonArray ?? new()).Select(MockCell.FromJson).ToList());
@@ -136,6 +137,18 @@ namespace GoogleWorkspace.Mock
         public void EditSheet(string spreadsheetId, int sheetId, Action<MockSheet> edit)
         {
             lock (_sync) edit(FindSpreadsheet(spreadsheetId)!.Sheets.First(e => e.SheetId == sheetId));
+        }
+
+        /// <summary>行に目印を直接付ける (テストの準備。row は 1 始まり。外しそこねた目印が溜まった形を作る。上限は見ない)。</summary>
+        public void AddDeveloperMetadata(string spreadsheetId, int sheetId, int row, string key, string value)
+        {
+            lock (_sync)
+            {
+                var spreadsheet = FindSpreadsheet(spreadsheetId)!;
+                var sheet = spreadsheet.Sheets.First(e => e.SheetId == sheetId);
+                while (sheet.Rows.Count < row) sheet.Rows.Add(new());
+                spreadsheet.DeveloperMetadata.Add(new MockDeveloperMetadata { MetadataId = ++_metadataNumber + 1000, Key = key, Value = value, Visibility = "PROJECT", Sheet = sheet, Row = sheet.Rows[row - 1] });
+            }
         }
 
         /// <summary>タブの写し。</summary>
@@ -217,6 +230,12 @@ namespace GoogleWorkspace.Mock
             503 => "UNAVAILABLE",
             _ => "INTERNAL",
         };
+
+        //保護された範囲への書き込みを断る文言 (実測。REQ-01 の 38)。403 でなく 400 INVALID_ARGUMENT。要求の形によって前置きが付く
+        const string ProtectedMessage = "You are trying to edit a protected cell or object. Please contact the spreadsheet owner to remove protection if you need to edit.";
+
+        //タブごとの目印の入れ物の大きさ (キーと値の文字数の合計。実測。REQ-01 の 33: 50 文字の目印が 600 個・54 文字の目印が 555 個まで入る)
+        const int MetadataStorageLimit = 30000;
 
         static MockResponse Error(int status, string message, string statusName, int? retryAfter = null)
             => new(status, new JsonObject { ["error"] = new JsonObject { ["code"] = status, ["message"] = message, ["status"] = statusName } }, retryAfter);
@@ -596,6 +615,8 @@ namespace GoogleWorkspace.Mock
             if (query.GetValueOrDefault("valueInputOption") != "RAW") throw new MockError(400, "The mock supports only valueInputOption=RAW.");
             if (query.GetValueOrDefault("insertDataOption") != "INSERT_ROWS") throw new MockError(400, "The mock supports only insertDataOption=INSERT_ROWS.");
             var (sheet, firstRow, _, firstColumn, _) = ParseRange(spreadsheet, range);
+            //実測: 列を保護しているタブは、その列に値を書かなくても (null でも)、行を挿し込めない。前置きは付かない
+            if (sheet.ProtectedColumns.Count != 0) throw new MockError(400, ProtectedMessage);
             var values = (JsonNode.Parse(body)?["values"] as JsonArray) ?? throw new MockError(400, "values is required.");
             var tableFirst = Math.Max(firstRow, 1);
             while (tableFirst <= sheet.Rows.Count && sheet.IsEmptyRow(tableFirst)) tableFirst++;
@@ -659,6 +680,7 @@ namespace GoogleWorkspace.Mock
                     var c = firstColumn;
                     foreach (var value in row as JsonArray ?? new())
                     {
+                        if (value != null && sheet.ProtectedColumns.Contains(c - 1)) throw new MockError(400, ProtectedMessage);
                         sheet.SetCell(r, c - 1, RawCell(value));
                         if (value != null) sheet.BlockArrays(r, c - 1);
                         c++;
@@ -687,6 +709,9 @@ namespace GoogleWorkspace.Mock
                     var start = range["startIndex"]!.GetValue<int>();
                     var end = range["endIndex"]!.GetValue<int>();
                     if (start < 0 || end <= start || sheet.RowCount < end) throw new MockError(400, "Invalid range.");
+                    //実測: 列を保護しているタブは、行を消せない
+                    if (sheet.ProtectedColumns.Count != 0)
+                        throw new MockError(400, "Invalid requests[" + index.ToString(CultureInfo.InvariantCulture) + "].deleteDimension: " + ProtectedMessage);
                     for (var i = end - 1; start <= i; i--) if (i < sheet.Rows.Count) sheet.Rows.RemoveAt(i);
                     sheet.RowCount -= end - start;
                     replies.Add(new JsonObject());
@@ -715,6 +740,9 @@ namespace GoogleWorkspace.Mock
                         Row = sheet.Rows[start],
                     };
                     if (spreadsheet.DeveloperMetadata.Any(e => e.MetadataId == metadata.MetadataId)) throw new MockError(400, "Duplicate metadataId.");
+                    //実測 (REQ-01 の 33): タブの目印のキーと値が、合わせて 30,000 文字を超えると断られる (保護されたタブでも、目印は付く)
+                    if (MetadataStorageLimit < spreadsheet.DeveloperMetadata.Where(e => e.Sheet == sheet).Sum(e => e.Key.Length + e.Value.Length) + metadata.Key.Length + metadata.Value.Length)
+                        throw new MockError(400, "Invalid requests[" + index.ToString(CultureInfo.InvariantCulture) + "].createDeveloperMetadata: Adding the requested developer metadata would exceed the allowed storage limit.");
                     spreadsheet.DeveloperMetadata.Add(metadata);
                     replies.Add(new JsonObject { ["createDeveloperMetadata"] = new JsonObject { ["developerMetadata"] = MetadataJson(metadata) } });
                 }
@@ -836,8 +864,10 @@ namespace GoogleWorkspace.Mock
             var cellsUpdated = 0;
             var sheetsUpdated = new HashSet<MockSheet>();
             var columnsUpdated = new HashSet<(MockSheet, int)>();
+            var dataIndex = -1;
             foreach (var data in request["data"] as JsonArray ?? new())
             {
+                dataIndex++;
                 if ((data?["majorDimension"]?.GetValue<string>() ?? "ROWS") != "ROWS") throw new MockError(400, "The mock supports only ROWS.");
                 var filter = data!["dataFilter"] as JsonObject ?? throw new MockError(400, "dataFilter is required.");
                 var matched = MatchMetadata(spreadsheet, filter);
@@ -847,6 +877,9 @@ namespace GoogleWorkspace.Mock
                 var written = Enumerable.Range(0, cells.Count).Where(c => cells[c] != null).ToList();
                 //書くセルが 1 つも無い (全部 null) 要求は実物で見ていない。モックは、合う行が無いときと同じ応答にする
                 if (written.Count == 0) continue;
+                //実測: 保護した列のセルに書く要求は断られる (保護していない列だけなら通る)
+                if (matched.Any(m => written.Any(m.Sheet.ProtectedColumns.Contains)))
+                    throw new MockError(400, "Invalid dataFilterValueRange[" + dataIndex.ToString(CultureInfo.InvariantCulture) + "]: " + ProtectedMessage);
                 foreach (var metadata in matched)
                 {
                     var row = metadata.RowNumber!.Value;
