@@ -1,4 +1,5 @@
 using Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest.Harness;
+using System.Diagnostics;
 using NUnit.Framework.Interfaces;
 using OpenQA.Selenium;
 using OpenQA.Selenium.Chrome;
@@ -17,6 +18,13 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest
         /// <summary>画面の変化を待つ上限。超えたらフリーズとみなして失敗にする。</summary>
         public static readonly TimeSpan WaitTimeout = TimeSpan.FromSeconds(30);
 
+        /// <summary>
+        /// ログインしてから最初の画面 (Blazor WebAssembly) が出るまでの上限。ふつうは数秒。
+        /// 超えたら、どのテストも画面を待って時間切れになるだけなので、テストを始めずに全体を失敗にする
+        /// (Example のクライアントのビルド出力が食い違って、_framework のファイルが 404 になっているとき)。
+        /// </summary>
+        public static readonly TimeSpan StartupTimeout = TimeSpan.FromSeconds(10);
+
         static MockServer? _mock;
         static AppServer? _server;
         static IWebDriver? _driver;
@@ -29,15 +37,63 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest
         public static async Task StartAsync()
         {
             Settings.DefaultWaitTime = WaitTimeout;
-            _mock = await MockServer.StartAsync();
-            //Google Chat の通知 (メンションの届け方) もモックへ送る
-            _server = await AppServer.StartAsync(_mock.ConnectionString(), settings: _mock.ChatSettings());
+            try
+            {
+                _mock = await MockServer.StartAsync();
+                //Google Chat の通知 (メンションの届け方) もモックへ送る
+                _server = await AppServer.StartAsync(_mock.ConnectionString(), settings: _mock.ChatSettings());
 
-            _driver = CreateChrome();
+                _driver = CreateChrome();
 
-            _driver.Url = BaseUrl;
-            _driver.AttachLoginForm().Login("admin", "admin");
-            _driver.WaitUntil(() => !_driver.Url.Contains("login.html", StringComparison.OrdinalIgnoreCase));
+                _driver.Url = BaseUrl;
+                _driver.AttachLoginForm().Login("admin", "admin");
+                _driver.WaitUntil(() => !_driver.Url.Contains("login.html", StringComparison.OrdinalIgnoreCase));
+                WaitClientStarted(_driver);
+            }
+            catch
+            {
+                //ここで失敗すると、この名前空間のテストは 1 つも走らない。起動したものは止めておく
+                await StopAsync();
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// 最初の画面が出るまで待つ。出なければ、原因の見当と直し方を付けて失敗にする。
+        /// index.html は、クライアントが動き出すまで読み込みの表示 (.loading-progress) を出し、止まると #blazor-error-ui を出す。
+        /// </summary>
+        static void WaitClientStarted(IWebDriver driver)
+        {
+            const string script =
+                "var e = document.getElementById('blazor-error-ui'); if (e && getComputedStyle(e).display !== 'none') return 'error';" +
+                "var a = document.getElementById('app'); return a && a.children.length > 0 && !a.querySelector('.loading-progress') ? 'started' : 'loading';";
+            var watch = Stopwatch.StartNew();
+            var state = "loading";
+            while (watch.Elapsed < StartupTimeout)
+            {
+                state = (string)((IJavaScriptExecutor)driver).ExecuteScript(script)!;
+                if (state != "loading") break;
+                Thread.Sleep(200);
+            }
+            if (state == "started")
+            {
+                TestContext.Progress.WriteLine($"The client started in {watch.Elapsed.TotalSeconds:0.0} seconds.");
+                return;
+            }
+
+            var errors = new List<string>();
+            try
+            {
+                errors.AddRange(driver.Manage().Logs.GetLog(LogType.Browser).Select(e => e.Message).Where(e => e.Contains("404", StringComparison.Ordinal) || e.Contains("_framework", StringComparison.Ordinal)).Take(5));
+            }
+            catch (WebDriverException) { }
+            throw new InvalidOperationException(
+                (state == "error"
+                    ? $"The client (Blazor WebAssembly) stopped with an unhandled error {watch.Elapsed.TotalSeconds:0.0} seconds after login."
+                    : $"The client (Blazor WebAssembly) did not start within {StartupTimeout.TotalSeconds:0} seconds after login.") +
+                " No test was run. The build output of Example/LowCodeApp.Client is probably inconsistent (files under _framework return 404)." +
+                " Rebuild it, then run the tests again: dotnet build Example/LowCodeApp.Server -m:1 --no-incremental" +
+                (errors.Count == 0 ? string.Empty : "\nBrowser console:\n" + string.Join("\n", errors)));
         }
 
         public static async Task StopAsync()
