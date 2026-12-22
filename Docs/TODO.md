@@ -69,7 +69,7 @@
 3. パッケージを作り、Example とは別のホストに、プロジェクト参照でなくパッケージとして入れて確かめる (**2026-12-22 に確かめた: 3 つのパッケージ (0.1.0) を作り、Example の写しをパッケージ参照に替えたホストで、SeleniumTest 17 件・DesignerTest 5 件が通り、`ai-refresh` が `_specs/GoogleSheets.md` を書き出した。相手はモック。公開の前に csproj やコードを変えたら、同じ手順でやり直す**):
    1. パッケージを、リポジトリの外のフォルダに作る。Server と Extras は `dotnet pack <プロジェクト> -c Release -o <フォルダ>`。Designer は WPF なので、VS の MSBuild で Release をビルドする (`-restore -p:Configuration=Release -p:PackageOutputPath=<フォルダ>`。`-t:Pack` だけでは NU5026 で失敗する)
    2. パッケージの中身を見る: `lib/` の DLL・README・LICENSE と、依存 (Server → 本体 1.4.1。Designer → Server 0.1.0・本体 1.4.1・本体の Designer 1.4.1。Extras → Server 0.1.0・Extras.Server 0.42.0)
-   3. `Source/Example` をリポジトリの外に写し (`bin`・`obj`・`.ide`・`designer.settings.Development.json` は除く)、`LowCodeApp.Server`・`LowCodeApp.Designer`・`Tools/UpdateMetadata` の csproj の、コネクターへのプロジェクト参照をパッケージ参照 (0.1.0) に替える
+   3. `Source/Example` をリポジトリの外に写し (`bin`・`obj`・`.ide`・`designer.settings.Development.json` は除く)、`LowCodeApp.Server`・`LowCodeApp.Designer`・`Tools/UpdateMetadata`・`Tools/ListChatUsers` の csproj の、コネクターへのプロジェクト参照をパッケージ参照 (0.1.0) に替える
    4. 写しに `nuget.config` を置く: パッケージの入るフォルダ (`globalPackagesFolder`) を写しの隣にし、利用者のキャッシュ (`%USERPROFILE%\.nuget\packages`) は `fallbackPackageFolders` に、1 のフォルダを `packageSources` に書く
       (**利用者のキャッシュに、公開前の 0.1.0 を入れない**。入ると、公開した後も、その PC では手元で作った方が使われる)
    5. 写しをビルドする (`LowCodeApp.Server` は dotnet、`LowCodeApp.Designer` は VS の MSBuild)
@@ -77,9 +77,11 @@
    7. 写しのデザイナで `LowCodeApp.Designer.exe ai-refresh <デザインの写し> --out-dir <フォルダ> --out <結果>` を流し、`_specs/GoogleSheets.md` が書き出されることを見る (リポジトリの `SpecDocs/GoogleSheets.md` と同じ内容)
    8. 写しとパッケージのフォルダを消す
 
-   見ていないこと: パッケージを参照するホストを実物の Google につなぐこと (Google の側の動きは、パッケージにしても変わらない)・NuGet のサーバーから取ったパッケージ (手元のフォルダから入れた)。
+   **実物にもつないだ** (2026-12-22。削除の直しの後のソースでパッケージを作り直し、パッケージ参照のホスト (Web アプリと道具 2 つ) を、Live 用のブックと実物の Chat につないだ。
+   画面で、一覧・クロス集計・追加 / 更新 / 削除・連絡の保存とメンションの通知が動いた。結果は `Docs/TestEnvironment.md` の 6 章「パッケージを参照するホストを実物に」)。
+   見ていないこと: パッケージ参照のデザイナを実物につなぐこと (メニューのメタ情報の更新。同じ処理を呼ぶ道具 `Tools/UpdateMetadata` は実物で動いた)・NuGet のサーバーから取ったパッケージ (手元のフォルダから入れた)。
    気づいたこと: パッケージに XML のドキュメント (IntelliSense に出る説明) は入っていない (csproj に `GenerateDocumentationFile` が無い。M365 のコネクターも同じ)
-   相手はモックで足りる (Google の側の動きは、パッケージにしても変わらない)。実物に 1 回つなぐなら、Sheets の Live テストで足り、要るのはサービス アカウントの有効化と鍵の作り直しだけ (管理者の権限は要らない見込み。Chat の Live テストまで流し直す必要は薄い)
+   やり直すときの相手は、モックで足りる (Google の側の動きは、パッケージにしても変わらない)。実物につなぐなら、写しのホストのビルド出力を、一時フォルダの DB と App.zip・環境変数の接続文字列で起動する (検証の環境が残っている間は、そのまま流せる)
 4. 公開はユーザーがする
 
 ## 3. 読み出しを BigQuery に任せる設定 (大きい表向け)
