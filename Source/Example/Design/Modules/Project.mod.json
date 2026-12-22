@@ -102,6 +102,11 @@
       "CanNavigateToDetail": true,
       "DisplayName": "依頼",
       "SearchCondition": {
+        "SortConditions": [
+          {
+            "Variable": "RequestDate.Value"
+          }
+        ],
         "ModuleName": "Request",
         "Condition": {
           "Children": [
@@ -119,12 +124,7 @@
           ],
           "Name": "",
           "TypeFullName": "Codeer.LowCode.Blazor.Repository.Match.MultiMatchCondition"
-        },
-        "SortConditions": [
-          {
-            "Variable": "RequestDate.Value"
-          }
-        ]
+        }
       },
       "Name": "Requests",
       "TypeFullName": "Codeer.LowCode.Blazor.Repository.Design.ListFieldDesign"
@@ -151,9 +151,9 @@
               {
                 "Layout": {
                   "FieldName": "BackButton",
+                  "FontSize": 30,
                   "Name": "",
-                  "TypeFullName": "Codeer.LowCode.Blazor.Repository.Design.FieldLayoutDesign",
-                  "FontSize": 30
+                  "TypeFullName": "Codeer.LowCode.Blazor.Repository.Design.FieldLayoutDesign"
                 },
                 "Width": 60
               },

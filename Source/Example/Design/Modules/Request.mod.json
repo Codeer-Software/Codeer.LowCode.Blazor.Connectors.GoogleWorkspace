@@ -121,9 +121,9 @@
               {
                 "Layout": {
                   "FieldName": "BackButton",
+                  "FontSize": 30,
                   "Name": "",
-                  "TypeFullName": "Codeer.LowCode.Blazor.Repository.Design.FieldLayoutDesign",
-                  "FontSize": 30
+                  "TypeFullName": "Codeer.LowCode.Blazor.Repository.Design.FieldLayoutDesign"
                 },
                 "Width": 60
               },
