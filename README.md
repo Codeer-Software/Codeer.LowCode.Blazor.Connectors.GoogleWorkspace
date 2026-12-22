@@ -75,7 +75,7 @@ var result = await notifier.SendAsync(new GoogleChatNotification(
 詳しくは [Docs/GoogleChat.md](Docs/GoogleChat.md)。
 
 Codeer.LowCode.Blazor.Extras の RichTextField でメンションされた人に通知を出すなら、パッケージ `Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Extras` の `GoogleChatMentionNotifier` を、Extras の届け方の対応表に並べます
-(同じ文書の「メンションの通知を Google Chat に送る」。モックで確かめただけで、実物の Google Chat では、まだ通していません)。
+(同じ文書の「メンションの通知を Google Chat に送る」。2026-12-22 に、実物の Google Chat で、利用者 1 人を相手に通しました)。
 
 ## サンプルアプリとテスト
 

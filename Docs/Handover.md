@@ -16,7 +16,7 @@ Elaphos (Codeer.LowCode.Blazor) を Google Workspace につなぐコネクター
 | 項目 | 状態 |
 |---|---|
 | Server (コネクター・Chat の通知) | 実装済み。ビルドの警告 0 |
-| Extras (メンションの通知を Google Chat に出す届け方) | 実装済み (2026-12-22)。Extras の RichTextField のメンション → `GoogleChatMentionNotifier` → Chat の DM。モックで確かめただけで、実物の Google Chat では通していない |
+| Extras (メンションの通知を Google Chat に出す届け方) | 実装済み (2026-12-22)。Extras の RichTextField のメンション → `GoogleChatMentionNotifier` → Chat の DM。同じ日に、実物の Google Chat でも通した (利用者 1 人) |
 | Designer (メニュー・デザインチェック・AI 用の仕様) | 実装済み。Example のデザイナに組み込んで、DesignerTest で動かしている |
 | モック (`GoogleWorkspace.Mock`) | 実装済み。単独でも動く |
 | テスト (`.Test`) | 218 件、全部通る (2 秒ほど)。モック + 本物のコネクター + 本体の `ModuleDataIO` と、偽物の HTTP、モックの応答の形 (`MockShapeTest`)。ほかに Live テスト 6 件 (環境変数が無ければ Ignore) |
@@ -97,18 +97,18 @@ Designer は WPF なので VS の MSBuild でビルドします (CLAUDE.md の�
 更新は目印で指して書くので、確かめた後に行が動いても目印の行に書きます。削除は Google の行の削除が番号でしか指せないため、目印の位置を読んでから消すまでの短い間に行が動くと別の行を消すことがあります
 (消した後に目印が残っていればそれと気づき、「別の行を消した可能性」のエラーにします)。`Docs/GoogleSheets.md` の「制限」。
 
-### メンションから Google Chat へは、つないだ (実物では通していない)
+### メンションから Google Chat へは、つないだ
 
 2026-12-22 に、M365 の Teams の通知 (`Connectors.M365.Extras` の `TeamsMentionNotifier`) を手本に作りました。Extras の届け方の口 (`IPersonalNotifier`。Extras.Server 0.42.0) は公開済みです。
 
 - 届け方は新しいパッケージ `Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Extras` の `GoogleChatMentionNotifier` (`Docs/GoogleChat.md` の「メンションの通知を Google Chat に送る」)
 - Example に、連絡 (`Notes` のタブ・本文は RichTextField) と届け方の対応表を足した (`Docs/Example.md` の「メンションの通知を Google Chat に送る」)
-- そのために、本体を 1.3.76 から 1.4.1 へ、Extras を 0.40.0 (Extras.Server は 0.42.0) へ上げた。上げた後も、モック相手のテストは全部通る。実物の Live テストは、1.4.1 では流していない
-- **確かめたのはモックだけ** (届け方の単体のテストと、Example の画面からの通し)。実物の Google Chat で通すのは TODO の 3 (Chat の検証の環境を戻す必要がある)
+- そのために、本体を 1.3.76 から 1.4.1 へ、Extras を 0.40.0 (Extras.Server は 0.42.0) へ上げた。上げた後も、モック相手のテストは全部通る。実物の Live テストも、6 件とも 1.4.1 で通った (2026-12-22)
+- 確かめたのは、モック (届け方の単体のテストと、Example の画面からの通し) と、実物の Google Chat (2026-12-22。利用者 1 人。画面でメンションして保存 → DM に投稿 → リンクで連絡の画面が開く。`Docs/TestEnvironment.md` の 6 章「メンションの通知の通し」)
 
 ## 次にやること
 
-`Docs/TODO.md` の 5 つ (実物の Google での確かめ・NuGet の公開・メンションの通知を実物の Google Chat で通すこと・読み出しを BigQuery に任せる設定・Google ドライブのファイルを扱うフィールド (作るかは決まっていない))。
+`Docs/TODO.md` の 4 つ (実物の Google での確かめ・NuGet の公開・読み出しを BigQuery に任せる設定・Google ドライブのファイルを扱うフィールド (作るかは決まっていない))。
 **1 つ目の残りは、項目ごとに `Docs/Details/Req01Status.md` にまとめてあります** (2026-12-21 のレビューと、同じ日の 2 回目の実測: REQ-01 の 73 項目のうち実測は 40 項目。保護された範囲への書き込み・API を有効にしていないプロジェクト・共有ドライブのブックなど、製品に効く残りは 2 回目で実測した。残っているのは、起こせないもの (429・5xx) と条件を作れないもの。**実測で分かったが、コードを直すかを決めていない所が 4 つあります** (同じ文書の「2 回目の実測で出た、決めていないこと」。列を保護したタブに行を足せない、など。決めて済ませたものは、その上の「決めたこと」の表))。
 1 つ目は途中です (スプレッドシートの土台・Chat の投稿・エラーの応答の形は済み。コピーのブックで見る項目も済みで、配列数式の列の扱いを 2 か所直した。5,000 行のタブも測った (読み出しは 1 秒以内。前提どおり。応答が大きいので、gzip で受け取るように直した)。Example も実物につないで画面で確かめた。Chat の残りも、担当者の操作で見られる分は済み。検証の環境は 2026-12-18・21 に片付けた: 鍵 (コンソールの一覧と手元のファイル) と生の記録は消し、プロジェクト・サービス アカウント (Sheets 用は無効)・Live 用のブックは残してある。検証のためにもらった特権管理者の権限は、まだ返していない (リリースの後に返す。リリースの前に前任者のレビューがあるため)。Live テストを流し直す手順は `Docs/TestEnvironment.md` の 8 章「片付けた結果」)。2 つ目と 3 つ目は外のものが揃うのを待っています。4 つ目は実物での確かめの後に始める機能の追加です。
 
