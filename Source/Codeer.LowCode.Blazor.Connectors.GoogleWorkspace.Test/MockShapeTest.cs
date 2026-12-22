@@ -11,7 +11,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
     /// モックの応答の形が、実物の Google で見た形 (2026-12-17・18 の実測。Docs/TestEnvironment.md の 6 章「実測の結果」) と同じこと。
     /// コネクターを通さずに、モックに要求を直接渡して応答の JSON を見る (モックが実物から離れたら、ここで気づく)。
     /// ID・値は作り物。実測した範囲だけを確かめる。エラーとトークンの口は、モックが実物と同じ所だけを入れてある
-    /// (違うと分かっている所は Docs/GoogleWorkspaceMock.md の「実物との違い」。429・5xx は実物で見ていないので入れない)。
+    /// (違うと分かっている所は Docs/GoogleWorkspaceMock.md の「実物との違い」。5xx は実物で見ていないので入れない)。
     /// </summary>
     public class MockShapeTest
     {
@@ -603,6 +603,28 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(_status, Is.EqualTo(400));
             Assert.That(body["error"]!.GetValue<string>(), Is.EqualTo("invalid_grant"));
             Assert.That(body["error_description"]!.GetValue<string>(), Is.EqualTo("Invalid JWT Signature."));
+        }
+
+        [Test]
+        public void Sheetsの割り当ての429はdetailsに割り当ての情報が入りRetryAfterは無い()
+        {
+            //REQ-01 の 56 (2026-12-22)。プロジェクトの番号と窓の始まりの時刻は作り物
+            static string Expected(string metric, string limit, string id, string name) =>
+                "{\"error\":{\"code\":429,\"message\":\"Quota exceeded for quota metric '" + metric + "' and limit '" + limit + "' of service 'sheets.googleapis.com' for consumer 'project_number:100000000001'.\"," +
+                "\"status\":\"RESOURCE_EXHAUSTED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"RATE_LIMIT_EXCEEDED\",\"domain\":\"googleapis.com\"," +
+                "\"metadata\":{\"quota_metric\":\"sheets.googleapis.com/" + id + "\",\"quota_unit\":\"1/min/{project}/{user}\",\"quota_location\":\"global\",\"consumer\":\"projects/100000000001\"," +
+                "\"quota_limit\":\"" + name + "\",\"window_start_time\":\"1797900000\",\"quota_limit_value\":\"60\",\"service\":\"sheets.googleapis.com\"}}," +
+                "{\"@type\":\"type.googleapis.com/google.rpc.Help\",\"links\":[{\"description\":\"Request a higher quota limit.\",\"url\":\"https://cloud.google.com/docs/quotas/help/request_increase\"}]}]}}";
+            _mock.AddFault(new MockFault { PathContains = "/v4/spreadsheets/", Status = 429, Count = 2 });
+
+            var (read, _) = _mock.Handle("GET", Root, Root, new(), new(), string.Empty, "Bearer " + _token);
+            Assert.That(read.Status, Is.EqualTo(429));
+            Assert.That(read.RetryAfterSeconds, Is.Null);
+            Assert.That(Text(read.Body), Is.EqualTo(Expected("Read requests", "Read requests per minute per user", "read_requests", "ReadRequestsPerMinutePerUser")));
+
+            var (write, _) = _mock.Handle("POST", Root + ":batchUpdate", Root + ":batchUpdate", new(), new(), "{\"requests\":[]}", "Bearer " + _token);
+            Assert.That(write.RetryAfterSeconds, Is.Null);
+            Assert.That(Text(write.Body), Is.EqualTo(Expected("Write requests", "Write requests per minute per user", "write_requests", "WriteRequestsPerMinutePerUser")));
         }
 
         [Test]

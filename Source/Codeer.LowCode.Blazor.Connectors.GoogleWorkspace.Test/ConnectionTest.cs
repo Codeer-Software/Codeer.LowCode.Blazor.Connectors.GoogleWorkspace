@@ -142,6 +142,83 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(_delays, Is.EqualTo(new[] { TimeSpan.FromSeconds(7) }));
         }
 
+        //実物の Sheets API の、割り当ての 429 の本文 (2026-12-22 の実測の形。番号と時刻は作り物)。Retry-After は付かない
+        static string QuotaJson(string unit = "1/min/{project}/{user}", string kind = "Read")
+            => "{\"error\":{\"code\":429,\"message\":\"Quota exceeded for quota metric '" + kind + " requests' and limit '" + kind + " requests per minute per user' of service 'sheets.googleapis.com' for consumer 'project_number:100000000001'.\"," +
+               "\"status\":\"RESOURCE_EXHAUSTED\",\"details\":[{\"@type\":\"type.googleapis.com/google.rpc.ErrorInfo\",\"reason\":\"RATE_LIMIT_EXCEEDED\",\"domain\":\"googleapis.com\"," +
+               "\"metadata\":{\"quota_metric\":\"sheets.googleapis.com/read_requests\",\"quota_unit\":\"" + unit + "\",\"quota_limit_value\":\"60\",\"service\":\"sheets.googleapis.com\"}}," +
+               "{\"@type\":\"type.googleapis.com/google.rpc.Help\",\"links\":[{\"description\":\"Request a higher quota limit.\",\"url\":\"https://cloud.google.com/docs/quotas/help/request_increase\"}]}]}}";
+
+        static void AssertBetween(TimeSpan actual, double from, double to)
+            => Assert.That(actual.TotalSeconds, Is.GreaterThanOrEqualTo(from).And.LessThan(to));
+
+        [Test]
+        public async Task 一分ごとの割り当ての429は長めに待って送り直す()
+        {
+            var fake = Fake((_, i) => i < 2 ? FakeHandler.Json((HttpStatusCode)429, QuotaJson()) : FakeHandler.Json(HttpStatusCode.OK, SheetsJson));
+
+            await Create(fake).GetSheetsAsync();
+
+            //ふつうの間隔 (1・2 秒) でなく、4・8 秒 (+ 1 秒までのゆらぎ)
+            Assert.That(_delays, Has.Count.EqualTo(2));
+            AssertBetween(_delays[0], 4, 5);
+            AssertBetween(_delays[1], 8, 9);
+        }
+
+        [Test]
+        public void 一分ごとの割り当ての429が続けば4回送って案内つきのエラー()
+        {
+            var fake = Fake((_, _) => FakeHandler.Json((HttpStatusCode)429, QuotaJson()));
+
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(fake).GetSheetsAsync())!;
+
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.ServiceUnavailable));
+            Assert.That((int?)e.StatusCode, Is.EqualTo(429));
+            Assert.That(fake.Requests.Count(r => !IsToken(r)), Is.EqualTo(4));
+            Assert.That(_delays, Has.Count.EqualTo(3));
+            AssertBetween(_delays[2], 16, 17);
+            //Google の文言 (どの割り当てか) の後に、待てば直ることの案内。読み出しなので「処理されていない」は言わない
+            Assert.That(e.Message, Does.Contain("Quota exceeded for quota metric 'Read requests'").And.Contain("(HTTP 429, RESOURCE_EXHAUSTED)"));
+            Assert.That(e.Message, Does.Contain("A per-minute quota of the Google API was exceeded").And.Contain("Wait about a minute and try again"));
+            Assert.That(e.Message, Does.Not.Contain("was not processed"));
+        }
+
+        [Test]
+        public void 書き込みの一分ごとの割り当ての429は処理されていないと伝える()
+        {
+            var fake = Fake((_, _) => FakeHandler.Json((HttpStatusCode)429, QuotaJson(kind: "Write")));
+
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(fake, true).DeleteAnchoredRowAsync(101, 1, 2))!;
+
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.ServiceUnavailable));
+            Assert.That(fake.Requests.Count(r => !IsToken(r)), Is.EqualTo(4));
+            Assert.That(e.Message, Does.Contain("A per-minute quota of the Google API was exceeded").And.Contain("This request was not processed."));
+        }
+
+        [Test]
+        public void 一分ごとでない割り当ての429はふつうの間隔で案内を付けない()
+        {
+            //1 日ごとの割り当ては、30 秒待っても戻らない
+            var fake = Fake((_, _) => FakeHandler.Json((HttpStatusCode)429, QuotaJson(unit: "1/d/{project}")));
+
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(fake).GetSheetsAsync())!;
+
+            Assert.That(_delays, Has.Count.EqualTo(3));
+            AssertBetween(_delays[0], 1, 1.25);
+            AssertBetween(_delays[2], 4, 4.25);
+            Assert.That(e.Message, Does.Not.Contain("per-minute quota"));
+        }
+
+        [Test]
+        public async Task 割り当ての429でもRetryAfterがあればそれを待つ()
+        {
+            var fake = Fake((_, i) => i == 0 ? FakeHandler.Json((HttpStatusCode)429, QuotaJson(), 7) : FakeHandler.Json(HttpStatusCode.OK, SheetsJson));
+
+            await Create(fake).GetSheetsAsync();
+
+            Assert.That(_delays, Is.EqualTo(new[] { TimeSpan.FromSeconds(7) }));
+        }
+
         [Test]
         public void RetryAfterが長すぎれば待たずにエラー()
         {

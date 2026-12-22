@@ -14,7 +14,7 @@ namespace GoogleWorkspace.Mock
     /// Google Workspace (OAuth 2.0 のトークン・Sheets API v4・Chat API v1) の偽物の状態と処理。応答の形は公開資料から作り、
     /// Sheets API のうち実物で見たもの (2026-12-17・18。Docs/TestEnvironment.md の 6 章「実測の結果」) は、実物の形に合わせてある。
     /// Chat API は、投稿・DM の検索・書式の種類を 2026-12-18 の実測に合わせた。エラーの応答 (400 / 401 / 403 / 404) とトークンの口は、実物の応答を見た (2026-12-18) が、モックはそれに合わせて直していない
-    /// (同じ所は MockShapeTest が見張る。違う所と、実物で見ていない 429・5xx は Docs/GoogleWorkspaceMock.md の「実物との違い」)。
+    /// (同じ所は MockShapeTest が見張る。違う所と、実物で見ていない 5xx・Chat の 429 は Docs/GoogleWorkspaceMock.md の「実物との違い」)。
     /// データはこのプロセスの中だけにあり、<see cref="Reset"/> で初期データに戻る。スレッド安全 (全部の処理を 1 つのロックで行う)。
     /// </summary>
     public sealed class MockGoogleWorkspace
@@ -225,6 +225,9 @@ namespace GoogleWorkspace.Mock
                     fault = f;
                     break;
                 }
+                //実測 (2026-12-22): Sheets API の 429 は、1 分ごとの割り当ての形で、Retry-After が無い。文言も Retry-After も仕込まない 429 は、その形にする
+                if (fault is { Mode: "Status", Status: 429, Message: null, RetryAfterSeconds: null } && path.StartsWith("/v4/spreadsheets/", StringComparison.Ordinal))
+                    return (SheetsQuotaError(method == "GET" || path.EndsWith(":batchGetByDataFilter", StringComparison.Ordinal)), fault);
                 if (fault is { Mode: "Status" }) return (Error(fault.Status, fault.Message ?? "Injected fault", StatusName(fault.Status), fault.RetryAfterSeconds), fault);
                 if (fault is { Mode: "DropBefore" }) return (Error(500, "dropped", "INTERNAL"), fault);
                 try
@@ -263,6 +266,51 @@ namespace GoogleWorkspace.Mock
 
         static MockResponse Error(int status, string message, string statusName, int? retryAfter = null)
             => new(status, new JsonObject { ["error"] = new JsonObject { ["code"] = status, ["message"] = message, ["status"] = statusName } }, retryAfter);
+
+        //Sheets API の割り当ての 429 (実測の形。プロジェクトの番号と窓の始まりの時刻は作り物)。読み出しと書き込みで、割り当ての名前が違う。
+        //POST の読み出し (values:batchGetByDataFilter) がどちらの割り当てに数えられるかは、実物で見ていない (モックは読み出しにしている)
+        static MockResponse SheetsQuotaError(bool isRead)
+        {
+            var (metric, limit, name, id) = isRead
+                ? ("Read requests", "Read requests per minute per user", "ReadRequestsPerMinutePerUser", "read_requests")
+                : ("Write requests", "Write requests per minute per user", "WriteRequestsPerMinutePerUser", "write_requests");
+            return new(429, new JsonObject
+            {
+                ["error"] = new JsonObject
+                {
+                    ["code"] = 429,
+                    ["message"] = $"Quota exceeded for quota metric '{metric}' and limit '{limit}' of service 'sheets.googleapis.com' for consumer 'project_number:100000000001'.",
+                    ["status"] = "RESOURCE_EXHAUSTED",
+                    ["details"] = new JsonArray(
+                        new JsonObject
+                        {
+                            ["@type"] = "type.googleapis.com/google.rpc.ErrorInfo",
+                            ["reason"] = "RATE_LIMIT_EXCEEDED",
+                            ["domain"] = "googleapis.com",
+                            ["metadata"] = new JsonObject
+                            {
+                                ["quota_metric"] = "sheets.googleapis.com/" + id,
+                                ["quota_unit"] = "1/min/{project}/{user}",
+                                ["quota_location"] = "global",
+                                ["consumer"] = "projects/100000000001",
+                                ["quota_limit"] = name,
+                                ["window_start_time"] = "1797900000",
+                                ["quota_limit_value"] = "60",
+                                ["service"] = "sheets.googleapis.com",
+                            },
+                        },
+                        new JsonObject
+                        {
+                            ["@type"] = "type.googleapis.com/google.rpc.Help",
+                            ["links"] = new JsonArray(new JsonObject
+                            {
+                                ["description"] = "Request a higher quota limit.",
+                                ["url"] = "https://cloud.google.com/docs/quotas/help/request_increase",
+                            }),
+                        }),
+                },
+            });
+        }
 
         MockResponse Dispatch(string method, string rawPath, string path, Dictionary<string, string> query, List<string> ranges, string body, string? authorization)
         {

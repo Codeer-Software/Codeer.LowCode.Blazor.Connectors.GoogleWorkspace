@@ -584,6 +584,34 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         [Test]
+        public async Task 読み出しが一分ごとの割り当てに当たったら長めに待って読む()
+        {
+            //モックの 429 (文言も Retry-After も仕込まない) は、実物の Sheets API の割り当ての形
+            _h.Mock.AddFault(new MockFault { Method = "GET", PathContains = "/v4/spreadsheets/", Status = 429 });
+
+            var items = await _h.ListAsync("Project", null);
+
+            Assert.That(items, Has.Count.EqualTo(3));
+            Assert.That(_h.Delays, Has.Count.EqualTo(1));
+            Assert.That(_h.Delays[0].TotalSeconds, Is.GreaterThanOrEqualTo(4).And.LessThan(5));
+        }
+
+        [Test]
+        public async Task 書き込みが一分ごとの割り当てに当たり続けたら何も書かずに案内つきで伝える()
+        {
+            //更新の初めの書き込み (目印を付ける要求) が断られ続ける
+            _h.Mock.AddFault(new MockFault { Method = "POST", PathContains = ":batchUpdate", Status = 429, Count = 4 });
+
+            var result = await _h.UpdateAsync("Project", "000032", d => d.Fields["Status"] = new TextFieldData { Value = "完了" });
+
+            Assert.That(result.ExceptionMessage, Does.Contain("Quota exceeded for quota metric 'Write requests'").And.Contain("A per-minute quota of the Google API was exceeded")
+                .And.Contain("This request was not processed.").And.Contain("Wait about a minute and try again"));
+            Assert.That(_h.Delays.Select(e => (int)e.TotalSeconds), Is.EqualTo(new[] { 4, 8, 16 }));
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet)[2][3], Is.EqualTo("進行中"));
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+        }
+
+        [Test]
         public async Task 倍精度で表せない数は書かない()
         {
             var result = await _h.UpdateAsync("Project", "000031", d => d.Fields["Amount"] = new NumberFieldData { Value = 1234567890.123456789m });

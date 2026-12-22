@@ -135,8 +135,10 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
   モックは、ふだんはスペースの一覧に空の枠を入れません。`ChatHiddenSlotsAfterEachSpace` に 1 を入れると、実物で見た並びになります (`ChatMaxPageSize` は、1 ページの上限を小さくするテスト用)。
   メンバーの一覧の最後の空の枠 (Chat アプリ自身の分、と見ています) は、いつも入ります
 - `values:batchUpdate`・`values.get` の応答の形、Chat API の上に書いていない所、5xx の本文は、公開資料の読みのままです (実物で見ていません)
-- 429 は、Sheets API で実物の応答を見ました (2026-12-22): `error.code: 429`・`error.status: RESOURCE_EXHAUSTED`・`error.message` (割り当ての名前とプロジェクトの番号が入る) の形は、モックの仕込んだ失敗 (`MockFault` の `Status = 429`) と同じです。
-  実物は `Retry-After` を付けません (モックは、`RetryAfterSeconds` を書いたときだけ付けます)。モックに、割り当て (1 分に 60 回) そのものはありません
+- 429 は、Sheets API で実物の応答を見ました (2026-12-22)。モックは、Sheets API への要求に仕込んだ 429 (`MockFault` の `Status = 429`。`Message` も `RetryAfterSeconds` も書かないもの) を、実物の形で返します:
+  `error.code: 429`・`error.status: RESOURCE_EXHAUSTED`・`error.message` (割り当ての名前とプロジェクトの番号)・`error.details` (`ErrorInfo` の `reason: RATE_LIMIT_EXCEEDED` と、`metadata` の `quota_unit: 1/min/{project}/{user}` など・`Help`)。`Retry-After` は付けません。
+  プロジェクトの番号と `window_start_time` は作り物です。`POST` の読み出し (`values:batchGetByDataFilter`) は、読み出しの割り当ての文言にしています (実物でどちらに数えられるかは、見ていません)。
+  `Message` か `RetryAfterSeconds` を書いた 429 と、Chat API への 429 は、前のまま `error.code`・`error.message`・`error.status` だけの形です (Chat の 429 は、実物で見ていません)。モックに、割り当て (1 分に 60 回) そのものはありません
 - エラーの応答 (400 / 401 / 403 / 404) とトークンの口は、実物の応答を見ました (2026-12-18。`Docs/TestEnvironment.md` の 6 章の順 11) が、モックは公開資料の読みのまま作ってあり、次の所が実物と違います (2026-12-21 のレビューで分かったもの。コネクターの動きには効きません)
   - トークンの口: モックは `exp - iat` が 3,600 秒を超える JWT を断ります。モックは `iat` を今の時刻と比べません。実物は、`iat` が 5 分先まで・`exp` が 65 分先まで (過ぎた `exp` は 5 分前まで) の JWT を通します (2026-12-21 の実測)。
     居ないサービス アカウントの文言は、実物は `Invalid grant: account not found`、モックは鍵を登録してあるときだけ `Invalid JWT Signature.` です (登録が無ければ通します)

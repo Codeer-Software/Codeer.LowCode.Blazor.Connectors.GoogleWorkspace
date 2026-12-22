@@ -162,7 +162,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// Google の API に送る。url は API の URL からの相対パス (クエリを含めてよい)。
         /// 成功 (2xx) は応答の JSON (本文が無い・JSON のオブジェクトでなければ null)。失敗は GoogleWorkspaceException。
         /// 読み出し (isRead) は 429・500 / 502 / 503 / 504・通信の失敗を 3 回までやり直す (待ち時間は Retry-After があればそれ)。
-        /// 書き込みは 429 (絞られた = 処理されていない) だけやり直す。送ったあと応答を受け取れなかった・5xx・3xx は「結果不明」。
+        /// 書き込みは 429 (絞られた = 処理されていない) だけやり直す。
+        /// 1 分ごとの割り当ての 429 (Sheets API は Retry-After を付けない。実測) は、間隔を長くして待つ (<see cref="GetQuotaBackoff"/>)。送ったあと応答を受け取れなかった・5xx・3xx は「結果不明」。
         /// つながる前の失敗 (名前の解決・接続・TLS) とトークンの取得の失敗は何も送られていないので、書き込みでも「結果不明」にしない。
         /// 401 はトークンを取り直して 1 回だけ送り直す。本文の無い POST は作らない (空の JSON を付ける。.NET が切断の後に黙って送り直すのを止める)。
         /// </summary>
@@ -220,9 +221,18 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                     }
                     var isThrottled = status == 429;
                     var isTemporary = response.StatusCode is HttpStatusCode.InternalServerError or HttpStatusCode.BadGateway or HttpStatusCode.ServiceUnavailable or HttpStatusCode.GatewayTimeout;
+                    //429 は、待つ時間を決めるのに本文 (どの割り当てか) が要るので、先に読む
+                    string? text = null;
+                    var isPerMinuteQuota = false;
+                    if (isThrottled)
+                    {
+                        text = await ReadTextAsync(response, cancellationToken);
+                        using var throttled = text == null ? null : TryParseObject(text);
+                        isPerMinuteQuota = IsPerMinuteQuota(throttled);
+                    }
                     if ((isThrottled || (isRead && isTemporary)) && attempt < MaxAttempts)
                     {
-                        var wait = GetRetryAfter(response) ?? GetBackoff(attempt);
+                        var wait = GetRetryAfter(response) ?? (isPerMinuteQuota ? GetQuotaBackoff(attempt) : GetBackoff(attempt));
                         if (wait <= MaxRetryAfter)
                         {
                             await Delay(wait);
@@ -230,7 +240,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                         }
                     }
 
-                    var text = await ReadTextAsync(response, cancellationToken);
+                    if (!isThrottled) text = await ReadTextAsync(response, cancellationToken);
                     if (text == null)
                     {
                         if (isRead) throw new GoogleWorkspaceException($"{_service}: the response of Google could not be read.", GoogleWorkspaceErrorKind.ServiceUnavailable, response.StatusCode, null);
@@ -269,6 +279,13 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                         detail.Append(").");
                         if (status == 400 && kind == GoogleWorkspaceErrorKind.Forbidden)
                             detail.Append(" Nothing was written. Add the service account to the editors of the protected range, or remove the protection.");
+                        //Google の文言だけでは、待てば直ることが分からないので、案内を足す
+                        if (isPerMinuteQuota)
+                        {
+                            detail.Append(" A per-minute quota of the Google API was exceeded, and it did not recover while retrying.");
+                            if (!isRead) detail.Append(" This request was not processed.");
+                            detail.Append(" Wait about a minute and try again. If this happens often, reduce the requests, or request a higher quota in the Google Cloud console.");
+                        }
                         if (kind == GoogleWorkspaceErrorKind.WriteResultUnknown) detail.Append(" Whether the write was processed is unknown. Check the data in Google before retrying.");
                         if (300 <= status && status < 400) detail.Append(" Redirects are not followed.");
                         throw new GoogleWorkspaceException(detail.ToString(), kind, response.StatusCode, errorStatus);
@@ -324,6 +341,30 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         }
 
         static string Shorten(string text) => text.Length <= 500 ? text : text[..500] + "...";
+
+        //1 分ごとの割り当てを超えた 429 か。実物の Sheets API の形 (実測): error.details に、reason が RATE_LIMIT_EXCEEDED の ErrorInfo があり、
+        //その metadata.quota_unit が "1/min/{project}/{user}" (サービス アカウントごとに 1 分 60 回)。1 分ごとでない割り当て (1 日ごとなど) は、待っても戻らないので入れない
+        internal static bool IsPerMinuteQuota(JsonDocument? json)
+        {
+            if (json == null || !json.RootElement.TryGetProperty("error", out var error) || error.ValueKind != JsonValueKind.Object) return false;
+            if (!error.TryGetProperty("details", out var details) || details.ValueKind != JsonValueKind.Array) return false;
+            foreach (var detail in details.EnumerateArray())
+            {
+                if (detail.ValueKind != JsonValueKind.Object) continue;
+                if (!detail.TryGetProperty("reason", out var reason) || reason.ValueKind != JsonValueKind.String || reason.GetString() != "RATE_LIMIT_EXCEEDED") continue;
+                if (detail.TryGetProperty("metadata", out var metadata) && metadata.ValueKind == JsonValueKind.Object &&
+                    metadata.TryGetProperty("quota_unit", out var unit) && unit.ValueKind == JsonValueKind.String &&
+                    unit.GetString()!.StartsWith("1/min", StringComparison.Ordinal)) return true;
+            }
+            return false;
+        }
+
+        //1 分ごとの割り当ての 429 を待つ間隔: 4・8・16 秒 (+ ゆらぎ。合わせて 30 秒ほど)。
+        //実測 (2026-12-22): 断られ始めてから通るまでは、見た範囲で 15〜30 秒ほど。応答からは明ける時刻が分からない (Retry-After は無い。details の window_start_time の 60 秒後を過ぎても断られた)。
+        //ふつうの間隔 (1・2・4 秒) では、ほぼ明けない。
+        //1 分を待ち切る長さにはしない (画面の要求が、手前のプロキシの時間切れ (60 秒が多い) に掛かるため)。明けなければ、案内つきの ServiceUnavailable
+        static TimeSpan GetQuotaBackoff(int attempt)
+            => TimeSpan.FromSeconds(4 * Math.Pow(2, attempt - 1)) + TimeSpan.FromMilliseconds(Random.Shared.Next(0, 1000));
 
         static TimeSpan GetBackoff(int attempt)
             => TimeSpan.FromSeconds(Math.Pow(2, attempt - 1)) + TimeSpan.FromMilliseconds(Random.Shared.Next(0, 250));
