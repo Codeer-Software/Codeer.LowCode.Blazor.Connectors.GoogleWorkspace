@@ -1210,10 +1210,17 @@ Example は、ビルド出力を、一時フォルダの DB と App.zip で `htt
 | 48 | `GET v1/spaces?pageSize=1` を、`nextPageToken` でたどる | 4 ページ: スペース 1 つ + `nextPageToken` → **`spaces` が無く `nextPageToken` だけ** → スペース 1 つ + `nextPageToken` → スペースもトークンも無い。`pageSize=2` では、1 つ + `nextPageToken` → 1 つ (トークンなし)。頼んだ件数より少ないページ・空のページにも続きがある (件数で終わりを決められない。何が枠を使っているのかは分からない) |
 | 48 | `GET v1/{space}/members?pageSize=1` (スペース) | 2 ページ: 1 人 + `nextPageToken` → 人もトークンも無い |
 | 48 | 道具 (`Tools/ListChatUsers`) を、Chat 用の鍵で流す (引数で渡す形と、環境変数 `GoogleChat__ServiceAccountKeyFile` で渡す形) | 終了コード 0 (約 1.8 秒)。見出しと 1 行: `users/数字` は 5 章のファイルの `ChatUser` と同じ値・表示名あり・DM「あり」・スペースの欄にテスト用のスペースの表示名。2 つの形で同じ出力 |
-| - | 道具を、同じプロジェクトの Sheets 用のサービス アカウントの鍵で流す | 同じ出力 (断られない)。**Chat アプリのプロジェクトのサービス アカウントなら、Chat アプリ用に作ったものでなくても、`chat.bot` のトークンで Chat アプリとして読める** (投稿は試していない) |
+| - | 道具を、同じプロジェクトの Sheets 用のサービス アカウントの鍵で流す | 同じ出力 (断られない)。**Chat アプリのプロジェクトのサービス アカウントなら、Chat アプリ用に作ったものでなくても、`chat.bot` のトークンで Chat アプリとして読める** |
+| - | Sheets 用の鍵で、`findDirectMessage` (担当者) | 200。Chat 用の鍵のときと同じ DM |
+| - | Sheets 用の鍵で、テスト用のスペースに投稿 (じかに 1 つ。`markupSyntax: MARKUP_SYNTAX_CHAT`・`requestId`・`messageId` つき) | **200 で投稿される**。`sender.type: BOT`・`sender.name` は `users/数字` |
+| - | 同じ `requestId`・`messageId` を、Chat 用の鍵で送る | 200 で、初めの投稿がそのまま返る (`name`・`sender.name`・`createTime` が同じ。投稿は増えない)。**2 つの鍵は、同じ Chat アプリとして扱われる** |
+| - | Sheets 用の鍵の投稿を、Chat 用の鍵で `client-...` の ID で読む | 200。同じ投稿 |
+| - | `Live/` の Chat の 2 件を、鍵のファイルを Sheets 用の鍵に替えて流す (コネクターを通す) | 2 件とも成功 (スペースへの投稿と送り直し・無いスペース) |
 
 - 前提と違った所: モックに、この 2 つの要求の口が無かった。足して、上の形 (時刻・`spaceUri`・`customer`・`domainId`・`affiliation` を除く) を `MockShapeTest` に入れた
 - 続きのページは、`nextPageToken` が無くなるまでたどる作りにした (空のページで止めると、後ろのスペースを落とす)
+- Chat アプリの身元は、サービス アカウントでなくプロジェクト: Chat アプリを構成したプロジェクトにあるサービス アカウントの鍵は、どれも Chat アプリとして読めて、投稿もできる。
+  Sheets と Chat を同じプロジェクトに置くと、Sheets 用の鍵でも Chat に投稿できる (別のプロジェクトのサービス アカウントが Chat アプリになれないことは、見ていない)。この投稿で、テスト用のスペースに投稿が 2 つ増えた (消す口は無い)
 - 見ていないこと: 2 人以上の一覧・アプリをインストールしていないスペースのメンバーが出るか (この回の相手は、DM も開いている 1 人だけ)・組織の外の利用者 (`affiliation`)・件数を書かないときに 1 ページに入る数
 - 出力の実物の値 (スペースの ID・`users/数字`・表示名) は、会話にも記録にも出していない (形と件数だけを見た)
 

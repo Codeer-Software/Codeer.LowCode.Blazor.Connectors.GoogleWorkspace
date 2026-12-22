@@ -108,6 +108,7 @@ var result = await notifier.SendAsync(new GoogleChatNotification(
   出るのは、アプリを入れた人とアプリのいるスペースのメンバーの、ID と表示名です。[Docs/GoogleChat.md](Docs/GoogleChat.md) の「利用者の `users/数字` を調べる」)
 - DM を開いていない人には送りません (結果は `Failed`。共有のスペースへ回しません)
 - `Sent` は「投稿できた」で、「通知が出た」ではありません (受け取る人が DM をミュートしていても同じです)
+- Chat アプリを作ったプロジェクトのサービス アカウントの鍵は、**どれも Chat アプリとして投稿できます** (スプレッドシート用に作った鍵でも。実物で見ました)。同じプロジェクトにするなら、どの鍵も Chat に投稿できる鍵として管理してください
 
 設定の項目・結果の読み方・制限の全部は [Docs/GoogleChat.md](Docs/GoogleChat.md)。
 
