@@ -61,6 +61,7 @@ Designer は WPF なので VS の MSBuild でビルドします (CLAUDE.md の�
    - 前提と違う所が見つかったら、**コード・モック・文書の 3 か所で** 直す (TODO の 1)
 8. 必要になったら `Docs/01〜03` (外部の調査者の調査と提案。決定ではない。CLAUDE.md の「決めてあること」が優先)
 9. Example を動かすときは `Docs/Example.md`
+10. M365 のコネクターを知っている人は、`Docs/ComparisonWithM365.md` (2 つの違いと使い分け) を先に読むと早い
 
 ## 知っておくこと
 

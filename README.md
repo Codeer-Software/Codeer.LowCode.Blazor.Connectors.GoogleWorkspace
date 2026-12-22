@@ -7,6 +7,8 @@
 
 どちらも Google のサービスアカウントの鍵で Google の API を呼びます。Google の SDK は使いません。
 
+Microsoft 365 版 (SharePoint のリスト・Teams の通知) との違いと使い分けは、[Docs/ComparisonWithM365.md](Docs/ComparisonWithM365.md) にあります。
+
 > **実物の Google で確かめた範囲** (2026-12-17〜22。Google Workspace の組織 1 つの中の、検証用のブックと、利用者 1 人・テスト用のスペース):
 >
 > - **スプレッドシート**: トークンの取得・列の型の推定・読み出し・追加 / 更新 / 削除。保護された範囲・閲覧者で共有したブック・共有ドライブに置いたブック・Sheets API を有効にしていないプロジェクトで出る、例外の種類と文言
