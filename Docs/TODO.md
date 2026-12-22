@@ -64,7 +64,7 @@
 
 **手順**:
 
-1. README の冒頭の注意書き (実物で確かめた範囲) を、1 で確かめた状態に合わせて直す
+1. README の冒頭の注意書き (実物で確かめた範囲) を、1 で確かめた状態に合わせて直す (2026-12-22 に直した。公開の前に実測を足したら、もう一度見る)
 2. Server・Designer・Extras の csproj の版 (0.1.0)・`PackageReleaseNotes` (英語・機能名 1 行) を確かめる。参照している本体の版が公開済みの最新でよいかを確かめる (いまの参照は 1.4.1。2026-12-22 に 1.3.76 から上げた。Extras は Extras.Server 0.42.0)
 3. パッケージを作り、Example とは別のホストに、プロジェクト参照でなくパッケージとして入れて確かめる (**2026-12-22 に確かめた: 3 つのパッケージ (0.1.0) を作り、Example の写しをパッケージ参照に替えたホストで、SeleniumTest 17 件・DesignerTest 5 件が通り、`ai-refresh` が `_specs/GoogleSheets.md` を書き出した。相手はモック。公開の前に csproj やコードを変えたら、同じ手順でやり直す**):
    1. パッケージを、リポジトリの外のフォルダに作る。Server と Extras は `dotnet pack <プロジェクト> -c Release -o <フォルダ>`。Designer は WPF なので、VS の MSBuild で Release をビルドする (`-restore -p:Configuration=Release -p:PackageOutputPath=<フォルダ>`。`-t:Pack` だけでは NU5026 で失敗する)
