@@ -310,6 +310,48 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(_mock.DeveloperMetadataCount(Book), Is.EqualTo(0));
         }
 
+        //その行にある目印を外す・同じ ID で付け直す・その行を消す、を 1 つの要求で送る (コネクターの行の削除の形)
+        JsonNode? DeleteMarkedRow(long id, int sheetId, int row)
+        {
+            var place = "{\"dimensionRange\":{\"sheetId\":" + sheetId + ",\"dimension\":\"ROWS\",\"startIndex\":" + (row - 1) + ",\"endIndex\":" + row + "}}";
+            return Send("POST", Root + ":batchUpdate", JsonNode.Parse("{\"requests\":[" +
+                "{\"deleteDeveloperMetadata\":{\"dataFilter\":{\"developerMetadataLookup\":{\"metadataId\":" + id + ",\"metadataLocation\":" + place + ",\"locationMatchingStrategy\":\"EXACT_LOCATION\"}}}}," +
+                "{\"createDeveloperMetadata\":{\"developerMetadata\":{\"metadataId\":" + id + ",\"metadataKey\":\"codeer.lowcode.row\",\"metadataValue\":\"v2\",\"location\":" + place + ",\"visibility\":\"PROJECT\"}}}," +
+                "{\"deleteDimension\":{\"range\":{\"sheetId\":" + sheetId + ",\"dimension\":\"ROWS\",\"startIndex\":" + (row - 1) + ",\"endIndex\":" + row + "}}}]}"));
+        }
+
+        [Test]
+        public void 目印を外して付け直して行を消す要求は目印が別の行にあると400で何も消さない()
+        {
+            //2026-12-22 の実測。タブ 10 は Key・g1・(空)・far。目印は g1 の行 (2 行目)
+            var (id, _) = Mark(10, 2);
+            static string Metadata(long id, string value) => "{\"metadataId\":" + id + ",\"metadataKey\":\"codeer.lowcode.row\",\"metadataValue\":\"" + value +
+                "\",\"location\":{\"locationType\":\"ROW\",\"dimensionRange\":{\"sheetId\":10,\"dimension\":\"ROWS\",\"startIndex\":1,\"endIndex\":2}},\"visibility\":\"PROJECT\"}";
+
+            //行が動いた形: 目印は 2 行目にあるのに、4 行目だと思って消す。ID が重なるので、付け直しが断られて、何も行われない
+            var moved = DeleteMarkedRow(id, 10, 4);
+            Assert.That(_status, Is.EqualTo(400));
+            Assert.That(Text(moved!["error"]), Is.EqualTo("{\"code\":400,\"message\":\"Invalid requests[1].createDeveloperMetadata: Cannot add developer metadata with ID [" + id +
+                "] because developer metadata with that ID already exists.\",\"status\":\"INVALID_ARGUMENT\"}"));
+            Assert.That(Keys(10), Is.EqualTo(new object?[] { "Key", "g1", null, "far" }));
+            Assert.That(_mock.DeveloperMetadataCount(Book), Is.EqualTo(1));
+
+            //正しい形: 外した目印が応答に入り、行と一緒に、付け直した目印も消える
+            var deleted = DeleteMarkedRow(id, 10, 2);
+            Assert.That(_status, Is.EqualTo(200));
+            Assert.That(Text(deleted), Is.EqualTo("{\"spreadsheetId\":\"shape-book\",\"replies\":[{\"deleteDeveloperMetadata\":{\"deletedDeveloperMetadata\":[" + Metadata(id, "v1") + "]}}," +
+                "{\"createDeveloperMetadata\":{\"developerMetadata\":" + Metadata(id, "v2") + "}},{}],\"commentUpdateState\":\"NO_UPDATES_REQUESTED\"}"));
+            Assert.That(Keys(10), Is.EqualTo(new object?[] { "Key", null, "far" }));
+            Assert.That(_mock.DeveloperMetadataCount(Book), Is.EqualTo(0));
+
+            //目印がもう無い形 (ほかの人が、目印の行を消した): 外した目印は無く、付け直しが通って、その番号の行が消える
+            var gone = DeleteMarkedRow(id, 10, 2);
+            Assert.That(_status, Is.EqualTo(200));
+            Assert.That(Text(gone!["replies"]![0]), Is.EqualTo("{\"deleteDeveloperMetadata\":{}}"));
+            Assert.That(Keys(10), Is.EqualTo(new object?[] { "Key", "far" }));
+            Assert.That(_mock.DeveloperMetadataCount(Book), Is.EqualTo(0));
+        }
+
         [Test]
         public void 追記は表のすぐ下に入りnullは数えず空の文字は数える()
         {

@@ -62,7 +62,7 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
 | `POST .../values:batchGetByDataFilter` | 目印 (Developer Metadata の ID か key / value) の付いた行を読む。応答は `valueRanges[].valueRange` (`range` は `タイトル!A{行}:Z{行}`。引用符は要る名前のときだけ)。合う目印が無ければ `spreadsheetId` だけ |
 | `POST .../values:batchUpdateByDataFilter` | 目印の付いた行に書く (`RAW`・`null` のセルは書かない)。応答は `totalUpdatedRows`・`totalUpdatedColumns`・`totalUpdatedCells`・`totalUpdatedSheets`・`responses[]`。合う目印が無ければ `spreadsheetId` だけ (エラーにしない)。書き込みのスコープが要る |
 | `GET /v4/spreadsheets/{id}/developerMetadata/{metadataId}` | 目印を読む。無ければ 404 `NOT_FOUND` |
-| `POST /v4/spreadsheets/{id}:batchUpdate` | `deleteDimension` (行)・`updateSheetProperties` (タブの名前)・`createDeveloperMetadata` (1 行に付ける。2 行以上は 400)・`deleteDeveloperMetadata` (ID か key / value で指す。合う目印が無ければ中身の無い応答) |
+| `POST /v4/spreadsheets/{id}:batchUpdate` | `deleteDimension` (行)・`updateSheetProperties` (タブの名前)・`createDeveloperMetadata` (1 行に付ける。2 行以上は 400。`metadataId` を書けて、同じ ID の目印が残っていれば 400)・`deleteDeveloperMetadata` (ID か key / value で指す。`metadataLocation` (行) と `EXACT_LOCATION` を足すと、その行にあるものだけ。合う目印が無ければ中身の無い応答) |
 | `GET /v1/spaces:findDirectMessage?name=users/...` | DM を返す。無ければ 404 `NOT_FOUND` |
 | `GET /v1/spaces?pageSize=&pageToken=` | Chat アプリの入っている DM とスペースの一覧 (DM が先)。続きがあれば `nextPageToken` |
 | `GET /v1/{space}/members?pageSize=&pageToken=` | スペースの人のメンバー (`member.name: users/数字`・`displayName`・`type: HUMAN`)。Chat アプリ自身は返さない |
@@ -87,6 +87,9 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
 | `createDeveloperMetadata` の応答 | `replies[].createDeveloperMetadata.developerMetadata` (`metadataId`・`metadataKey`・`metadataValue`・`location`・`visibility`)。位置 `dimensionRange` の `sheetId` は、タブの ID が 0 のとき無い (`startIndex: 0` は入る)。応答の最上位に `commentUpdateState` |
 | 2 行以上を指す `createDeveloperMetadata` | 400 `INVALID_ARGUMENT` (`Invalid requests[0].createDeveloperMetadata: DimensionRange must represent a single row or column.`) |
 | `deleteDeveloperMetadata` の応答 | 外した目印が `deletedDeveloperMetadata` に入る。合う目印が無ければ `{"deleteDeveloperMetadata": {}}` |
+| 目印を ID と位置で指す (2026-12-22) | `developerMetadataLookup` に `metadataId` と `metadataLocation` (行の `dimensionRange`)・`locationMatchingStrategy: EXACT_LOCATION` を書くと、ID が合っても、その行に無い目印は合わない |
+| いまある目印と同じ `metadataId` の `createDeveloperMetadata` (2026-12-22) | 400 `INVALID_ARGUMENT` (`Invalid requests[1].createDeveloperMetadata: Cannot add developer metadata with ID [N] because developer metadata with that ID already exists.`)。行と一緒に消えた目印の ID は、また使える |
+| 行の削除の形 (2026-12-22。1 つの `batchUpdate` に、その行にある目印を外す・同じ ID で付け直す・その行を消す) | 目印がその行にあれば 200 (`replies` は、外した目印・付け直した目印・`{}`)。別の行にあれば、付け直しが上の 400 で、何も消えない。目印がもう無ければ 200 で、`replies[0]` は `{"deleteDeveloperMetadata": {}}` (その番号の行が消える) |
 | `GET developerMetadata/{id}` (無いとき) | 404 `NOT_FOUND` (`No developer metadata with ID N.`) |
 | `values:batchGetByDataFilter` | `range` は A 列からタブの幅の最後の列まで (26 列のタブなら `Lab!A5:Z5`)。`values` は行の末尾の空の列を省く。数式は `=` で始まる文字 (`FORMULA`)。合う目印が無ければ `valueRanges` が無い |
 | 読むだけのスコープ (`spreadsheets.readonly`) | グリッドの読み出しは通る。`values:batchGetByDataFilter` と `GET developerMetadata/{id}` は 403 `PERMISSION_DENIED` (`Request had insufficient authentication scopes.`)。書き込みも 403 (2026-12-21 の実測) |
@@ -113,6 +116,7 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
 
 実物で見たが、モックでは作っていない所と、実物で見ていない所です。
 
+- `batchUpdate` の途中の要求が断られたとき、実物は前の要求も行いません (行の削除の後ろに、断られる要求を置いて確かめました。2026-12-22)。モックは順に行い、断られた所で止まります (前の要求は戻しません)。コネクターの送る組み合わせでは、結果は同じです
 - `POST .../developerMetadata:search` は受け付けません (コネクターは使いません。実物は、合う目印が無ければ `{}` を返します)
 - グリッドの `fields` は、セルの 3 つの項目 (`effectiveValue`・`effectiveFormat`・`userEnteredValue`) を求めたかどうかしか見ません。ほかの項目 (`formattedValue`・`numberFormat.pattern` など) は返しません。タブの一覧は `fields` に関わらず同じ項目を返します
 - エラーの `message` の文言は実物と違います (実物は `Function DIVIDE parameter 2 cannot be zero.` のような文)。実物で見たエラーの種類は `DIVIDE_BY_ZERO`・`N_A`・`REF`・`VALUE`・`NAME`・`NUM`・`ERROR`・`NULL_VALUE` です (`LOADING` は見ていません)
@@ -130,7 +134,9 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
 - 一覧の空のページ: 実物は、`GET v1/spaces?pageSize=1` で、スペース 1 つのページと空のページを交互に返しました (何が枠を使っているのかは分かりません)。
   モックは、ふだんはスペースの一覧に空の枠を入れません。`ChatHiddenSlotsAfterEachSpace` に 1 を入れると、実物で見た並びになります (`ChatMaxPageSize` は、1 ページの上限を小さくするテスト用)。
   メンバーの一覧の最後の空の枠 (Chat アプリ自身の分、と見ています) は、いつも入ります
-- `values:batchUpdate`・`values.get` の応答の形、Chat API の上に書いていない所、429 / 5xx の本文は、公開資料の読みのままです (実物で見ていません)
+- `values:batchUpdate`・`values.get` の応答の形、Chat API の上に書いていない所、5xx の本文は、公開資料の読みのままです (実物で見ていません)
+- 429 は、Sheets API で実物の応答を見ました (2026-12-22): `error.code: 429`・`error.status: RESOURCE_EXHAUSTED`・`error.message` (割り当ての名前とプロジェクトの番号が入る) の形は、モックの仕込んだ失敗 (`MockFault` の `Status = 429`) と同じです。
+  実物は `Retry-After` を付けません (モックは、`RetryAfterSeconds` を書いたときだけ付けます)。モックに、割り当て (1 分に 60 回) そのものはありません
 - エラーの応答 (400 / 401 / 403 / 404) とトークンの口は、実物の応答を見ました (2026-12-18。`Docs/TestEnvironment.md` の 6 章の順 11) が、モックは公開資料の読みのまま作ってあり、次の所が実物と違います (2026-12-21 のレビューで分かったもの。コネクターの動きには効きません)
   - トークンの口: モックは `exp - iat` が 3,600 秒を超える JWT を断ります。モックは `iat` を今の時刻と比べません。実物は、`iat` が 5 分先まで・`exp` が 65 分先まで (過ぎた `exp` は 5 分前まで) の JWT を通します (2026-12-21 の実測)。
     居ないサービス アカウントの文言は、実物は `Invalid grant: account not found`、モックは鍵を登録してあるときだけ `Invalid JWT Signature.` です (登録が無ければ通します)

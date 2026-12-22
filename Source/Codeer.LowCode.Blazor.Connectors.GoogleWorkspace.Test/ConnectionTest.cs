@@ -177,7 +177,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         {
             var fake = Fake((_, _) => FakeHandler.Error(HttpStatusCode.ServiceUnavailable, "down", "UNAVAILABLE"));
 
-            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(fake, true).DeleteRowAsync(101, 2))!;
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(fake, true).DeleteAnchoredRowAsync(101, 1, 2))!;
             Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.WriteResultUnknown));
             Assert.That(fake.Requests.Count(r => !IsToken(r)), Is.EqualTo(1));
         }
@@ -187,7 +187,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         {
             var fake = Fake((_, _) => throw new HttpRequestException("reset"));
 
-            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(fake, true).DeleteRowAsync(101, 2))!;
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(fake, true).DeleteAnchoredRowAsync(101, 1, 2))!;
             Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.WriteResultUnknown));
             Assert.That(fake.Requests.Count(r => !IsToken(r)), Is.EqualTo(1));
         }
@@ -197,16 +197,52 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         {
             var fake = Fake((_, _) => throw new HttpRequestException(HttpRequestError.ConnectionError, "refused"));
 
-            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(fake, true).DeleteRowAsync(101, 2))!;
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(fake, true).DeleteAnchoredRowAsync(101, 1, 2))!;
             Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.ServiceUnavailable));
+        }
+
+        //目印の行を消した応答 (1 つ目の要求が、その行にあった目印を外している)
+        const string DeletedAnchoredRowJson = "{\"replies\":[{\"deleteDeveloperMetadata\":{\"deletedDeveloperMetadata\":[{\"metadataId\":1}]}},{\"createDeveloperMetadata\":{}},{}]}";
+
+        [Test]
+        public async Task 行を消す要求は目印を外して付け直してから消す形で外した目印が無ければfalse()
+        {
+            var fake = Fake((_, i) => FakeHandler.Json(HttpStatusCode.OK, i == 0 ? DeletedAnchoredRowJson : "{\"replies\":[{\"deleteDeveloperMetadata\":{}},{\"createDeveloperMetadata\":{}},{}]}"));
+            var connection = Create(fake, true);
+
+            Assert.That(await connection.DeleteAnchoredRowAsync(101, 77, 6), Is.True);
+            //目印がもう無かった (ほかの人が同じ行を消した) ときは、外した目印が無い
+            Assert.That(await connection.DeleteAnchoredRowAsync(101, 77, 6), Is.False);
+
+            var requests = System.Text.Json.Nodes.JsonNode.Parse(fake.Requests.First(r => !IsToken(r)).Body)!["requests"]!.AsArray();
+            Assert.That(requests, Has.Count.EqualTo(3));
+            const string row = "{\"dimensionRange\":{\"sheetId\":101,\"dimension\":\"ROWS\",\"startIndex\":5,\"endIndex\":6}}";
+            Assert.That(requests[0]!["deleteDeveloperMetadata"]!["dataFilter"]!["developerMetadataLookup"]!.ToJsonString(),
+                Is.EqualTo("{\"metadataId\":77,\"metadataLocation\":" + row + ",\"locationMatchingStrategy\":\"EXACT_LOCATION\"}"));
+            var created = requests[1]!["createDeveloperMetadata"]!["developerMetadata"]!;
+            Assert.That(created["metadataId"]!.GetValue<long>(), Is.EqualTo(77));
+            Assert.That(created["metadataKey"]!.GetValue<string>(), Is.EqualTo("codeer.lowcode.row"));
+            Assert.That(created["location"]!.ToJsonString(), Is.EqualTo(row));
+            Assert.That(created["visibility"]!.GetValue<string>(), Is.EqualTo("PROJECT"));
+            Assert.That(requests[2]!["deleteDimension"]!["range"]!.ToJsonString(), Is.EqualTo("{\"sheetId\":101,\"dimension\":\"ROWS\",\"startIndex\":5,\"endIndex\":6}"));
+        }
+
+        [Test]
+        public void 行を消した応答から消した行が分からなければ結果不明()
+        {
+            var fake = Fake((_, _) => FakeHandler.Json(HttpStatusCode.OK, "{}"));
+
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(fake, true).DeleteAnchoredRowAsync(101, 1, 2))!;
+
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.WriteResultUnknown));
         }
 
         [Test]
         public async Task 書き込みの429は送り直す()
         {
-            var fake = Fake((_, i) => i == 0 ? FakeHandler.Error((HttpStatusCode)429, "quota", "RESOURCE_EXHAUSTED") : FakeHandler.Json(HttpStatusCode.OK, "{}"));
+            var fake = Fake((_, i) => i == 0 ? FakeHandler.Error((HttpStatusCode)429, "quota", "RESOURCE_EXHAUSTED") : FakeHandler.Json(HttpStatusCode.OK, DeletedAnchoredRowJson));
 
-            await Create(fake, true).DeleteRowAsync(101, 2);
+            Assert.That(await Create(fake, true).DeleteAnchoredRowAsync(101, 1, 2), Is.True);
 
             var writes = fake.Requests.Where(r => !IsToken(r)).ToList();
             Assert.That(writes, Has.Count.EqualTo(2));
@@ -312,7 +348,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             var (app, url, paths) = await StartBrokenGzipServerAsync();
             await using var _ = app;
 
-            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => CreateForLoopback(url, true).DeleteRowAsync(101, 2))!;
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => CreateForLoopback(url, true).DeleteAnchoredRowAsync(101, 1, 2))!;
 
             Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.WriteResultUnknown));
             Assert.That(paths.Count(p => p != "/token"), Is.EqualTo(1));

@@ -1224,6 +1224,87 @@ Example は、ビルド出力を、一時フォルダの DB と App.zip で `htt
 - 見ていないこと: 2 人以上の一覧・アプリをインストールしていないスペースのメンバーが出るか (この回の相手は、DM も開いている 1 人だけ)・組織の外の利用者 (`affiliation`)・件数を書かないときに 1 ページに入る数
 - 出力の実物の値 (スペースの ID・`users/数字`・表示名) は、会話にも記録にも出していない (形と件数だけを見た)
 
+2026-12-22 (保存の途中で行を動かす。本物のコネクターの更新と削除の途中に、行を動かす要求を割り込ませた。
+相手は、REQ-01 用のブック (ゴミ箱の中) に API で足したタブ (見出しと 8 行。キーは 1〜8)。更新・削除の目当ては 5 の行 (6 行目)。
+割り込みは、コネクターの送信に挟んだ処理が、決めた要求の直前に、同じトークンで `batchUpdate` を 1 つ送る形 (画面の手の操作ではない。画面の操作で目印が行と一緒に動くことは、順 5 で見ている)。コードは直していない):
+
+| 操作 | 割り込む所 | 割り込ませたこと | 結果 | 後のタブ |
+|---|---|---|---|---|
+| 更新 | (割り込みなし) | - | 成功 | 5 の行だけが変わる |
+| 更新 | タブを読んだ後・目印を付ける前 | 上に行を挿入 | `Conflict` (`The rows of table 'Projects' were moved while writing (the key of the row changed). Nothing was written. Try again.`) | 何も書かれない |
+| 更新 | 目印を付けた後・確かめる前 | 上に行を挿入 | 成功 | 1 行下がった 5 の行に書かれる |
+| 更新 | 確かめた後・書く前 | 上に行を挿入 | 成功 | 同じ |
+| 更新 | 確かめた後・書く前 | その行を一番下へ移動 (`moveDimension`) | 成功 | 動いた先の 5 の行に書かれる |
+| 更新 | 確かめた後・書く前 | キーの降順に並べ替え (`sortRange`) | 成功 | 並べ替えた先の 5 の行に書かれる |
+| 更新 | 確かめた後・書く前 | その行を削除 | 更新できなかった (`IsUpdated=false`) | ほかの行は変わらない |
+| 更新 | 目印を付けた後・確かめる前 | その行を削除 | 更新できなかった (書く要求を送らない) | ほかの行は変わらない |
+| 更新 | 確かめた後・書く前 | その行のキーを書き換え | 成功 | キーの変わった同じ行に書かれる (確かめた後のキーの変更には気づかない) |
+| 削除 | (割り込みなし) | - | 成功 | 5 の行が消える (消した後の目印の GET は 404) |
+| 削除 | タブを読んだ後・目印を付ける前 | 上に行を挿入 | `Conflict` (更新のときと同じ文言) | 何も消えない |
+| 削除 | 目印を付けた後・確かめる前 | 上に行を挿入 | 成功 | 5 の行が消える |
+| 削除 | 位置を読んだ後・消す前 | 上に行を挿入 | `WriteResultUnknown` (`… the rows were moved while deleting, so another row (row 6 at that moment) was deleted and the row asked for remains. Check the tab (File > Version history of the spreadsheet) and restore the row.`) | 4 の行が消え、5 の行は残る |
+| 削除 | 位置を読んだ後・消す前 | その行を一番下へ移動 | `WriteResultUnknown` (同じ文言) | 6 の行が消え、5 の行は残る |
+| 削除 | 位置を読んだ後・消す前 | キーの降順に並べ替え | `WriteResultUnknown` (同じ文言) | 4 の行 (並べ替えた後の 6 行目) が消え、5 の行は残る |
+| 削除 | 位置を読んだ後・消す前 | **ほかの人が、その行を削除** | **例外なし (成功として返る)** | 5 の行 (ほかの人が消した) のほかに、**6 の行も消える** (コネクターが、詰まって 6 行目に来た行を消した) |
+| 削除 | 目印を付けた後・確かめる前 | その行を削除 | 成功 (消す要求を送らない) | 5 の行だけが消えている |
+
+- **前提と違った所**: 最後から 2 つ目。位置を読んでから消すまでの間に、ほかの人が同じ行を消すと、コネクターはすぐ下の行を消して、成功として返る。
+  目印は、頼んだ行と一緒に消えているので、消した後の確かめ (目印の GET が 404) では「正しく消せた」と見分けが付かない。モックのテストにも無かった形。**同じ日に直した** (下の「削除の直しを実物で」。この表は、直す前の動き)
+- ほかは、設計のとおり: 目印を付ける前のずれは `Conflict` で何も書かない・目印を付けた後は、行が動いても目印の行に書く・削除の窓で行が動くと別の行を消して、`WriteResultUnknown` で伝える (これも、下の直しで「何も消さずに `Conflict`」に変わった)
+- どの形でも、終わった後に目印は残らない (別の行を消したときも、コネクターが外す)
+- 続けて送る 2 つの要求の間は 0.2〜0.4 秒、更新・削除の全体は 2.5 秒ほど (担当者の PC から)
+- コネクターの操作は、`.Test` に一時のテストを置いて流し、終わった後に消した (リポジトリには入れていない)。足したタブは消した (ブックのタブは前と同じ。目印は 0 個)
+
+2026-12-22 (429。上の実測を、間を空けずに流したら、書き込みの割り当てに当たった。実物で 429 が出たのは初めて。そのまま、応答の形とコネクターの動きを控えた。相手は同じタブ):
+
+| REQ-01 | したこと | 結果 |
+|---|---|---|
+| 56 | 書き込み (同じセルへの `values.update`) を続けて送る | その 1 分の 60 回ほどで 429 (直前の実測の書き込みと合わせて。続けて送った分では 55 回目) |
+| 56 | 429 の応答 | `error.code: 429`・`error.status: RESOURCE_EXHAUSTED`・`error.message` は `Quota exceeded for quota metric 'Write requests' and limit 'Write requests per minute per user' of service 'sheets.googleapis.com' for consumer 'project_number:数字'.`。`error.details` に、`ErrorInfo` (`reason: RATE_LIMIT_EXCEEDED`。`metadata` に `quota_limit_value: 60`・`quota_unit: 1/min/{project}/{user}`・`quota_limit: WriteRequestsPerMinutePerUser` など) と `Help` (割り当ての引き上げの申請の案内の URL)。**`Retry-After` のヘッダーは無い** |
+| 56 | 読み出し (`values.get`) を続けて送る | 66 回目で 429。文言は `'Read requests'`・`'Read requests per minute per user'` (`quota_limit_value: 60`)。ほかは書き込みのときと同じ (`Retry-After` は無い) |
+| 56 | 読み出しが 429 の間に、コネクターで表を読む | 同じ要求を 4 回送り (間は 1.4 秒・2.3 秒・4.3 秒)、8.5 秒後に `ServiceUnavailable` (HTTP 429・`RESOURCE_EXHAUSTED`)。例外の文言は Google の文言のまま (プロジェクトの番号が入る) |
+| 56 | 書き込みが 429 の間に、コネクターで削除 (1 回目に流したときに出た) | 目印を付ける要求を 4 回送って `ServiceUnavailable`。行は変わらず、目印も残らない |
+
+- **割り当ては、サービス アカウント 1 つにつき、読み出しが 1 分に 60 回・書き込みが 1 分に 60 回** (会社の組織のプロジェクトの既定)。コネクターの読み出し 1 回は、タブ 1 つにつき要求 2 つ・更新 1 回は、読み出し 3 つと書き込み 3 つ
+- コネクターのやり直し (4 回・合わせて 7〜8 秒) は、1 分の窓が明けるのを待てない。`Retry-After` が無いので、待つ時間は自前の間隔 (1・2・4 秒) になる
+- 前提と違った所: 無い (やり直して、だめなら `ServiceUnavailable`。書き込みは何も書かない)。モックは、`Retry-After` を仕込んだときだけ付ける (実物は付けない)。`error.details` は返さない
+- 見ていないこと: 5xx・Chat の 429・プロジェクトごとの割り当て (1 分に 300 回、と公開資料にある) に当たったときの文言
+- 1 回目に流したときの出力に、プロジェクトの番号がそのまま出た (会話の中だけ。リポジトリと記録には書いていない)。その後は、伏せて表示した
+
+2026-12-22 (削除の直しを実物で。上の「前提と違った所」を直した。先に、直し方の前提を API で確かめ、直した後のコネクターを、同じやり方 (途中に行を動かす要求を割り込ませる) で流した。
+相手は、REQ-01 用のブック (ゴミ箱の中) に API で足したタブ (どちらも、終わった後に消した) と、前の実測で残っていた保護したタブ):
+
+直し方の前提 (目印を 3 行目に付けたタブに、じかに要求を送った):
+
+| したこと | 結果 |
+|---|---|
+| `developerMetadata:search` を、`developerMetadataLookup` の `metadataId` + `metadataLocation` (行の `dimensionRange`) + `locationMatchingStrategy: EXACT_LOCATION` で | 目印のある行を指すと 1 個、別の行を指すと 0 個。**目印を、ID と位置の両方で指せる** |
+| `updateDeveloperMetadata` を、合う目印が無いフィルターで | 200 (`replies[0]` は `{"updateDeveloperMetadata": {}}`)。エラーにならないので、「合わなければ要求の全体を止める」歯止めには使えない |
+| 1 つの `batchUpdate` に 3 つ (その行にある目印を外す (ID と位置で指す)・同じ `metadataId` の目印をその行に付け直す・その行を消す)。目印が別の行にあるとき | **400 `INVALID_ARGUMENT`** (`Invalid requests[1].createDeveloperMetadata: Cannot add developer metadata with ID [N] because developer metadata with that ID already exists.`)。何も消えず、目印は元の行のまま |
+| 同じ 3 つ。目印がその行にあるとき | 200。`replies[0].deleteDeveloperMetadata.deletedDeveloperMetadata` に外した目印、`replies[1].createDeveloperMetadata.developerMetadata` に付け直した目印 (同じ ID)、`replies[2]` は `{}`。行が消え、目印の GET は 404 |
+| 同じ 3 つ。目印がもう無いとき (行ごと消えた後) | 200。`replies[0]` は `{"deleteDeveloperMetadata": {}}`。付け直しが通り、その番号の行が消える (止まらない。応答で見分けられるだけ) |
+| 1 つの `batchUpdate` に、行の削除と、断られる要求 (2 行を指す目印) を、この順で | 400。行は消えていない (どれかが断られると、前の要求も行われない) |
+
+直した後のコネクター (見出しと 8 行。キーは 1〜8。目当ては 5 の行 (6 行目)):
+
+| 割り込む所 | 割り込ませたこと | 結果 | 後のタブ |
+|---|---|---|---|
+| (割り込みなし) | - | 成功 | 5 の行が消える (消す要求は 1 つ。消した後の目印の GET は送らない) |
+| タブを読んだ後・目印を付ける前 | 上に行を挿入 | `Conflict` (`… were moved while writing (the key of the row changed). Nothing was written. Try again.`。前と同じ) | 何も消えない |
+| 目印を付けた後・確かめる前 | 上に行を挿入 | 成功 | 5 の行が消える |
+| 位置を読んだ後・消す前 | 上に行を挿入 | **`Conflict`** (`The rows of table 'Projects' were moved while deleting. Nothing was deleted. Try again.`。HTTP 400) | **何も消えない** |
+| 位置を読んだ後・消す前 | その行を一番下へ移動 | `Conflict` (同じ文言) | 何も消えない |
+| 位置を読んだ後・消す前 | キーの降順に並べ替え | `Conflict` (同じ文言) | 何も消えない |
+| 位置を読んだ後・消す前 | **ほかの人が、その行を削除** | **`WriteResultUnknown`** (`… the row asked for was deleted by someone else at the same moment, so another row (the row that moved up to row 6) was deleted. Check the tab (File > Version history of the spreadsheet) and restore the row.`) | 5 の行 (ほかの人が消した) と、6 の行 (コネクターが消した) が消える。**消すことは防げないが、伝わる** |
+| 目印を付けた後・確かめる前 | その行を削除 | 成功 (消す要求を送らない) | 5 の行だけが消えている |
+| 位置を読んだ後・消す前 | 上に行を挿入し、`Conflict` の後にもう一度消す | 1 回目は `Conflict`、2 回目は成功 | 5 の行が消える |
+| (保護したタブ) | 列を保護したタブ・シートの全体を保護したタブの行の削除 | `Forbidden` (前と同じ文言。前置きは `Invalid requests[2].deleteDimension:` に変わった) | 何も消えない |
+
+- 断られたとき (400) に、行が動いたのか、ほかの理由 (保護など) なのかは、Google の文言でなく、目印の今の位置を読み直して見分ける (読んだ位置と違えば、行が動いた)
+- どの形でも、終わった後に目印は残らない。要求の数は、成功のときに 1 つ減った (消した後の GET が無い)。断られたときは、目印の位置の読み直しが 1 つ増える
+- 残る隙間は、ほかの人が同じ行を消した形だけ (気づけるが、防げない)。行番号を使わずに行を消す要求は、Sheets API に無い
+- コネクターの操作は、`.Test` に一時のテストを置いて流し、終わった後に消した。足したタブは消した (ブックのタブは前と同じ 12 個。目印は 0 個)
+
 ### 会社の組織では送らない要求
 
 用意していない条件の要求は、`Invoke-GoogleKit` が送る前に断ります (変数かトークンが入っていないため)。「確認できず」として、理由と一緒に記録します。

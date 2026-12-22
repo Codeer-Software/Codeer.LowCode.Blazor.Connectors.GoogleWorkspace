@@ -717,6 +717,7 @@ namespace GoogleWorkspace.Mock
         }
 
         //spreadsheets.batchUpdate (deleteDimension の行・updateSheetProperties の title・createDeveloperMetadata・deleteDeveloperMetadata だけ)
+        //実物は、どれかの要求が断られると全部を行わない。モックは順に行い、断られた所で止まる (前の要求は戻さない)。コネクターの送る組み合わせでは、結果が同じになる
         MockResponse BatchUpdate(MockSpreadsheet spreadsheet, string body)
         {
             var request = JsonNode.Parse(body) as JsonObject ?? throw new MockError(400, "Invalid body.");
@@ -763,7 +764,11 @@ namespace GoogleWorkspace.Mock
                         Sheet = sheet,
                         Row = sheet.Rows[start],
                     };
-                    if (spreadsheet.DeveloperMetadata.Any(e => e.MetadataId == metadata.MetadataId)) throw new MockError(400, "Duplicate metadataId.");
+                    //実測 (2026-12-22): metadataId を書いて付けられる。同じ ID の目印が残っていれば断られる (行と一緒に消えた目印の ID は、また使える)
+                    PruneMetadata(spreadsheet);
+                    if (spreadsheet.DeveloperMetadata.Any(e => e.MetadataId == metadata.MetadataId))
+                        throw new MockError(400, "Invalid requests[" + index.ToString(CultureInfo.InvariantCulture) + "].createDeveloperMetadata: Cannot add developer metadata with ID [" +
+                            metadata.MetadataId.ToString(CultureInfo.InvariantCulture) + "] because developer metadata with that ID already exists.");
                     //実測 (REQ-01 の 33): タブの目印のキーと値が、合わせて 30,000 文字を超えると断られる (保護されたタブでも、目印は付く)
                     if (MetadataStorageLimit < spreadsheet.DeveloperMetadata.Where(e => e.Sheet == sheet).Sum(e => e.Key.Length + e.Value.Length) + metadata.Key.Length + metadata.Value.Length)
                         throw new MockError(400, "Invalid requests[" + index.ToString(CultureInfo.InvariantCulture) + "].createDeveloperMetadata: Adding the requested developer metadata would exceed the allowed storage limit.");
@@ -815,7 +820,7 @@ namespace GoogleWorkspace.Mock
             };
         }
 
-        //DataFilter の developerMetadataLookup (metadataId か metadataKey + metadataValue) に合う Metadata
+        //DataFilter の developerMetadataLookup (metadataId か metadataKey + metadataValue。metadataLocation の行を書けば、その行にあるものだけ) に合う Metadata
         static List<MockDeveloperMetadata> MatchMetadata(MockSpreadsheet spreadsheet, JsonObject filter)
         {
             var lookup = filter["developerMetadataLookup"] as JsonObject ?? throw new MockError(400, "The mock supports only developerMetadataLookup.");
@@ -823,8 +828,19 @@ namespace GoogleWorkspace.Mock
             var key = lookup["metadataKey"]?.GetValue<string>();
             var value = lookup["metadataValue"]?.GetValue<string>();
             if (id == null && key == null) throw new MockError(400, "metadataId or metadataKey is required.");
+            //実測 (2026-12-22): metadataLocation (行) と EXACT_LOCATION を書くと、ID が合っても、その行に無い目印は合わない
+            int? sheetId = null, row = null;
+            if (lookup["metadataLocation"] is JsonObject place)
+            {
+                var range = place["dimensionRange"] as JsonObject ?? throw new MockError(400, "The mock supports only metadataLocation.dimensionRange.");
+                if (lookup["locationMatchingStrategy"]?.GetValue<string>() != "EXACT_LOCATION") throw new MockError(400, "The mock supports only EXACT_LOCATION with metadataLocation.");
+                if (range["dimension"]?.GetValue<string>() != "ROWS" || range["endIndex"]!.GetValue<int>() != range["startIndex"]!.GetValue<int>() + 1) throw new MockError(400, "The mock supports only a single row.");
+                sheetId = range["sheetId"]?.GetValue<int>() ?? 0;
+                row = range["startIndex"]!.GetValue<int>() + 1;
+            }
             return spreadsheet.DeveloperMetadata
-                .Where(e => (id == null || e.MetadataId == id) && (key == null || e.Key == key) && (value == null || e.Value == value)).ToList();
+                .Where(e => (id == null || e.MetadataId == id) && (key == null || e.Key == key) && (value == null || e.Value == value) &&
+                    (row == null || (e.Sheet.SheetId == sheetId && e.RowNumber == row))).ToList();
         }
 
         //行の A 列からのセルを、values API の形 (末尾の空のセルを省く) にする

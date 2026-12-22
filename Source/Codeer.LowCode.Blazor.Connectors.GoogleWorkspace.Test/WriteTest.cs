@@ -180,7 +180,9 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             var done = false;
             _h.Mock.BeforeHandle = (request, mock) =>
             {
-                if (done || !request.Path.EndsWith(pathEnd, StringComparison.Ordinal) || request.Body.Contains("DeveloperMetadata\"", StringComparison.Ordinal)) return;
+                //目印だけを付け外しする要求は除く (行を消す要求は、目印の付け外しと一緒に送られる)
+                var isMarkerOnly = request.Body.Contains("DeveloperMetadata\"", StringComparison.Ordinal) && !request.Body.Contains("deleteDimension", StringComparison.Ordinal);
+                if (done || !request.Path.EndsWith(pathEnd, StringComparison.Ordinal) || isMarkerOnly) return;
                 done = true;
                 mock.EditSheet(MockHarness.SpreadsheetId, MockHarness.ProjectsSheet, edit);
             };
@@ -263,16 +265,63 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         [Test]
-        public async Task 位置を引いてから消すまでに行が動いたら別の行を消したことを伝える()
+        public async Task 位置を引いてから消すまでに上へ行が挿し込まれたら何も消さない()
         {
-            //残る隙間: 目印の位置を読んでから deleteDimension を送るまでの間に行が動くと、その位置の別の行を消す。消した後に目印が残っているかで気付き、例外で伝える
+            //目印の位置を読んでから消す要求を送るまでの間に行が動くと、その番号には別の行が居る。消す要求は、目印がその行にあるときだけ通るので、何も消えない
             EditAfterCheck(":batchUpdate", s => s.Rows.Insert(1, new() { MockHarness.Cell("000030"), MockHarness.Cell("割り込み") }));
 
             var result = await _h.DeleteAsync("Project", "000032");
 
-            Assert.That(result.ExceptionMessage, Does.Contain("another row"));
-            //行番号 3 にあった 000031 が消え、000032 は残る
-            Assert.That(_h.Rows(MockHarness.ProjectsSheet).Skip(1).Select(e => e[0]), Is.EqualTo(new object?[] { "000030", "000032", "000033" }));
+            Assert.That(result.ExceptionMessage, Does.Contain("were moved while deleting").And.Contain("Nothing was deleted"));
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet).Skip(1).Select(e => e[0]), Is.EqualTo(new object?[] { "000030", "000031", "000032", "000033" }));
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+
+            //やり直せば消える
+            AssertSucceeded(await _h.DeleteAsync("Project", "000032"));
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet).Skip(1).Select(e => e[0]), Is.EqualTo(new object?[] { "000030", "000031", "000033" }));
+        }
+
+        [Test]
+        public async Task 位置を引いてから消すまでにその行が動かされても何も消さない()
+        {
+            //頼んだ行 (3 行目) が一番下へ動かされ、3 行目には 000033 が詰まってくる
+            EditAfterCheck(":batchUpdate", s =>
+            {
+                var row = s.Rows[2];
+                s.Rows.RemoveAt(2);
+                s.Rows.Add(row);
+            });
+
+            var result = await _h.DeleteAsync("Project", "000032");
+
+            Assert.That(result.ExceptionMessage, Does.Contain("Nothing was deleted"));
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet).Skip(1).Select(e => e[0]), Is.EqualTo(new object?[] { "000031", "000033", "000032" }));
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+        }
+
+        [Test]
+        public async Task 位置を引いてから消すまでにほかの人が同じ行を消したら別の行を消したことを伝える()
+        {
+            //残る隙間: 頼んだ行が目印ごと消えると、消す要求は通り、詰まって同じ番号に来た行 (000033) を消す。防げないが、応答 (外した目印が無い) で気づいて伝える
+            EditAfterCheck(":batchUpdate", s => s.Rows.RemoveAt(2));
+
+            var result = await _h.DeleteAsync("Project", "000032");
+
+            Assert.That(result.ExceptionMessage, Does.Contain("deleted by someone else").And.Contain("another row"));
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet).Skip(1).Select(e => e[0]), Is.EqualTo(new object?[] { "000031" }));
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+        }
+
+        [Test]
+        public async Task 消す要求がほかの理由で断られたらその理由のまま伝える()
+        {
+            //行は動いていない (目印は同じ行にある) ので、「行が動いた」とは言わない
+            _h.Mock.AddFault(new MockFault { Method = "POST", PathContains = ":batchUpdate", Skip = 1, Status = 400, Message = "Invalid requests[2].deleteDimension: something else." });
+
+            var result = await _h.DeleteAsync("Project", "000032");
+
+            Assert.That(result.ExceptionMessage, Does.Contain("something else").And.Not.Contain("were moved"));
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet).Skip(1).Select(e => e[0]), Is.EqualTo(new object?[] { "000031", "000032", "000033" }));
             Assert.That(_h.MarkerCount, Is.EqualTo(0));
         }
 
@@ -285,7 +334,14 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             var delete = _h.WriteRequests.Single();
             Assert.That(delete.Path, Does.EndWith(":batchUpdate"));
             Assert.That(_h.MarkerCount, Is.EqualTo(0));
-            var range = JsonNode.Parse(delete.Body)!["requests"]![0]!["deleteDimension"]!["range"]!;
+            //目印を外す (その行にあるときだけ)・同じ ID で付け直す・行を消す、の 3 つを 1 つの要求で送る
+            var requests = JsonNode.Parse(delete.Body)!["requests"]!.AsArray();
+            Assert.That(requests.Select(e => ((JsonObject)e!).Single().Key), Is.EqualTo(new[] { "deleteDeveloperMetadata", "createDeveloperMetadata", "deleteDimension" }));
+            Assert.That(requests[1]!["createDeveloperMetadata"]!["developerMetadata"]!["metadataId"]!.GetValue<long>(),
+                Is.EqualTo(requests[0]!["deleteDeveloperMetadata"]!["dataFilter"]!["developerMetadataLookup"]!["metadataId"]!.GetValue<long>()));
+            //消した後に、目印が残っているかを読みに行かない (応答で分かる)
+            Assert.That(_h.Mock.Requests.Any(e => e.Path.Contains("/developerMetadata/", StringComparison.Ordinal)), Is.False);
+            var range = requests[2]!["deleteDimension"]!["range"]!;
             Assert.That(range["sheetId"]!.GetValue<int>(), Is.EqualTo(101));
             Assert.That(range["startIndex"]!.GetValue<int>(), Is.EqualTo(2));
             Assert.That(range["endIndex"]!.GetValue<int>(), Is.EqualTo(3));
@@ -310,7 +366,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             var connection = _h.CreateConnection(MockHarness.ConnectionString(allowWrite: false));
             var definition = await new Server.GoogleSheetsConnector(connection).GetDefinitionAsync("Projects");
 
-            var e = Assert.ThrowsAsync<Server.GoogleWorkspaceException>(() => connection.DeleteRowAsync(definition.SheetId, 2))!;
+            var e = Assert.ThrowsAsync<Server.GoogleWorkspaceException>(() => connection.DeleteAnchoredRowAsync(definition.SheetId, 1, 2))!;
             Assert.That(e.Kind, Is.EqualTo(Server.GoogleWorkspaceErrorKind.Forbidden));
         }
 

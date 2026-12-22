@@ -486,10 +486,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                     {
                         ["metadataKey"] = RowAnchorKey,
                         ["metadataValue"] = Guid.NewGuid().ToString("N"),
-                        ["location"] = new JsonObject
-                        {
-                            ["dimensionRange"] = new JsonObject { ["sheetId"] = sheetId, ["dimension"] = "ROWS", ["startIndex"] = rowNumber - 1, ["endIndex"] = rowNumber },
-                        },
+                        ["location"] = RowLocation(sheetId, rowNumber),
                         ["visibility"] = "PROJECT",
                     },
                 },
@@ -592,37 +589,57 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             using var _ = await _client.SendAsync(HttpMethod.Post, SpreadsheetUrl + ":batchUpdate", new JsonObject { ["requests"] = new JsonArray(request) }, false);
         }
 
-        /// <summary>目印がまだあるか (developerMetadata/{id}。無ければ 404)。</summary>
-        internal async Task<bool> RowAnchorExistsAsync(long metadataId)
-        {
-            try
-            {
-                using var _ = await _client.SendAsync(HttpMethod.Get, SpreadsheetUrl + "/developerMetadata/" + metadataId.ToString(CultureInfo.InvariantCulture), null, true);
-                return true;
-            }
-            catch (GoogleWorkspaceException e) when (e.Kind == GoogleWorkspaceErrorKind.NotFound)
-            {
-                return false;
-            }
-        }
+        static JsonObject RowLocation(int sheetId, int rowNumber)
+            => new() { ["dimensionRange"] = new JsonObject { ["sheetId"] = sheetId, ["dimension"] = "ROWS", ["startIndex"] = rowNumber - 1, ["endIndex"] = rowNumber } };
 
-        /// <summary>行を消す (batchUpdate の deleteDimension。下の行は上にずれる)。</summary>
-        internal async Task DeleteRowAsync(int sheetId, int rowNumber)
+        /// <summary>
+        /// 目印の行を消す。行は番号でしか消せない (deleteDimension) ので、目印の位置を読んでから消すまでの間に行が動くことに備えて、
+        /// 1 つの batchUpdate (まとめて実行され、どれかが断られると全部が行われない。実測) に、3 つの要求を入れる:
+        /// 1. その行にある目印を外す (ID と位置の両方で指す。その行に無ければ何もしない)
+        /// 2. 同じ ID の目印を、その行に付け直す (目印が別の行に残っていれば、ID が重なるので断られる = 行が動いていたら、何も消さずに 400 で終わる)
+        /// 3. その行を消す (付け直した目印は、行と一緒に消える)
+        /// 戻り値は、1 が目印を外したか (= 消した行が、目印の行だったか)。false は、目印がもう無かった (ほかの人が、同じ時に目印の行を消した) ので、
+        /// 詰まってその番号に来た別の行を消したこと (目印が無いと 2 が通るので、これは防げない。気づけるだけ)。
+        /// </summary>
+        internal async Task<bool> DeleteAnchoredRowAsync(int sheetId, long metadataId, int rowNumber)
         {
-            var request = new JsonObject
-            {
-                ["deleteDimension"] = new JsonObject
+            var filter = AnchorFilter(metadataId);
+            var lookup = (JsonObject)filter["developerMetadataLookup"]!;
+            lookup["metadataLocation"] = RowLocation(sheetId, rowNumber);
+            lookup["locationMatchingStrategy"] = "EXACT_LOCATION";
+            var requests = new JsonArray(
+                new JsonObject { ["deleteDeveloperMetadata"] = new JsonObject { ["dataFilter"] = filter } },
+                new JsonObject
                 {
-                    ["range"] = new JsonObject
+                    ["createDeveloperMetadata"] = new JsonObject
                     {
-                        ["sheetId"] = sheetId,
-                        ["dimension"] = "ROWS",
-                        ["startIndex"] = rowNumber - 1,
-                        ["endIndex"] = rowNumber,
+                        ["developerMetadata"] = new JsonObject
+                        {
+                            ["metadataId"] = metadataId,
+                            ["metadataKey"] = RowAnchorKey,
+                            ["metadataValue"] = Guid.NewGuid().ToString("N"),
+                            ["location"] = RowLocation(sheetId, rowNumber),
+                            ["visibility"] = "PROJECT",
+                        },
                     },
                 },
-            };
-            using var _ = await _client.SendAsync(HttpMethod.Post, SpreadsheetUrl + ":batchUpdate", new JsonObject { ["requests"] = new JsonArray(request) }, false);
+                new JsonObject
+                {
+                    ["deleteDimension"] = new JsonObject
+                    {
+                        ["range"] = new JsonObject { ["sheetId"] = sheetId, ["dimension"] = "ROWS", ["startIndex"] = rowNumber - 1, ["endIndex"] = rowNumber },
+                    },
+                });
+            using var json = await _client.SendAsync(HttpMethod.Post, SpreadsheetUrl + ":batchUpdate", new JsonObject { ["requests"] = requests }, false);
+            if (json != null && json.RootElement.TryGetProperty("replies", out var replies) && replies.ValueKind == JsonValueKind.Array && 0 < replies.GetArrayLength() &&
+                replies[0].ValueKind == JsonValueKind.Object && replies[0].TryGetProperty("deleteDeveloperMetadata", out var removed) && removed.ValueKind == JsonValueKind.Object)
+            {
+                //外した目印が無ければ、deletedDeveloperMetadata の項目ごと無い (実測)
+                return removed.TryGetProperty("deletedDeveloperMetadata", out var list) && list.ValueKind == JsonValueKind.Array && 0 < list.GetArrayLength();
+            }
+            //行は消えている (200) が、消した行が目印の行だったかが分からない
+            throw new GoogleWorkspaceException($"{Owner}: a row was deleted, but the response of Google does not tell whether it was the row asked for. Check the tab before retrying.",
+                GoogleWorkspaceErrorKind.WriteResultUnknown);
         }
     }
 }

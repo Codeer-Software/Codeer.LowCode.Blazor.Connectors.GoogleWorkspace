@@ -12,7 +12,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
     /// ホストは DbAccessor (Codeer.LowCode.Blazor.DbAccess) の Connectors に渡す: <c>new DbAccessor(dataSources) { Connectors = connections.Select(e => new GoogleSheetsConnector(e, metadataFile)).ToArray() }</c>。
     /// 書き込みは接続文字列の AllowWrite=true のときだけ。トランザクションに入らない (1 件ごとに確定し、ロールバックで戻らない)。
     /// 更新は、行に一時の目印 (Developer Metadata) を付けて、目印で指して書く (確かめた後にほかの人が行を並べ替え・挿入・削除しても、別の行に書かない)。
-    /// 削除だけは行番号でしか指せないので、目印の位置を読んでから消すまでの間に行が動くと別の行を消すことがある (消した後に目印の残りで気づき、WriteResultUnknown で伝える)。
+    /// 削除は行番号でしか指せないので、目印の位置を読んでから、「その行に目印があること」を確かめる要求と一緒に消す (行が動いていれば何も消さず、Conflict で伝える)。
+    /// 防げないのは、その間にほかの人が同じ行を消したときだけ (詰まって同じ番号に来た行を消す。消したことには気づき、WriteResultUnknown で伝える)。
     /// </summary>
     public class GoogleSheetsConnector : IDataSourceConnector
     {
@@ -207,7 +208,9 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
 
         /// <summary>
         /// 行を消す。タブを読んでキーで行を決め、行に一時の目印を付けて目印の行のキーを確かめ、目印の今の行番号で消す (deleteDimension は行番号でしか行を指せない)。無い行は何もしない。
-        /// 目印の行番号を読んでから消すまで (続けて送る 2 つの要求の間) に行が動くと別の行を消すので、消した後に目印が残っていないか (行と一緒に消えたか) を確かめ、残っていれば例外で伝える。
+        /// 目印の行番号を読んでから消すまで (続けて送る 2 つの要求の間) に行が動いたときに別の行を消さないよう、消す要求は、目印がその行にあるときだけ通る形で送る
+        /// (<see cref="GoogleSheetsConnection.DeleteAnchoredRowAsync"/>)。行が動いていれば何も消えず、Conflict で伝える。
+        /// その間に、ほかの人が同じ行を消したときだけは、詰まって同じ番号に来た別の行を消す (防げない)。応答で気づき、WriteResultUnknown で伝える。
         /// </summary>
         public async Task<ConnectorDeleteResult> DeleteAsync(ConnectorDeleteCommand command)
         {
@@ -225,19 +228,32 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 {
                     var rowNumber = await CheckAnchoredRowAsync(definition, anchor, key, Array.Empty<string>());
                     if (rowNumber == null) return new ConnectorDeleteResult();
-                    await _connection.DeleteRowAsync(definition.SheetId, rowNumber.Value);
-                    deleted = true;
-                    if (await _connection.RowAnchorExistsAsync(anchor))
+                    bool wasAnchoredRow;
+                    try
                     {
-                        deleted = false;
-                        throw new GoogleWorkspaceException($"Table '{definition.Name}' of {Owner}: the rows were moved while deleting, so another row (row {rowNumber.Value.ToString(CultureInfo.InvariantCulture)} at that moment) was deleted " +
-                            "and the row asked for remains. Check the tab (File > Version history of the spreadsheet) and restore the row.", GoogleWorkspaceErrorKind.WriteResultUnknown);
+                        wasAnchoredRow = await _connection.DeleteAnchoredRowAsync(definition.SheetId, anchor, rowNumber.Value);
+                    }
+                    catch (GoogleWorkspaceException e) when (e.Kind == GoogleWorkspaceErrorKind.InvalidRequest)
+                    {
+                        //行が動いていると、消す要求は断られて何も消えない。ほかの理由の 400 と見分けるのに、Google の文言でなく、目印の今の位置を見る
+                        var now = await _connection.ReadAnchoredRowAsync(definition.Name, anchor);
+                        if (now is { } current && current.RowNumber == rowNumber.Value) throw;
+                        throw new GoogleWorkspaceException($"The rows of table '{definition.Name}' were moved while deleting. Nothing was deleted. Try again.",
+                            GoogleWorkspaceErrorKind.Conflict, e.StatusCode, e.ErrorStatus, e);
+                    }
+                    //行を消した (付け直した目印は、行と一緒に消えている)
+                    deleted = true;
+                    if (!wasAnchoredRow)
+                    {
+                        throw new GoogleWorkspaceException($"Table '{definition.Name}' of {Owner}: the row asked for was deleted by someone else at the same moment, " +
+                            $"so another row (the row that moved up to row {rowNumber.Value.ToString(CultureInfo.InvariantCulture)}) was deleted. " +
+                            "Check the tab (File > Version history of the spreadsheet) and restore the row.", GoogleWorkspaceErrorKind.WriteResultUnknown);
                     }
                     return new ConnectorDeleteResult();
                 }
                 finally
                 {
-                    //正しく消せたら目印は行と一緒に消えている
+                    //行を消せたら、目印は行と一緒に消えている
                     if (!deleted) await DeleteAnchorAsync(anchor);
                 }
             }
