@@ -1181,6 +1181,25 @@ Example は、ビルド出力を、一時フォルダの DB と App.zip で `htt
 - 終わった後: 起動したアプリを止め、足した連絡の行を API で消した (タブは見出しだけ・目印は 0 個)
 - 残したもの: デザイナの設定・DB (足した利用者の行も)・App.zip (どれもリポジトリの外か、git から見えない所。検証の環境と同じく、リリースまで残す)
 
+2026-12-22 (保護と目印の上限の直しを実物で。同じ日に直した 2 つ (保護の 400 を `Forbidden` にする・目印がいっぱいのときに掃除を案内する) を、コネクターを通して流した。直したときは検証の環境を片付けた後で、相手はモックだけだった。
+相手は、REQ-01 用のブック (ゴミ箱の中) に残っていた `ProtCol` (C 列を「自分のみ」で保護)・`ProtSheet` (シートの全体を保護) と、API で足したタブ。コードは直していない):
+
+| REQ-01 | したこと (コネクターの操作) | 結果 |
+|---|---|---|
+| 38 | `ProtCol`: 保護していない列の更新 | 成功 |
+| 38 | `ProtCol`: 保護した列の更新 | `Forbidden` (HTTP 400・`INVALID_ARGUMENT`)。文言は、Google の文言 (前置きは `Invalid dataFilterValueRange[0]:`) の後に、案内 (`Nothing was written. Add the service account to the editors of the protected range, or remove the protection.`) |
+| 38 | `ProtCol`: 行の追加 (保護した列には値を書かない) | `Forbidden` (同じ文言。前置きは無い) |
+| 38 | `ProtCol`: 行の削除 | `Forbidden` (同じ文言。前置きは `Invalid requests[0].deleteDimension:`) |
+| 38 | `ProtSheet`: 更新・行の追加・行の削除 | 3 つとも `Forbidden` (`ProtCol` の同じ操作と同じ文言) |
+| 38 | 終わった後の 2 つのタブ | 行は前と同じ。キー `codeer.lowcode.row` の目印は 0 個 |
+| 33 | API で足したタブ (見出しと 2 行) に、コードの形の目印 (値 32 文字) を 600 個付け (2 つの行に 300 個ずつ)、更新・削除 | どちらも `InvalidRequest` (HTTP 400・`INVALID_ARGUMENT`)。文言は、案内 (`the tab is full of row markers …`・`Nothing was written to the rows.`・アプリを止めて、キーで指す `deleteDeveloperMetadata` を送る) の後に、Google の文言 (`Invalid requests[0].createDeveloperMetadata: Adding the requested developer metadata would exceed the allowed storage limit.`)。行は変わらず、目印は 600 個のまま |
+| 33 | 同じタブに、行の追加 | 成功 (表のすぐ下に入る。追加は目印を使わない) |
+| 33 | [GoogleSheets.md](GoogleSheets.md) の「制限」に書いてある掃除の要求を、そのまま送る | 200。600 個が消える (キーで検索して 0 個) |
+| 33 | 掃除の後に、更新・削除 | どちらも成功。目印は残らない |
+
+- 保護の文言は、要求の形 (更新・追加・削除) によって前置きが違うが、3 つとも見分けられた
+- コネクターの操作は、`.Test` に一時のテストを置いて流し、終わった後に消した (リポジトリには入れていない)。足したタブは消した (ブックのタブと保護は前と同じ。目印は 0 個)
+
 ### 会社の組織では送らない要求
 
 用意していない条件の要求は、`Invoke-GoogleKit` が送る前に断ります (変数かトークンが入っていないため)。「確認できず」として、理由と一緒に記録します。
