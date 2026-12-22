@@ -19,8 +19,14 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest.Harness
         public const string SpreadsheetId = "mock-spreadsheet-0001";
         public const int ProjectsSheet = 101;
         public const int RequestsSheet = 102;
+        public const int NotesSheet = 103;
         /// <summary>Example/Design のモジュールの表名に合わせたタブの指定。</summary>
-        public const string Sheets = "Projects:101:ProjectId,Requests:102:OperationId";
+        public const string Sheets = "Projects:101:ProjectId,Requests:102:OperationId,Notes:103:NoteId";
+        /// <summary>モックの初期データで、Chat アプリとの DM がある利用者 (DM は <see cref="DirectMessageSpace"/>)。</summary>
+        public const string ChatUserWithDirectMessage = "users/100000000000000000001";
+        public const string DirectMessageSpace = "spaces/mock-dm-0001";
+        /// <summary>Chat アプリとの DM が無い利用者。</summary>
+        public const string ChatUserWithoutDirectMessage = "users/100000000000000000009";
 
         readonly WebApplication _app;
         readonly string _privateKey;
@@ -56,13 +62,14 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest.Harness
         }
 
         /// <summary>Web アプリの Google スプレッドシートのデータソースの接続文字列。</summary>
-        public string ConnectionString(bool allowWrite = true)
+        /// <param name="sheets">タブの指定。既定は Example のモジュールの表の全部 (<see cref="Sheets"/>)。</param>
+        public string ConnectionString(bool allowWrite = true, string sheets = Sheets)
         {
             var builder = new DbConnectionStringBuilder
             {
                 ["Provider"] = "GoogleSheets",
                 ["SpreadsheetId"] = SpreadsheetId,
-                ["Sheets"] = Sheets,
+                ["Sheets"] = sheets,
                 ["ServiceAccountEmail"] = ServiceAccountEmail,
                 ["PrivateKey"] = _privateKey.Replace("\r", "").Replace("\n", "\\n"),
                 ["AllowWrite"] = allowWrite ? "true" : "false",
@@ -71,6 +78,18 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest.Harness
             };
             return builder.ConnectionString;
         }
+
+        /// <summary>
+        /// Web アプリの Google Chat の通知の設定 (環境変数の名前 → 値。appsettings の GoogleChat を上書きする)。
+        /// 鍵は接続文字列と同じサービス アカウントのもの。リンクのオリジンと通知の作り方は、Example の appsettings.json のまま。
+        /// </summary>
+        public IReadOnlyDictionary<string, string> ChatSettings() => new Dictionary<string, string>
+        {
+            ["GoogleChat__ServiceAccountEmail"] = ServiceAccountEmail,
+            ["GoogleChat__PrivateKey"] = _privateKey.Replace("\r", "").Replace("\n", "\\n"),
+            ["GoogleChat__ApiUrl"] = ServiceUrl + "/",
+            ["GoogleChat__TokenUrl"] = ServiceUrl + "/token",
+        };
 
         /// <summary>タブの行 (1 行目 = 見出し) のセルの値 (空は null)。</summary>
         public List<List<object?>> Rows(int sheetId)

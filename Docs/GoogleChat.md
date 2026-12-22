@@ -1,7 +1,7 @@
 # Google Chat の通知 (`GoogleChatNotifier`)
 
 Google Chat に、定型文とアプリへのリンクを投稿する部品です。ホスト (Web アプリのサーバー) が自分のコードから呼びます。
-メンション (Extras の RichText) にはまだつないでいません (下の「Extras のメンションとの関係」)。
+Extras の RichTextField のメンションの通知も、この部品で Google Chat に出せます (下の「メンションの通知を Google Chat に送る」。別のパッケージ `Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Extras`)。
 
 > 実物の Google Chat で、Chat アプリの準備・DM とスペースへの投稿・送り直しの重なり・投稿の確かめを確かめました (2026-12-18。Google Workspace の組織の中の、利用者 1 人とテスト用のスペース)。
 > アプリを入れていないスペース・アプリを外したスペースへの投稿が 403 で断られること、メールアドレスでは宛先を指定できないこと、受け取る人が通知を止めていても投稿の応答は変わらないことも、実物で見ました (同じ日。要求を直接送って応答を見たもの)。
@@ -100,8 +100,90 @@ var result = await notifier.SendAsync(new GoogleChatNotification(
 - 利用者の `users/数字` は、管理コンソールの利用者のページの URL にある ID (英数字) とは別のものです (その ID を渡すと 400 で断られます)。
   その利用者がアプリを入れた DM か、アプリのいるスペースのメンバーの一覧 (`GET v1/{space}/members`) から引けます。Directory API の `id` と同じ値か、は確かめられていません
 
-## Extras のメンションとの関係
+## メンションの通知を Google Chat に送る
 
-Extras の RichText のメンションの通知は、いまはメールだけです。Google Chat へ送るには、Extras に「メール以外の届け方」を差し込む口が要ります。
-Microsoft 365 のコネクター (Connectors.M365) の Teams の通知と同じ状況で、そちらで Extras に依頼した口 (`IPersonalNotifier` など。未公開) が公開されたら、
-このリポに `GoogleChatNotifier` を使う届け方を作ります。それまでは、ホストが自分のコードから `SendAsync` を呼んでください。進め方は `Docs/TODO.md`。
+Codeer.LowCode.Blazor.Extras の RichTextField でメンションされた人に、Google Chat の通知を出せます。パッケージ `Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Extras` の `GoogleChatMentionNotifier` を、Extras の届け方の口 (`IPersonalNotifier`) に差し込みます。
+メンションされた人と Chat アプリのダイレクト メッセージに、題 (送った人の名前の入った 1 行) と、元のレコードの画面へのリンクを投稿します。通知メールと一緒にも、Google Chat だけでも使えます。
+
+> Codeer.LowCode.Blazor.Extras.Server 0.42.0 以上が要ります (届け方の口 `IPersonalNotifier` の入った版。本体は 1.4.1 以上)。
+> ここに書いてあるのは、モックの Chat API を相手に確かめた動きです (2026-12-22。届け方の単体のテストと、Example の画面でメンションして保存する通しのテスト)。
+> **実物の Google Chat では、まだ流していません** (検証の環境を片付けた後に作ったため)。中で使う `GoogleChatNotifier` の DM への投稿は、実物で確かめてあります (上の注意書き)。
+> 組み込んだ例は Example にあります ([Example.md](Example.md) の「メンションの通知を Google Chat に送る」)。
+
+届け方の口の動き (いつ送るか・だれに届かないか・失敗の扱い) は、Extras の文書 (`Docs/RichTextField.md` の「メール以外の届け方 (Teams など)」) にあります。ここには Google Chat の側のことを書きます。
+
+### 用意するもの
+
+- 上の「準備 (Google の側)」(Chat アプリとサービス アカウントの鍵)
+- 利用者のマスタ (メンションの候補の一覧が読むモジュール) に、**Google Chat の宛先の項目**。値は、その人の Chat の利用者のリソース名 (`users/数字`) です。
+  **メールアドレスは使えません** (サービス アカウントの認証では、メールアドレスで DM を引けません。実物で見ました)。値の調べ方は、上の「制限」の最後の項目
+- メンションされる人が、先に Chat アプリとの DM を開いておくこと (開いていない人には送れません。共有のスペースへは回しません)
+- リンクで開く、アプリの画面の URL (https。オリジンを設定の `AllowedLinkOrigins` に入れます)
+
+### デザイン
+
+RichTextField の `MentionNotifiers` (デザイナのプロパティ「メンションの届け方 (メール以外)」) に、届け方を 1 つ足します。
+
+| 項目 | 値 |
+|---|---|
+| 名前 (`Name`) | ホストの対応表に並べた名前 (下の例では `GoogleChat`) |
+| 宛先の項目 (`AddressField`) | 利用者のマスタの、Google Chat の宛先の項目の名前 |
+
+### ホストの結線 (サーバー)
+
+Extras の `MentionApi` の 4 つ目の引数に、届け方の対応表を渡します。`GoogleChatMentionNotifier` はアプリの中で 1 つを作って使い回します (中の `GoogleChatNotifier` がトークンを持ちます)。
+
+```csharp
+using Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Extras;
+using Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server;
+using Codeer.LowCode.Blazor.Extras.Server.Notification;
+
+//ExtrasApiTable の Handlers
+new MentionApi(SystemConfig.Instance.Mail, MailSenderTable.Create, openScope, MentionNotifierTable.Create),
+
+public static class MentionNotifierTable
+{
+    static readonly Lazy<IPersonalNotifier> _googleChat = new(() => new GoogleChatMentionNotifier(
+        new GoogleChatNotifier(/* GoogleChatSettings。上の「設定」 */),
+        new GoogleChatMentionNotifierSettings { LinkFormat = "https://app.example.com/Main/{ModuleName}/{RecordId}" }));
+
+    public static IPersonalNotifier? Create(string name) => name switch
+    {
+        "GoogleChat" => _googleChat.Value,
+        _ => null,
+    };
+}
+```
+
+### 通知の作り方 (`GoogleChatMentionNotifierSettings`)
+
+| 項目 | 既定 | 内容 |
+|---|---|---|
+| `TopicTextFormat` | `{SenderName} mentioned you in {ModuleName}.` | 題 (投稿の 1 行目) のひな型。`{SenderName}`・`{ModuleName}`・`{RecordId}`・`{FieldName}` が、送った人の表示名・元のレコードのモジュール名・レコードの Id・フィールド名に置き換わります |
+| `UnknownSenderName` | `?` | 送った人の表示名が空のときに、代わりに入れる名前 |
+| `LinkFormat` | (なし。必須) | 投稿に付けるリンク (元のレコードの画面の URL) のひな型。例: `https://app.example.com/Main/{ModuleName}/{RecordId}`。`{ModuleName}`・`{RecordId}`・`{FieldName}` が、URL のパスの 1 区切りとしてエンコードした値に置き換わります |
+| `CreateTopicText` | (なし) | 題を自分で作る関数 (モジュールごとに言い方を変えるなど)。あれば `TopicTextFormat` の代わりに使います |
+| `CreateLink` | (なし) | リンクを自分で作る関数 (モジュールごとに開くページが違うなど)。あれば `LinkFormat` の代わりに使います |
+
+- **通知に載るのは、送った人の名前の入った題と、リンクだけです。** 本文と、レコードのほかの項目の値は載りません (Extras は、届け方に渡しません)
+- 既定の題は英語で、モジュールの名前 (デザインの名前) が入ります。利用者に見せる言い方にするには、`TopicTextFormat` に決まった文を書くか、`CreateTopicText` を使います
+- 題のひな型に入る値は、文字として出します: 値の中の `<` `>` は全角に、制御文字 (改行も) は空白に変えます (表示名に `<users/数字>` や `<URL|文字>` を入れても、メンションやリンクになりません)。
+  `*` `_` などの書式の記号は、そのまま書式になります (上の「制限」)。`CreateTopicText` で作った題は変えずに渡すので、`<` `>` を含むと送らずに失敗で返します
+- リンクは https で、オリジンが `GoogleChatSettings.AllowedLinkOrigins` にあるものだけです (無ければ、送らずに失敗で返します)。`http://localhost` のアプリへのリンクは送れません
+- 設定の誤り (題のひな型が空・リンクのひな型が https の URL にならない) は、作るとき (`new`) に例外になります
+
+### 送れなかったとき
+
+`GoogleChatMentionNotifier` は、失敗しても例外を投げずに結果で返します。Extras は、送れなかった通知をサーバーのログに出すだけで、送り直しません (画面には出ません。保存は成功します)。
+
+| 結果 | 内容 |
+|---|---|
+| `Sent` | Google Chat が投稿を受け付けた (通知が出たか・読まれたかではありません。上の「制限」) |
+| `Failed` | 送れなかった。宛先が `users/数字` でない (`InvalidDestination`)・その人が Chat アプリとの DM を開いていない (`DirectMessageNotFound`)・リンクが許可したオリジンでない (`LinkNotAllowed`)・メンション以外の種類の通知、など |
+| `Unknown` | 送ったが応答を受け取れず、投稿があるかも確かめられなかった (`NotConfirmed`) |
+
+- ログの行は `Mention notification by 'GoogleChat' to user '<ユーザーの Id>' failed: Failed: Google Chat: DirectMessageNotFound (…)` の形です。理由は、理由のコード (上の「結果」の表) と短い説明だけで、**宛先の値・鍵・トークン・Google の文言は入りません**
+- 投稿の ID は、呼ばれるたびに新しく作ります (Extras は 1 人につき 1 回だけ呼び、送り直しません)。応答が届かなかったときは、`GoogleChatNotifier` がその ID で投稿を読んで確かめます
+- 回数の上限で断られたとき (429) は、`GoogleChatNotifier` の中で待って送り直します。Extras は時間の上限を掛けないので、1 人への送信が分の単位で掛かることがあります
+- 宛先の項目が空の人には、届け方が呼ばれません (Extras の動き。ログにも出ません)
+- Chat アプリとの DM を開いていない人には届きません (メールのように、宛先が分かれば届くものではありません)。全員に届けたいときは、Chat アプリを利用者に入れてもらっておきます (上の「準備 (Google の側)」)

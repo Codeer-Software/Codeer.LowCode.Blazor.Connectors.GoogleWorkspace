@@ -11,7 +11,7 @@
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="2.1.14" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="Codeer.LowCode.Blazor.Extras.Server" Version="0.39.0" />
+    <PackageReference Include="Codeer.LowCode.Blazor.Extras.Server" Version="0.42.0" />
     <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="10.11.0" />
     <PackageReference Include="Azure.Identity" Version="1.21.0" />
     <PackageReference Include="Azure.Storage.Blobs" Version="12.30.1" />
@@ -24,5 +24,7 @@
   <ItemGroup>
     <!-- 利用者のアプリでは PackageReference Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server -->
     <ProjectReference Include="..\..\Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server\Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server.csproj" />
+    <!-- メンションの通知を Google Chat に出す届け方 (Extras/MentionNotifierTable.cs)。利用者のアプリでは PackageReference Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Extras -->
+    <ProjectReference Include="..\..\Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Extras\Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Extras.csproj" />
   </ItemGroup>
 </Project>

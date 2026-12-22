@@ -7,6 +7,7 @@ CREATE TABLE app_users (
     user_name TEXT NOT NULL UNIQUE,
     name TEXT,
     email TEXT,
+    chat_user TEXT,
     hash TEXT NOT NULL DEFAULT '',
     salt TEXT NOT NULL DEFAULT '',
     session_stamp TEXT,

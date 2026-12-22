@@ -9,6 +9,8 @@ using Codeer.LowCode.Blazor.Extras.Server.Auth;
 using Codeer.LowCode.Blazor.Extras.Server.AuditLog;
 using Codeer.LowCode.Blazor.Extras.Server.WebApi;
 using Codeer.LowCode.Blazor.Extras.Server.Jobs;
+using Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Extras;
+using Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server;
 
 namespace LowCodeApp.Server.Infrastructure
 {
@@ -64,6 +66,11 @@ namespace LowCodeApp.Server.Infrastructure
         public ServiceAccount[] ServiceAccounts { get; set; } = [];
         //外部 Web API (WebApiField) の接続先
         public WebApiSettings WebApi { get; set; } = new();
+        //Google Chat の通知を送る Chat アプリのサービス アカウント (メンションの通知を Google Chat に出す届け方。実体は Extras/MentionNotifierTable が組み立てる)。
+        //鍵は appsettings に書かず、環境変数 GoogleChat__ServiceAccountKeyFile (か GoogleChat__ServiceAccountEmail と GoogleChat__PrivateKey) で渡す
+        public GoogleChatSettings GoogleChat { get; set; } = new();
+        //メンションの通知の作り方 (題・クリックで開く画面のリンク)
+        public GoogleChatMentionNotifierSettings GoogleChatMention { get; set; } = new();
         public SystemConfigForFront ForFront() => new SystemConfigForFront { CanScriptDebug = CanScriptDebug, UseHotReload = UseHotReload };
     }
 }

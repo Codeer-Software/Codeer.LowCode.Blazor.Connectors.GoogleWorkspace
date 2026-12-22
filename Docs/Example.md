@@ -1,11 +1,15 @@
 # サンプルアプリ (Source/Example) を手元で動かす
 
 `Source/Example` は、コネクターを組み込んだ Web アプリ (Starter の Cookie 認証のテンプレート) とデザイナ、サンプルのデザインです。
-Google スプレッドシートの 2 つのタブ (案件 `Projects`・依頼 `Requests`) につないで、一覧・検索・詳細・保存・集計を試せます。
+Google スプレッドシートの 3 つのタブ (案件 `Projects`・依頼 `Requests`・連絡 `Notes`) につないで、一覧・検索・詳細・保存・集計と、メンションの通知 (Google Chat) を試せます。
 Google のアカウントが無くても、このリポジトリのモック (`Source/GoogleWorkspace.Mock`) につないで動かせます。
 
 **2026-12-14 時点: モックにつないで、この手順 (メタ情報の更新・DB の作成・デプロイ (デザイナの CLI)・起動) を行い、ブラウザの画面で一覧と集計を確かめました。
 一覧・検索・並び・詳細・追加・更新・削除・保存の失敗の文言は SeleniumTest (モック相手) で確かめています。**
+
+**2026-12-22: 連絡 (`Notes` のタブ) と、メンションの通知を Google Chat に出す結線を足しました (下の「メンションの通知を Google Chat に送る」)。
+モックにつないだ通し (画面でメンションして保存 → モックの Chat に投稿が入る) を SeleniumTest で確かめています。実物の Google Chat では、まだ通していません。
+同じ日に、本体を 1.4.1、Extras を 0.40.0 (Extras.Server は 0.42.0) に上げました (届け方の口の入った版)。**
 
 **2026-12-18: 実物の Google スプレッドシート (検証用のブック) につないで、ブラウザの画面で確かめました。** 一覧 (先頭ゼロ・0 円・日本語・日付)・案件名の部分一致の検索・金額の順の並べ替え・
 詳細 (案件と、その依頼の一覧)・依頼の一覧 (案件へのリンクの表示)・案件ごとの依頼の金額 (クロス集計)・追加・更新・削除と、セルのエラーがあるときの文言です。
@@ -14,10 +18,11 @@ DB と App.zip は、SeleniumTest と同じ作り方で一時フォルダに作�
 | フォルダ | 内容 |
 |---|---|
 | `LowCodeApp.Server` / `LowCodeApp.Client` / `LowCodeApp.Client.Shared` | Web アプリ (.NET 10)。コネクターの組み込みは `LowCodeApp.Server/Infrastructure/DataService.cs`。保存の失敗の文言は `Infrastructure/ExceptionHandlerUtils.cs` |
+| `LowCodeApp.Server/Extras/MentionNotifierTable.cs` | メンションの通知を Google Chat に出す届け方の対応表 (下の「メンションの通知を Google Chat に送る」) |
 | `LowCodeApp.Designer` | コネクターを組み込んだデザイナ (WPF・.NET 8)。結線は `App.xaml.cs` と `DbAccessorFactory.cs` |
-| `Design` | サンプルのデザイン (案件・依頼・案件ごとの依頼の金額・ユーザー・ユーザーの管理)。データソース名は `GoogleSheets` |
-| `Design/ServerFiles/googlesheets.GoogleSheets.metadata.json` | 表の定義 (モックの初期データから作ったもの。タブの ID は 101・102) |
-| `Data/main.sql` | ログインするユーザーの表と、最初のユーザー (admin / admin。管理者) |
+| `Design` | サンプルのデザイン (案件・依頼・連絡・案件ごとの依頼の金額・ユーザー・ユーザーの管理・メンションの候補用のユーザー)。データソース名は `GoogleSheets` |
+| `Design/ServerFiles/googlesheets.GoogleSheets.metadata.json` | 表の定義 (モックの初期データから作ったもの。タブの ID は 101・102・103) |
+| `Data/main.sql` | ログインするユーザーの表 (メンションの通知の宛先の列 `chat_user` を含む) と、最初のユーザー (admin / admin。管理者) |
 | `Data/start-example.ps1` | アプリを起動するスクリプト |
 | `Tools/UpdateMetadata` | メタ情報のファイルを、画面なしでスプレッドシートから取り直す道具 |
 
@@ -43,18 +48,19 @@ $rsa = [System.Security.Cryptography.RSA]::Create(2048)
 接続文字列:
 
 ```
-Provider=GoogleSheets;SpreadsheetId=mock-spreadsheet-0001;Sheets=Projects:101:ProjectId,Requests:102:OperationId;ServiceAccountKeyFile=C:/Codeer.LowCode.Blazor.Local/mock-service-account.json;AllowWrite=true;ApiUrl=http://localhost:5091/;TokenUrl=http://localhost:5091/token
+Provider=GoogleSheets;SpreadsheetId=mock-spreadsheet-0001;Sheets=Projects:101:ProjectId,Requests:102:OperationId,Notes:103:NoteId;ServiceAccountKeyFile=C:/Codeer.LowCode.Blazor.Local/mock-service-account.json;AllowWrite=true;ApiUrl=http://localhost:5091/;TokenUrl=http://localhost:5091/token
 ```
 
 ### 実物の Google スプレッドシートにつなぐ
 
 1. Google Cloud のプロジェクトで Sheets API を有効にし、サービス アカウントと JSON の鍵を作る (鍵はリポジトリの外に置く)
-2. スプレッドシートを作り、タブを 2 つ用意して 1 行目に見出しを入れる。データはモックの初期データ (`Source/GoogleWorkspace.Mock/mock-data.json`) と同じ形にする
+2. スプレッドシートを作り、タブを用意して 1 行目に見出しを入れる (連絡のタブは、連絡の画面を使うときだけ)。データはモックの初期データ (`Source/GoogleWorkspace.Mock/mock-data.json`) と同じ形にする
 
    | タブ | 見出し (1 行目) |
    |---|---|
    | 案件 (名前は自由) | ProjectId・Name・Owner・Status・Amount・DueDate (ProjectId は書式「書式なしテキスト」にすると先頭ゼロが残る。Amount は数値・DueDate は日付の書式) |
    | 依頼 (名前は自由) | OperationId・ProjectId・Title・Status・Amount・RequestDate |
+   | 連絡 (名前は自由) | NoteId・ProjectId・Title・Body (ProjectId は案件と同じ書式。Body には、本文の HTML の文字が入る) |
 
 3. スプレッドシートをサービス アカウントのメールアドレスに共有する (書き込みも試すなら編集者)
 4. タブの ID (URL の `#gid=` の数字) を調べ、接続文字列を作る
@@ -64,6 +70,7 @@ Provider=GoogleSheets;SpreadsheetId=<URL の /d/ と /edit の間>;Sheets=Projec
 ```
 
 表名 (`Projects`・`Requests`) はデザインの `DbTable` の名前なので変えません。
+連絡の画面も使うなら、`Sheets` に `,Notes:<連絡のタブの ID>:NoteId` を足します。足さなければ、連絡の画面だけが「table 'Notes' is not in Sheets of the connection string」のエラーになり、ほかの画面は動きます (SeleniumTest がモック相手に確かめています)。
 
 ## 2. デザイナの設定を作る
 
@@ -109,6 +116,8 @@ dotnet run --project Source/Example/Tools/UpdateMetadata -- Source/Example/Desig
 LowCodeApp.Designer.exe sql Source/Example/Design --datasource Main --file Source/Example/Data/main.sql --out sql-result.json
 ```
 
+2026-12-22 より前の `main.sql` で作った DB には、ユーザーの表に列 `chat_user` がありません (ユーザーの管理と、連絡の本文のメンションの候補がエラーになります)。作り直すか、`ALTER TABLE app_users ADD COLUMN chat_user TEXT;` を流します。
+
 ## 5. デザインを送る
 
 デザイナで `Source/Example/Design/app.clprj` を開き、デプロイします (画面なしなら、デザイナの設定の `DeployInfo.local` に `"AllowCliDeploy": true` を足して `LowCodeApp.Designer.exe deploy Source/Example/Design --out deploy-result.json`)。
@@ -119,9 +128,10 @@ LowCodeApp.Designer.exe sql Source/Example/Design --datasource Main --file Sourc
 ```powershell
 pwsh Source/Example/Data/start-example.ps1          # デザイナの設定の接続文字列でつなぐ
 pwsh Source/Example/Data/start-example.ps1 -Mock    # モック (http://localhost:5091) につなぐ。鍵は一時フォルダに作る使い捨て
+pwsh Source/Example/Data/start-example.ps1 -Https   # https://localhost:7137 で起動する (Google Chat の投稿のリンクから画面を開くとき。開発用の証明書の信頼が要る)
 ```
 
-`http://localhost:5085` を開き、admin / admin でログインします。
+`http://localhost:5085` (`-Https` のときは `https://localhost:7137`) を開き、admin / admin でログインします。
 
 - Google スプレッドシートの接続文字列は `appsettings` に書かず、環境変数 `ConnectionStrings__GoogleSheets` で渡します。スクリプトは、`-Mock` ならモック用の接続文字列を、そうでなければデザイナの設定の接続文字列を環境変数に入れます (設定が無ければ、既にある環境変数を使います)
 - データの読み書きは、サービス アカウントの権限で行います。利用者ごとの読み書きの制限は Elaphos のモジュールの権限で決めます
@@ -132,8 +142,52 @@ pwsh Source/Example/Data/start-example.ps1 -Mock    # モック (http://localhos
 - 書き込む権限が無いとき (共有が「閲覧者」・保護された範囲の「編集できるユーザー」にサービス アカウントが入っていない) は「Google スプレッドシートに書き込む権限がありません。…」を文言の先頭に付けます
 - スプレッドシートへの書き込みはトランザクションに入りません。保存が途中で失敗すると、書き込み済みの行は残ります (画面のエラーの文言に、残った行が出ます)
 
+## メンションの通知を Google Chat に送る (任意)
+
+メニューの「連絡」(スプレッドシートの `Notes` のタブ) の本文 (Extras の RichTextField) で `@` を打って人を選び、保存すると、その人と Chat アプリのダイレクト メッセージに通知が投稿されます。
+投稿は「<送った人の表示名> さんが、連絡であなたをメンションしました」と、その連絡の画面へのリンクの 2 行です。
+
+**2026-12-22 時点: 組み込みは済みで、モックの Chat API につないだ通しを SeleniumTest (`MentionTest`) で確かめています。実物の Google Chat では、まだ通していません** (検証の環境を片付けた後に作ったため。`Docs/TODO.md` の 3)。
+届け方の仕様は [GoogleChat.md](GoogleChat.md) の「メンションの通知を Google Chat に送る」にあります。
+
+組み込んである所:
+
+| 所 | 内容 |
+|---|---|
+| `LowCodeApp.Server/Extras/ExtrasApiTable.cs` | Extras の `MentionApi` (4 つ目の引数に、届け方の対応表を渡す) |
+| `LowCodeApp.Server/Extras/MentionNotifierTable.cs` | 届け方の対応表。名前 `GoogleChat` → `GoogleChatMentionNotifier` (アプリの中で 1 つを作って使い回す。設定 `GoogleChat` に鍵が無ければ届け方なし) |
+| `LowCodeApp.Server/Infrastructure/SystemConfig.cs`・`appsettings.json` | 設定 `GoogleChat` (Chat アプリのサービス アカウントと、リンクに使ってよいオリジン = `GoogleChatSettings`) と `GoogleChatMention` (題のひな型とリンクのひな型 = `GoogleChatMentionNotifierSettings`) |
+| `Design/Modules/Member.mod.json` | メンションの候補用のユーザーモジュール (ユーザーの表 `app_users` を見る・書き込めない・項目は Id・表示名・メール・`ChatUser` だけ) |
+| `Design/Modules/Note.mod.json` | 連絡: 案件へのリンク・件名・本文 `Body` (RichTextField)・候補の一覧 `MentionCandidates` (レイアウトに置かない ListField。`Member` を表示名の順に読む)・届け方の設定 `MentionNotifiers` (名前 `GoogleChat`・宛先の項目 `ChatUser`) |
+| `Design/Modules/UserAdmin.mod.json`・`Data/main.sql` | ユーザーの表の列 `chat_user` と、ユーザーの管理の画面の項目「Chat の利用者 (users/数字)」 |
+
+- 宛先は、その人の Google Chat の利用者のリソース名 (`users/数字`) です。**メールアドレスは使えません** (調べ方は [GoogleChat.md](GoogleChat.md) の「制限」)
+- 通知メールは設定していません (Google Chat だけに送ります)
+- 自分自身をメンションしても、通知は出ません (Extras の動き)。試すには、メンションする人とされる人の 2 人が要ります
+- メンションされる人が Chat アプリとの DM を開いていないと送れません。送れなかった通知は、サーバーのログに出るだけです (`Mention notification by 'GoogleChat' to user '<ユーザーの Id>' failed: …`)。保存は成功し、ほかの人への通知も止まりません。「Chat の利用者」が空の人には、何も送りません
+- 鍵は `appsettings` に書かず、環境変数 `GoogleChat__ServiceAccountKeyFile` (か `GoogleChat__ServiceAccountEmail` と `GoogleChat__PrivateKey`) で渡します。鍵が無ければ、通知は送りません (連絡の保存は動きます)
+- **リンクは https だけです。** `appsettings.json` の既定は `https://localhost:7137` (リンクのひな型 `GoogleChatMention:LinkFormat` と、リンクに使ってよいオリジン `GoogleChat:AllowedLinkOrigins`) なので、リンクから画面を開くには `start-example.ps1 -Https` で起動します。
+  既定の `http://localhost:5085` で起動しても投稿はされますが、リンクの先 (7137 番) では何も動いていません
+
+### モックで試す
+
+1. モックを起動し (上の 1)、DB・デプロイ (上の 4・5) を済ませて、`start-example.ps1 -Mock` で起動する (「メンションの通知 (Google Chat): 送る (モックへ。…)」と出ます)
+2. admin でログインし、「ユーザー」で、メンションされる人のユーザーを作る。「Chat の利用者 (users/数字)」に `users/100000000000000000001` を入れます (モックの初期データで、Chat アプリとの DM がある利用者)
+3. 「連絡」で新しい連絡を作る。案件を選び、件名を入れ、本文で `@` を打って 2 の人を選び、保存します
+4. `http://localhost:5091/mock/messages` を開くと、投稿が見えます (`space` が `spaces/mock-dm-0001`、`text` が題・改行・リンク)
+
+### 実物の Google Chat で試す (まだ通していない手順)
+
+1. [GoogleChat.md](GoogleChat.md) の「準備 (Google の側)」を済ませる (Chat アプリと、サービス アカウントの鍵)。メンションされる人が、Chat アプリとの DM を開いておく。その人の `users/数字` を調べる
+2. スプレッドシートに連絡のタブを足し、接続文字列の `Sheets` に `Notes:<連絡のタブの ID>:NoteId` を足す (上の 1)。メタ情報を更新して (上の 3)、デプロイする (上の 5)
+3. 環境変数 `GoogleChat__ServiceAccountKeyFile` に、Chat アプリのプロジェクトのサービス アカウントの鍵のパスを入れる
+4. `start-example.ps1 -Https` で起動する (「メンションの通知 (Google Chat): 送る (環境変数 GoogleChat__* の設定を使う)」と出ます)
+5. admin でログインし、「ユーザー」で、メンションされる人のユーザーを作る (「Chat の利用者」に 1 の `users/数字`)。「連絡」の本文でその人をメンションして保存する
+6. その人の Google Chat の、Chat アプリとの DM に投稿が出ること、リンクで連絡の画面が開くことを見る。出ないときは、サーバーのログの `Mention notification` の行を見ます
+
 ## テスト
 
 - `Source/Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest`: この Example のサーバーとモックをテストの中で起動して、ブラウザで操作します (Chrome が要ります)。`dotnet test` で流せます。
-  ログインの DB と App.zip はテストが一時フォルダに作るので、上の 2〜6 の手順は要りません
+  ログインの DB と App.zip はテストが一時フォルダに作るので、上の 2〜6 の手順は要りません。
+  メンションの通知の通し (`MentionTest`): ユーザーの管理の画面でメンションされる人を作り、連絡の本文でメンションして保存して、モックの Chat に投稿が入ること・DM の無い人がいても保存とほかの人への通知が止まらないこと・連絡のタブも Chat の設定も無いアプリでほかの画面が動くこと
 - `Source/Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.DesignerTest`: この Example のデザイナを起動して、メタ情報の案内と更新を確かめます (VS の MSBuild でビルドしてから `dotnet test --no-build`)

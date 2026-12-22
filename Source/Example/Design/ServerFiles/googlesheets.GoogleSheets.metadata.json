@@ -1,6 +1,30 @@
 {
   "Tables": [
     {
+      "Name": "Notes",
+      "SheetId": 103,
+      "Title": "Notes",
+      "Key": "NoteId",
+      "Columns": [
+        {
+          "Name": "NoteId",
+          "Type": "String"
+        },
+        {
+          "Name": "ProjectId",
+          "Type": "String"
+        },
+        {
+          "Name": "Title",
+          "Type": "String"
+        },
+        {
+          "Name": "Body",
+          "Type": "String"
+        }
+      ]
+    },
+    {
       "Name": "Projects",
       "SheetId": 101,
       "Title": "Projects",

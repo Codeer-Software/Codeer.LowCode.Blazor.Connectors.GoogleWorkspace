@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server\Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server.csproj" />
+    <ProjectReference Include="..\Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Extras\Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Extras.csproj" />
     <ProjectReference Include="..\GoogleWorkspace.Mock\GoogleWorkspace.Mock.csproj" />
   </ItemGroup>
 

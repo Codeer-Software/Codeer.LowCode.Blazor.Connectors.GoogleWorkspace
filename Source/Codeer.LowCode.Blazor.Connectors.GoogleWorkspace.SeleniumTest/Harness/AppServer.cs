@@ -21,6 +21,9 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest.Harness
         public string Root { get; }
         public string BaseUrl { get; }
 
+        /// <summary>ログインするユーザーの SQLite のファイル。</summary>
+        public string DbPath => Path.Combine(Root, "main.db");
+
         /// <summary>サーバーの標準出力・標準エラー (失敗の原因を調べる用)。</summary>
         public string Log
         {
@@ -118,6 +121,18 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest.Harness
                 throw;
             }
             return server;
+        }
+
+        /// <summary>ログインするユーザーの SQLite に SQL を流して、最初の行の最初の値を返す (無ければ null)。テストのユーザーを足す・確かめる用。</summary>
+        public object? Sql(string sql, params (string Name, object? Value)[] parameters)
+        {
+            using var connection = new SqliteConnection($"Data Source={DbPath};Pooling=False");
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = sql;
+            foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+            var result = command.ExecuteScalar();
+            return result is DBNull ? null : result;
         }
 
         void Append(string? line)

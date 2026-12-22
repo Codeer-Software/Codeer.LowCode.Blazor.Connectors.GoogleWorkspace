@@ -31,6 +31,7 @@ Provider=GoogleSheets;SpreadsheetId=mock-spreadsheet-0001;Sheets=Projects:101:Pr
 |---|---|---|---|
 | Projects | 101 | ProjectId・Name・Owner・Status・Amount・DueDate | 000031 (15000) / 000032 (0) / 000033 (8000) |
 | Requests | 102 | OperationId・ProjectId・Title・Status・Amount・RequestDate | demo-op-0001 / demo-op-0002 |
+| Notes | 103 | NoteId・ProjectId・Title・Body | demo-note-0001 (Example の連絡。Body は本文の HTML の文字。2026-12-22 に足した) |
 
 Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` → `spaces/mock-dm-0002`、スペース `spaces/mock-team-0001`・`spaces/mock-team-0002`。
 

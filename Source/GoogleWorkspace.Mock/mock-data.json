@@ -23,6 +23,15 @@
             [ "demo-op-0001", "000031", "見積依頼", "新規", 5000, { "value": 46357, "format": "DATE" } ],
             [ "demo-op-0002", "000033", "報告書提出", "完了", 3000, { "value": 46361, "format": "DATE" } ]
           ]
+        },
+        {
+          "sheetId": 103,
+          "title": "Notes",
+          "rowCount": 1000,
+          "rows": [
+            [ "NoteId", "ProjectId", "Title", "Body" ],
+            [ "demo-note-0001", "000031", "点検の日程", "<p>点検の日程の候補を、今週中に知らせてください。</p>" ]
+          ]
         }
       ]
     }

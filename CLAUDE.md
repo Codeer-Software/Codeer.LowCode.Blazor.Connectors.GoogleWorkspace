@@ -7,17 +7,18 @@
 Elaphos を Google Workspace につなぐコネクター。2 つの機能を持つ (片方だけでも使える)。
 
 - **Google スプレッドシート**: CLB のモジュールをスプレッドシートのタブに結び付ける (本体の `IDataSourceConnector` の実装)
-- **Google Chat の通知**: 利用者 1 人の DM か許可したスペースに、定型文とリンクを投稿する部品 (`GoogleChatNotifier`)
+- **Google Chat の通知**: 利用者 1 人の DM か許可したスペースに、定型文とリンクを投稿する部品 (`GoogleChatNotifier`)。
+  Extras の RichTextField のメンションの通知を、この部品で DM に出す届け方もある (別のパッケージ `.Extras` の `GoogleChatMentionNotifier`。2026-12-22 に作った。モックで確かめただけ)
 
 どちらも Google のサービスアカウントの鍵 (JWT・RS256) でトークンを取り、REST の API を HttpClient で呼ぶ (Google の SDK・認証ライブラリは使わない)。
-NuGet パッケージ `Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server` / `.Designer` (MIT) として配布する予定 (未公開)。
+NuGet パッケージ `Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server` / `.Designer` / `.Extras` (MIT) として配布する予定 (未公開)。
 
 **実物の Google で確かめたのは、スプレッドシートの一部と Chat の投稿** (2026-12-17・18・21。21 日は、環境を戻して 2 回目の実測も行った。会社の Google Workspace の組織の中の検証用のブックと、利用者 1 人・テスト用のスペース。結果は `Docs/TestEnvironment.md` の 4 章と 6 章「実測の結果」):
 サービスアカウントの鍵でのトークンの取得・型の推定・読み出し・追加 / 更新 / 削除・行の目印 (Developer Metadata) の動き・Chat アプリの準備・DM とスペースへの投稿・送り直しの重なり・エラーの応答の形 (400 / 401 / 403 / 404 とトークンの口)。Example を実物につないだ画面 (読み出し・追加 / 更新 / 削除・セルのエラーの文言) も確かめた。2 回目の実測で、保護された範囲・閲覧者の共有・Sheets API の無効・共有ドライブ・目印の上限・配列数式のほかの形と、コネクターを通した例外の文言を確かめた。429・5xx の応答は、まだ見ていない。
 ほかはモック (`Source/GoogleWorkspace.Mock`) と偽物の HTTP で確かめただけ。モックの応答の形は、Sheets の実測した所は実物に合わせてあり、残りは Google の公開資料の読み (`Docs/GoogleWorkspaceMock.md` の「実物との違い」)。
 
 - **ターゲット**: .NET 8.0 / C# (Nullable 有効, ImplicitUsings 有効)
-- **本体**: NuGet パッケージ `Codeer.LowCode.Blazor` 1.3.76 で参照する (本体のソースは参照用で、編集しない)。
+- **本体**: NuGet パッケージ `Codeer.LowCode.Blazor` 1.4.1 で参照する (2026-12-22 に 1.3.76 から上げた。メンションの届け方の口の入った Extras.Server 0.42.0 が 1.4.1 を要るため。本体のソースは参照用で、編集しない)。
   コネクターの約束 (条件の形・空の値・日時・並び・書き込み) は、マニュアルの「データソースのコネクターを作る」
   (https://github.com/Codeer-Software/Codeer.LowCode.Blazor.Manual/blob/main/JP/user_code/data_source_connector.md)。
   読み出し・集計・書き込みの組み立てを変える前に読む。本体のソースが手元にあれば `DataIO/Connectors/` の doc コメントが正本
@@ -54,6 +55,8 @@ Source/
 ├── Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Designer/ # デザイナ用 (WPF)
 │   ├── GoogleWorkspaceDesignerInitializer.cs # Initialize(env) / Setup(env) / CreateConnectors(dataSources)。M365 版と同じ形
 │   └── SpecDocs/GoogleSheets.md         # AI がスプレッドシートのモジュールを設計するための仕様 (デザイン側のことだけ。Chat は書かない)
+├── Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Extras/  # Extras のメンションの通知を Google Chat に出す届け方 (依存は .Server と Codeer.LowCode.Blazor.Extras.Server 0.42.0)
+│   └── GoogleChatMentionNotifier.cs + GoogleChatMentionNotifierSettings  # Extras の IPersonalNotifier の実装 (題とリンクのひな型)
 ├── Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test/    # NUnit
 │   ├── Harness/                         # MockHarness (TestServer のモック + コネクター + ModuleDataIO)・FakeHandler (偽物の HTTP)・TestKeys (実行ごとに作る RSA の鍵)
 │   └── Live/                            # 実物の Google を相手にするテスト (環境変数が無ければ Ignore。Sheets の 3 件は 2026-12-17、Chat の 2 件と配列数式の表の 1 件は 2026-12-18 に実物で成功)
@@ -76,15 +79,16 @@ dotnet build-server shutdown
   (`"C:/Program Files/Microsoft Visual Studio/<版>/<エディション>/MSBuild/Current/Bin/MSBuild.exe" <csproj> -restore -m:1 -v:m -p:UseSharedCompilation=false -nodeReuse:false`)
 - dotnet CLI は `MSBUILDDISABLENODEREUSE=1` と `-m:1`。終わったら `dotnet build-server shutdown`
 - ソース (`.cs`・`.csproj`・`.md`・`.json`) は CRLF・UTF-8
-- `.Test` は 199 件・2 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
+- `.Test` は 218 件・2 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
   - `SettingsTest`: 接続文字列の読み取りと誤り・鍵が文言に出ないこと
   - `ConnectionTest`: 偽物の HTTP (`FakeHandler`) で、JWT の形と署名・トークンの持ち回り・401 / 429 / 5xx・書き込みを送り直さないこと・リダイレクト。既定の送信が応答を gzip で求めて展開すること・展開できない gzip の応答を通信の失敗として扱うこと (ループバックのサーバー)
   - `DefinitionTest`: 型の推定・見出しの誤り (見出しのセルがエラーのときは、そのセルを示す。見出しの最後のセルがエラーのときも)・メタ情報のファイル (書き出し・KeepType・読めないファイル)
   - `ReadTest` / `WriteTest`: モック + 本物のコネクター + 本体の `ModuleDataIO` (`MockHarness`)。データはモックの `mock-data.json` (テストごとに作り直す)
   - `MockShapeTest`: モックの応答の形が、実物で見た形 (`Docs/TestEnvironment.md` の 6 章) と同じこと。コネクターを通さずにモックへ要求を渡して JSON を見る。実測した範囲だけ (エラーとトークンの口は、モックが実物と同じ所だけ)
   - `GoogleChatNotifierTest`: モックの Chat API
+  - `GoogleChatMentionNotifierTest`: メンションの届け方 (`.Extras`)。モックの Chat API と、結果の写し方だけを見る偽物の `IGoogleChatNotifier`
   - `Live/`: 実物の Google (環境変数 `ConnectionStrings__GoogleSheetsLive`、書き込みは `GoogleWorkspaceTest__AllowWrite=1`、Chat は `GoogleWorkspaceTest__ChatKeyFile`・`ChatSpace`・`AllowSend=1`、配列数式の列がある表は `ConnectionStrings__GoogleSheetsLiveArray`)。足す行のキーは `clb-live-` で始め、最後に消す
-- SeleniumTest (14 件・1 分ほど。Chrome が要る): `MSBUILDDISABLENODEREUSE=1 dotnet build Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest -m:1` → `dotnet test ... --no-build`。
+- SeleniumTest (17 件・1 分半ほど。Chrome が要る): `MSBUILDDISABLENODEREUSE=1 dotnet build Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest -m:1` → `dotnet test ... --no-build`。
   Example のサーバー (`LowCodeApp.Server` のビルド出力) を別プロセスで起動し、DB と App.zip は一時フォルダに作る。モックは同じテストのプロセスの中 (Kestrel)
   - ほとんどのテストが 30 秒の時間切れになり、スクリーンショット (`bin/.../TestResults`) が読み込みの 98% と「An unhandled error has occurred.」のときは、
     Example のクライアント (Blazor WebAssembly) のビルド出力の食い違い (`_framework` のファイルが 404)。`dotnet build Example/LowCodeApp.Server -m:1 --no-incremental` で作り直してから流す
@@ -168,7 +172,17 @@ dotnet build-server shutdown
   - 読む要求も 400 で断られたら (スペースの ID の形が合わない)、投稿は無いので `Failed` (`Rejected`)。無いスペースは、実物では 404 でなく 403 なので `Failed` (`Forbidden`。`SpaceNotFound` は 404 のときだけで、実物では見ていない)
 - 書式は投稿ごとに Chat 構文を指定する (Chat アプリの構成の「マークアップ構文」の既定は、新しいアプリでは Markdown。指定しないと、改行 1 つが空白になり、題の `[文字](URL)` が宛先の見えないリンクになる)。
   Chat 構文でも、題の `*` `_` は書式になり、URL らしい文字はリンクになる (実物の画面で見た。`~` と `` ` `` も書式になる、というのは公開資料の読みで、実測の記録には無い。`Docs/GoogleChat.md` の「制限」)
-- **Extras のメンションへの結線はしていない。** Connectors.M365 の Teams の通知と同じ状況 (M365 の CLAUDE.md の「設計: Teams の通知」と `Docs/ExtrasNotifierRequest.md`)。Extras の届け方の口 (`IPersonalNotifier` など。ブランチ `feature/mention`・未公開) が公開されたら、別のパッケージに届け方を作る (`Docs/TODO.md` の 3)
+
+### メンションの通知 (`.Extras` の `GoogleChatMentionNotifier`。2026-12-22)
+
+- Extras の届け方の口 `IPersonalNotifier` (Extras.Server 0.42.0。公開済み) の実装。手本は Connectors.M365 の `TeamsMentionNotifier` (同じ形: ホストが `MentionApi` の 4 つ目の引数の対応表に並べ、デザインの `MentionNotifiers` の Name で選ぶ)
+- 宛先 (`RecipientAddress` = デザインの宛先の項目の値) は Chat の利用者のリソース名 `users/数字` だけ (メールアドレスは使えない。実測)。送り先は `ChatDirect` (DM) だけで、スペースへは送らない
+- 本文は、題 (`TopicTextFormat`。`{SenderName}`・`{ModuleName}`・`{RecordId}`・`{FieldName}`) とリンク (`LinkFormat`。必須・https。値は URL のパスの 1 区切りとしてエンコード)。ホストが自分で作る口 (`CreateTopicText`・`CreateLink`) もある
+- 題のひな型に入る値は文字として出す (`<` `>` は全角に・制御文字は空白に。表示名に `<users/数字>` や `<URL|文字>` を入れても、メンションやリンクにならない)。`GoogleChatNotifier` は `< >` のある題を断るので、変えずに渡すと、その人のメンションの通知が全部出なくなる
+- 投稿の ID (`RequestId`・`MessageId`) は呼ばれるたびに作る (Extras は 1 人につき 1 回だけ呼び、送り直さない。同じ人への 2 回目の通知を、送り直しとして捨てない)
+- 例外を投げず `PersonalNotifyResult` で返す。失敗の理由は理由のコードと短い説明だけ (宛先の値・鍵・Google の文言は入れない)。メンション以外の種類 (`Kind`) は送らずに `Failed`
+- 設定の誤り (題のひな型が空・リンクのひな型が https の URL にならない) は、作るときに `GoogleWorkspaceException`
+- **実物の Google Chat では流していない** (検証の環境を片付けた後に作った。`Docs/TODO.md` の 3)
 
 ## Designer
 
@@ -189,8 +203,13 @@ dotnet build-server shutdown
 - データソース名は `GoogleSheets`。接続文字列は appsettings に書かず、環境変数 `ConnectionStrings__GoogleSheets` で渡す (`Data/start-example.ps1`。`-Mock` でモック用の使い捨ての鍵を作る)
 - 結線: サーバー `LowCodeApp.Server/Infrastructure/DataService.cs` (`GoogleSheetsMetadataFile.FromDeployedDesign`)、デザイナ `App.xaml.cs`・`DbAccessorFactory.cs`
 - 保存の失敗の文言は `Infrastructure/ExceptionHandlerUtils.cs` (Google が断った `InvalidRequest`・書き込む権限が無い `Forbidden`・キーの重なりと行のずれ `Conflict`・結果不明 `WriteResultUnknown` を文言の先頭に付ける)
-- `Design/ServerFiles/googlesheets.GoogleSheets.metadata.json` はモックの初期データから作ったもの (タブの ID 101・102)。SeleniumTest の `ExampleMetadataTest` がモックから取り直したものと同じことを確かめる。デザインを変えたら取り直す
-- デザイン: 案件 `Project` (Id = ProjectId を手入力・依頼の一覧)・依頼 `Request` (Id = OperationId・案件へのリンク)・案件ごとの依頼の金額 `RequestSummary` (クロス集計)・ユーザー
+- `Design/ServerFiles/googlesheets.GoogleSheets.metadata.json` はモックの初期データから作ったもの (タブの ID 101・102・103。表は名前の順)。SeleniumTest の `ExampleMetadataTest` がモックから取り直したものと同じことを確かめる。デザインを変えたら取り直す
+- デザイン: 案件 `Project` (Id = ProjectId を手入力・依頼の一覧)・依頼 `Request` (Id = OperationId・案件へのリンク)・案件ごとの依頼の金額 `RequestSummary` (クロス集計)・ユーザー・連絡 `Note` (Id = NoteId・案件へのリンク・本文は Extras の RichTextField)・メンションの候補用のユーザー `Member` (ユーザーの表を見る・書き込めない)
+- メンションの通知 (2026-12-22): 連絡の本文でメンションして保存すると、Extras の `MentionApi` → `LowCodeApp.Server/Extras/MentionNotifierTable.cs` (名前 `GoogleChat`) → `GoogleChatMentionNotifier` → Chat の DM。
+  設定は appsettings の `GoogleChat` (鍵は環境変数で渡す。鍵が無ければ届け方なし) と `GoogleChatMention` (題とリンクのひな型。既定のリンクは `https://localhost:7137`)。宛先はユーザーの表の列 `chat_user` (`Data/main.sql`。ユーザーの管理の画面の「Chat の利用者」)。
+  `start-example.ps1 -Mock` はモックの Chat へ送る設定も作る。`-Https` は https://localhost:7137 で起動する (投稿のリンクから画面を開くとき)。
+  接続文字列の `Sheets` に `Notes` を書いていないアプリでも、ほかの画面は動く (連絡の画面だけがエラー)
+- Example のデザインの JSON は、末尾が `}` + CR だけ (LF なし) のファイルがある (`UserAdmin.mod.json` など。git が `-text` として持っている)。書き直すときに末尾を変えると、ファイルの全部の行が差分になる
 - `Design/designer.settings.Development.json`・`Design/.ide/` はリポジトリに入れない (`.gitignore`)
 
 ## 決めてあること (2026-12-14。理由つき)
@@ -335,6 +354,12 @@ Live テストを流し直すには、サービス アカウントを有効に�
 - モックの応答の形が実測と同じこと (`MockShapeTest`。トークンの応答・別の鍵の署名・存在しないブック・範囲の誤りと無いタブ・壊れたトークン・読むだけのトークンでの書き込みと目印の読み出しも)
 - Designer: Example のデザイナで、メタ情報が無いときの案内・あるときは案内なし・接続文字列の誤り (開ける・案内・更新のエラー)・メニューの更新がモック相手に成功すること (DesignerTest)
 - Example: モックにつないで、一覧 (先頭ゼロ・0 円・日本語)・検索・並び・詳細・追加 / 更新 / 削除がモックに反映されること・AllowWrite=false・5xx の文言・キーの重なりの文言・行のずれの文言・保護された列の文言 (SeleniumTest)。起動のスクリプト (`-Mock`) で一覧と集計を画面で
+- メンションの通知 (2026-12-22。本体 1.4.1・Extras.Server 0.42.0。**実物の Google Chat では流していない**):
+  - 届け方 (`GoogleChatMentionNotifierTest`): DM への投稿の形 (題とリンク・Chat 構文・投稿の ID)・呼ぶたびに別の投稿・既定の題・送った人の名前が空・題に入る値が記法にならないこと・リンクのエンコード・ホストが作る題とリンク・作る処理の失敗・DM の無い人 / 宛先がリソース名でない / 許可していないオリジン (送らずに Failed)・メンション以外の種類・応答が届かなくても投稿があれば Sent・結果の写し方・設定の誤り
+  - Example の画面からの通し (SeleniumTest の `MentionTest`): ユーザーの管理の画面で「Chat の利用者」を入れた人を作る → 連絡の本文で `@` を打って選ぶ → 保存 → モックの Chat の DM に、題とリンク (appsettings の既定のまま) の投稿が 1 つ入る・本文の HTML がタブのセルに文字のまま入る。
+    DM の無い人・宛先が空の人と一緒にメンションしても、保存は成功して DM のある人には届き、DM の無い人の理由がサーバーのログに出る。接続文字列に連絡のタブが無く Chat の設定も無いアプリでも、案件と依頼の画面は動く
+  - Example のデザイン (連絡・候補用のユーザー・ユーザーの管理) を、デザイナの `designcheck` (モックと一時の SQLite) に掛けて指摘 0 件 (手で 1 回流した。DesignerTest には入れていない)
+- 本体を 1.4.1 に上げた後 (2026-12-22): `.Test` 218 件・SeleniumTest 17 件・DesignerTest 5 件が通る (相手はモック。Live の 6 件は 1.4.1 では流していない)
 
 ### 未確認 (実物の Google で見ていない。`Docs/TODO.md` の 1・項目ごとの一覧は `Docs/Details/Req01Status.md`)
 
@@ -349,10 +374,11 @@ Live テストを流し直すには、サービス アカウントを有効に�
 - `HttpRequestError` による「つながる前の失敗」の分類 (共有を外したブックは外した直後から 403、完全に削除したブックは 404 になることは、2 回目の片付けで見た)
 - 値のある行が無いタブへの追加・書く列が 1 つも無い更新の応答 (コネクターは送らない)
 - Chat の投稿のリンクを押して、アプリの画面が開く所 (実測したのは、URL が 1 つのリンクになることまで。コネクターは https のリンクしか送らないので、`http://localhost` の Example へのリンクは投稿できない。
-  M365 の Teams の通知のような中継ぎのページがコネクターの側に無いので、同じ種類のテストは要らない。通しの確かめは Extras への結線の後)
+  M365 の Teams の通知のような中継ぎのページがコネクターの側に無いので、同じ種類のテストは要らない。通しの確かめは、次の項目と一緒に)
+- **メンションの通知を実物の Google Chat で通すこと** (2026-12-22 に作った届け方と Example の結線。モックで確かめただけ。Chat の検証の環境を戻して、画面でメンション → DM に届く → リンクで連絡の画面が開く、を見る。題の見え方・DM の無い人のログも。`Docs/TODO.md` の 3)
 - Example の残り: デザイナの手順 (メニューのメタ情報の更新・デプロイ) と `start-example.ps1` を実物で通すこと、本番の設定での文言、保存の途中で画面から行を動かしたときの動き
 - 会社の組織の設定と違う組織 (組織の外との共有を止めている・鍵の作成を止めている) での動き
-- 本体の新しい版 (1.4 系) での動き (参照は 1.3.76)・NuGet パッケージとして別のホストに入れたときの動き (Example はプロジェクト参照。相手はモックで足りる。管理者の権限は要らない見込み)
+- 本体 1.4.1 での、実物の Google を相手にした動き (参照は 2026-12-22 に 1.4.1 へ上げた。モック相手のテストは全部通る。`Live/` の 6 件は 1.4.1 では流していない)・NuGet パッケージとして別のホストに入れたときの動き (Example はプロジェクト参照。相手はモックで足りる。管理者の権限は要らない見込み)
 - 実測の根拠が弱い所 (1 回目の生の記録は消してある・コピーのブックの項目は画面でなく API で用意したタブ・同時の追加は 2 つずつ 10 回) と、モックと実物の違いの残りは `Docs/Details/Req01Status.md`。
 - **実測で分かったが、コードを直すかを決めていない所** (`Docs/Details/Req01Status.md` の「2 回目の実測で出た、決めていないこと」): 列を保護したタブへの追加を `OVERWRITE` で送るか・
   Sheets API が無効のときの文言 (プロジェクトの番号が入る)・decimal に入らない大きさの数値の文言 (数値なのに「数値でない」と言う。小さすぎる値は 0 になる)・見出しのセルが数式の列を列ごと読み取り専用にする動き (わざと変えていない。2 回目の実測で、`ARRAYFORMULA` のほかの 8 つの形でも流し込み先に入力が無いことを見た)
@@ -367,6 +393,5 @@ Live テストを流し直すには、サービス アカウントを有効に�
   特権管理者でなければできない検証は無い見込み (管理者が関わるのは、共有ドライブの作成や、組織の外のメンバーの追加を組織で止めているとき)。どれも資料・実物で確かめていない。`Docs/TODO.md` の 5
 - Google Calendar: 作っていない
 - Gmail: 作っていない
-- Extras のメンションからの結線: Extras の口の公開待ち (`Docs/TODO.md` の 3)
 - NuGet の公開: していない (`Docs/TODO.md` の 2)
 - 読み出しを BigQuery に任せる設定 (大きい表向け。書き込みは Sheets API のまま): 作っていない (`Docs/TODO.md` の 4)

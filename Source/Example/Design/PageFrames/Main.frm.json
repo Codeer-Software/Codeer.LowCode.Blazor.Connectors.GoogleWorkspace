@@ -52,6 +52,27 @@
         }
       },
       {
+        "Title": "連絡",
+        "Module": "Note",
+        "ListPageDesign": {
+          "ListFieldDesign": {
+            "CanNavigateToDetail": true,
+            "SearchCondition": {
+              "LimitCount": 50,
+              "SortConditions": [
+                {
+                  "Variable": "Title.Value"
+                }
+              ]
+            },
+            "PagerPosition": "Bottom",
+            "CanDelete": true,
+            "Name": "",
+            "TypeFullName": "Codeer.LowCode.Blazor.Repository.Design.ListFieldDesign"
+          }
+        }
+      },
+      {
         "Title": "案件ごとの依頼の金額",
         "Module": "RequestSummary",
         "ModulePageType": "Detail"

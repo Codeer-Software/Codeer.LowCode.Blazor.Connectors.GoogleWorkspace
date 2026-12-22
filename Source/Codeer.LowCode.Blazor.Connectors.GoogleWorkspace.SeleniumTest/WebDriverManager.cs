@@ -30,7 +30,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest
         {
             Settings.DefaultWaitTime = WaitTimeout;
             _mock = await MockServer.StartAsync();
-            _server = await AppServer.StartAsync(_mock.ConnectionString());
+            //Google Chat の通知 (メンションの届け方) もモックへ送る
+            _server = await AppServer.StartAsync(_mock.ConnectionString(), settings: _mock.ChatSettings());
 
             _driver = CreateChrome();
 

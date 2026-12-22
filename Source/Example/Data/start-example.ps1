@@ -9,6 +9,10 @@
     -Mock でなければ、デザイナの設定 (Design/designer.settings.Development.json) の ConnectionStrings:GoogleSheets を使い、無ければ既にある環境変数を使う。
     接続文字列は表示しない。
 
+    メンションの通知を Google Chat に送るとき (Docs/Example.md の「メンションの通知を Google Chat に送る」) は、Chat アプリのサービス アカウントの鍵を、
+    環境変数 GoogleChat__ServiceAccountKeyFile (か GoogleChat__ServiceAccountEmail と GoogleChat__PrivateKey) で渡す。鍵が無ければ、通知は送らない (ほかは動く)。
+    -Mock のときは、モックの Chat API へ送る設定を作る (投稿はモックの /mock/messages で見る)。
+
     先に Docs/Example.md の手順 (DB・デプロイ) を済ませておく。止めるときは Ctrl+C。
 
     リポジトリを取り直した後の最初の起動では、差分なしでビルドし直す (前のビルドの中間ファイルが残ったまま差分ビルドをすると、
@@ -23,6 +27,14 @@
 .PARAMETER MockUrl
     -Mock のときのモックの URL (既定 http://localhost:5091。モックの既定のポート)。
 
+.PARAMETER Https
+    https://localhost:<HttpsPort> で起動する。Google Chat の投稿のリンク (https だけ) から、このアプリの画面を開けるようにするときに使う。
+    リンクのひな型 (GoogleChatMention:LinkFormat) と、リンクに使ってよいオリジン (GoogleChat:AllowedLinkOrigins) も、その URL に合わせる。
+    開発用の証明書が信頼されていること (dotnet dev-certs https --trust) が要る。
+
+.PARAMETER HttpsPort
+    -Https のときのポート (既定 7137。appsettings.json のリンクのひな型と同じ)。
+
 .PARAMETER Rebuild
     差分なしでビルドし直してから起動する (画面が真っ白・.wasm が 404 のとき)。
 #>
@@ -31,6 +43,8 @@ param(
     [int] $Port = 5085,
     [switch] $Mock,
     [string] $MockUrl = 'http://localhost:5091',
+    [switch] $Https,
+    [int] $HttpsPort = 7137,
     [switch] $Rebuild
 )
 
@@ -39,6 +53,11 @@ $ErrorActionPreference = 'Stop'
 
 $exampleDirectory = Split-Path -Parent $PSScriptRoot
 $settingsPath = Join-Path $exampleDirectory 'Design/designer.settings.Development.json'
+
+#前に -Mock で起動した PowerShell で続けて実物につなぐときに、モック用の Chat の設定を残さない
+if ($env:GoogleWorkspaceExample__ChatMock) {
+    Remove-Item Env:GoogleChat__ServiceAccountKeyFile, Env:GoogleChat__ApiUrl, Env:GoogleChat__TokenUrl, Env:GoogleWorkspaceExample__ChatMock -ErrorAction Ignore
+}
 
 if ($Mock) {
     #モックは鍵の形だけを見る (署名は確かめない)。使い捨ての鍵を一時フォルダに作る
@@ -52,8 +71,13 @@ if ($Mock) {
     }
     finally { $rsa.Dispose() }
     $base = $MockUrl.TrimEnd('/')
-    $env:ConnectionStrings__GoogleSheets = "Provider=GoogleSheets;SpreadsheetId=mock-spreadsheet-0001;Sheets=Projects:101:ProjectId,Requests:102:OperationId;" +
+    $env:ConnectionStrings__GoogleSheets = "Provider=GoogleSheets;SpreadsheetId=mock-spreadsheet-0001;Sheets=Projects:101:ProjectId,Requests:102:OperationId,Notes:103:NoteId;" +
         "ServiceAccountKeyFile=$keyPath;AllowWrite=true;ApiUrl=$base/;TokenUrl=$base/token"
+    #メンションの通知も、モックの Chat API へ送る (同じ使い捨ての鍵)
+    $env:GoogleChat__ServiceAccountKeyFile = $keyPath
+    $env:GoogleChat__ApiUrl = "$base/"
+    $env:GoogleChat__TokenUrl = "$base/token"
+    $env:GoogleWorkspaceExample__ChatMock = '1'
     Write-Host "モック ($base) につなぎます。先にモックを起動しておいてください: dotnet run --project Source/GoogleWorkspace.Mock"
 }
 elseif (Test-Path $settingsPath) {
@@ -67,10 +91,24 @@ elseif (-not $env:ConnectionStrings__GoogleSheets) {
 }
 
 $env:ASPNETCORE_ENVIRONMENT = 'Development'
-$appUrl = "http://localhost:$Port"
+if ($Https) {
+    & dotnet dev-certs https --check --trust | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw '開発用の HTTPS の証明書が信頼されていません。dotnet dev-certs https --trust を実行してから、やり直してください。' }
+    $appUrl = "https://localhost:$HttpsPort"
+    #Google Chat の投稿のリンクを、この URL のアプリの画面にする
+    $env:GoogleChat__AllowedLinkOrigins__0 = $appUrl
+    $env:GoogleChatMention__LinkFormat = "$appUrl/Main/{ModuleName}/{RecordId}"
+}
+else {
+    $appUrl = "http://localhost:$Port"
+}
 $env:ASPNETCORE_URLS = $appUrl
 
 Write-Host "アプリ: $appUrl/  (admin / admin でログイン)"
+$chatNotice = if ($Mock) { "送る (モックへ。投稿は $($MockUrl.TrimEnd('/'))/mock/messages で見る)" }
+    elseif ($env:GoogleChat__ServiceAccountKeyFile -or $env:GoogleChat__ServiceAccountEmail) { '送る (環境変数 GoogleChat__* の設定を使う)' }
+    else { '送らない (環境変数 GoogleChat__ServiceAccountKeyFile が無い)' }
+Write-Host "メンションの通知 (Google Chat): $chatNotice"
 $serverProject = Join-Path $exampleDirectory 'LowCodeApp.Server'
 $stampPath = Join-Path $serverProject 'obj/demo-build-commit.txt'
 $commit = (& git -C $exampleDirectory rev-parse HEAD 2>$null)

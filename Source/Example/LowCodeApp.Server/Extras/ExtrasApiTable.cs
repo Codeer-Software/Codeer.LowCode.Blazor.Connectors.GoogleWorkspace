@@ -7,6 +7,7 @@ using Codeer.LowCode.Blazor.Extras.Server.Auth;
 using Codeer.LowCode.Blazor.Extras.Server.Excel;
 using Codeer.LowCode.Blazor.Extras.Server.Jobs;
 using Codeer.LowCode.Blazor.Extras.Server.Mail;
+using Codeer.LowCode.Blazor.Extras.Server.Mention;
 using Codeer.LowCode.Blazor.Extras.Server.WebApi;
 using LowCodeApp.Server.Infrastructure;
 using LowCodeApp.Server.Jobs;
@@ -25,6 +26,9 @@ namespace LowCodeApp.Server.Extras
             {
                 //メール (MailField / BulkMailField / Mail スクリプトオブジェクト)。送信インフラの対応表は MailSenderTable
                 new MailApi(SystemConfig.Instance.Mail, MailSenderTable.Create),
+                //メンションの通知 (RichTextField)。保存が成功した後に画面が呼ぶ。メール以外の届け方 (Google Chat など) の対応表は MentionNotifierTable。
+                //3 つ目は、通知メールの送信履歴を書くための接続。このアプリは履歴を取らない (appsettings の Mail.HistoryModuleName が空) ので渡さない
+                new MentionApi(SystemConfig.Instance.Mail, MailSenderTable.Create, null, MentionNotifierTable.Create),
                 //ジョブ (JobTriggerField)。動かせるジョブと実行先 (別プロセス / プロセス内実行) は Jobs/JobRuntimeHost
                 new JobTriggerApi(() => JobRuntimeHost.Names, JobRuntimeHost.RunFromScreenAsync),
                 //外部 Web API (WebApiField)。接続先は appsettings の WebApi
