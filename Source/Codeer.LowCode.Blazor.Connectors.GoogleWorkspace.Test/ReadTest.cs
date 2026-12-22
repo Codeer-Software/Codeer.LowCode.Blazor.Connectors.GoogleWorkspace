@@ -4,6 +4,7 @@ using Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test.Harness;
 using Codeer.LowCode.Blazor.DataIO;
 using Codeer.LowCode.Blazor.Repository.Data;
 using Codeer.LowCode.Blazor.Repository.Match;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using static Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test.Harness.TestUtil;
 
@@ -312,6 +313,49 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
 
             var e = FindException(Assert.CatchAsync(() => _h.ListAsync("Project", null)))!;
             Assert.That(e.Message, Does.Contain("row 2").And.Contain("'Amount'").And.Contain("not a number"));
+        }
+
+        [Test]
+        public async Task 計算の結果の数値は15桁に丸めて読む()
+        {
+            //実物: 計算の結果は 17 桁まで返る (=0.1+0.2 は 0.30000000000000004、=1/3 は 0.33333333333333331。画面は 0.3)。2026-12-22 の実測
+            _h.EditSheet(MockHarness.ProjectsSheet, s =>
+            {
+                s.SetCell(2, 4, MockHarness.Cell(new JsonObject { ["formula"] = "=0.1+0.2", ["value"] = 0.30000000000000004m }));
+                s.SetCell(3, 4, MockHarness.Cell(new JsonObject { ["formula"] = "=1/3", ["value"] = 0.33333333333333331m }));
+                s.SetCell(4, 4, MockHarness.Cell(new JsonObject { ["formula"] = "=2^53", ["value"] = 9007199254740992m }));
+            });
+
+            var items = await _h.ListAsync("Project", null, Sort("Id.Value"));
+            Assert.That(items.Select(e => Field<NumberFieldData>(e, "Amount")!.Value), Is.EqualTo(new decimal?[] { 0.3m, 0.333333333333333m, 9007199254740990m }));
+
+            //丸めた値で、一致の条件に合う (丸めないと 0.30000000000000004 で、0.3 に合わない)
+            Assert.That((await _h.ListAsync("Project", Value("Amount.Value", MatchComparison.Equal, 0.3m))).Select(Id), Is.EqualTo(new[] { "000031" }));
+        }
+
+        //実物の JSON の字面 (2026-12-22 の実測。大きい値・小さい値は指数表記で返る)
+        [TestCase("0.30000000000000004", "0.3")]
+        [TestCase("0.33333333333333331", "0.333333333333333")]
+        [TestCase("9007199254740992", "9007199254740990")]
+        [TestCase("1.23456789012345e+17", "123456789012345000")]
+        [TestCase("1e+20", "100000000000000000000")]
+        [TestCase("1.5e-10", "0.00000000015")]
+        [TestCase("1234567890.12345", "1234567890.12345")]
+        [TestCase("15000", "15000")]
+        [TestCase("0", "0")]
+        public void JSONの数値は15桁に丸めたdecimalになる(string json, string expected)
+        {
+            using var document = JsonDocument.Parse(json);
+            Assert.That(SheetsValues.TryGetNumber(document.RootElement, out var value), Is.True);
+            Assert.That(value, Is.EqualTo(decimal.Parse(expected, System.Globalization.CultureInfo.InvariantCulture)));
+        }
+
+        [Test]
+        public void decimalに入らない大きさの数値は読めない()
+        {
+            //読み出しでは、型に合わない値として、行と列を示す例外になる
+            using var document = JsonDocument.Parse("1e+300");
+            Assert.That(SheetsValues.TryGetNumber(document.RootElement, out _), Is.False);
         }
 
         [Test]

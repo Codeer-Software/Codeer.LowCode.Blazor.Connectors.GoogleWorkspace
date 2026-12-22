@@ -41,6 +41,27 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             }
         }
 
+        /// <summary>
+        /// JSON の数値 → decimal。有効桁を 15 桁に丸める (double から decimal への変換の丸め。書き込みの <see cref="ToStorableNumber"/> と同じ)。
+        /// スプレッドシートの数値は倍精度で、計算の結果は 17 桁まで返る (実測: =0.1+0.2 は 0.30000000000000004、画面は 0.3)。
+        /// 丸めないと、数式の列の値が画面と違う端数つきになり、一致の条件に合わない。大きい値・小さい値の指数表記 (1e+20) も読む。
+        /// decimal に入らない大きさの値 (1e+300 など) は false。
+        /// </summary>
+        internal static bool TryGetNumber(JsonElement element, out decimal value)
+        {
+            value = 0;
+            if (element.ValueKind != JsonValueKind.Number || !element.TryGetDouble(out var d) || double.IsNaN(d) || double.IsInfinity(d)) return false;
+            try
+            {
+                value = (decimal)d;
+                return true;
+            }
+            catch (OverflowException)
+            {
+                return false;
+            }
+        }
+
         /// <summary>数値の文字 (末尾の 0 を落とす: 1.0 と 1 を同じにする)。指数表記にならない。</summary>
         internal static string FormatNumber(decimal value) => (value / 1.000000000000000000000000000000000m).ToString(CultureInfo.InvariantCulture);
 
@@ -216,11 +237,11 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             {
                 case SheetsColumnType.String:
                     if (text != null) return text;
-                    if (element.ValueKind == JsonValueKind.Number && element.TryGetDecimal(out var n)) return FormatNumber(n);
+                    if (TryGetNumber(element, out var n)) return FormatNumber(n);
                     if (element.ValueKind is JsonValueKind.True or JsonValueKind.False) return element.GetBoolean() ? "true" : "false";
                     break;
                 case SheetsColumnType.Number:
-                    if (element.ValueKind == JsonValueKind.Number && element.TryGetDecimal(out var d)) return d;
+                    if (TryGetNumber(element, out var d)) return d;
                     break;
                 case SheetsColumnType.Date:
                     if (element.ValueKind == JsonValueKind.Number && element.TryGetDecimal(out var day) && day == decimal.Truncate(day) && FromSerial(day) is { } date)

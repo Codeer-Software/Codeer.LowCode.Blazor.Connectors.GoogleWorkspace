@@ -289,7 +289,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         static string HeaderText(JsonElement value)
         {
             if (value.TryGetProperty("stringValue", out var s) && s.ValueKind == JsonValueKind.String) return s.GetString() ?? string.Empty;
-            if (value.TryGetProperty("numberValue", out var n) && n.ValueKind == JsonValueKind.Number && n.TryGetDecimal(out var d)) return SheetsValues.FormatNumber(d);
+            if (value.TryGetProperty("numberValue", out var n) && SheetsValues.TryGetNumber(n, out var d)) return SheetsValues.FormatNumber(d);
             if (value.TryGetProperty("boolValue", out var b) && b.ValueKind is JsonValueKind.True or JsonValueKind.False) return b.GetBoolean() ? "TRUE" : "FALSE";
             //エラーのセルは使えない見出し (空と同じ)
             return string.Empty;
