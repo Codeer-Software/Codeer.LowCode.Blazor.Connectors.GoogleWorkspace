@@ -26,7 +26,7 @@
     **決めたものは、同じ文書の「2 回目の実測で出て、決めたこと」の表**: 見出しのセルがエラーのときの文言は直した (2026-12-21。「見出しの行が無い」「メタ情報と違う」でなく、そのセルを示す。テストを 4 件足して `.Test` は 178 件。モックで確かめただけ)。見出しの最後のセルがエラーのときに列が黙って落ちる所も直した (同じ日の 2 回目のレビューの後。テストを 2 件足して `.Test` は 180 件)。計算の結果の数値の端数 (`=0.1+0.2` が `0.30000000000000004` で返る) は、読み出しで 15 桁に丸めるように直した (2026-12-22。テストを 11 件足して `.Test` は 191 件。実物でも確かめた)。保護された範囲への書き込みの 400 は `Forbidden` にし、目印がいっぱいのときの例外の文言に掃除の案内を足した (2026-12-22。モックに列の保護と目印の上限を足し、テストを 8 件足して `.Test` は 199 件・SeleniumTest は 14 件。検証の環境を片付けた後なので、モックで確かめただけ)
   - **残り (起こせない・条件を作れない)**: 429・5xx (54・56・57・58)、組織のポリシー・組織の外への共有の禁止 (44 の `E44b`・45 の `E45a`)、別の組織の利用者 (46 の `F46d`)、`users/数字` と Directory API の `id` の照合 (48。会社の組織では確かめられなかった)、
     `requestId` が効く期間 (49。53 分後までは見た)、`LOADING` (62。出なかった)、スマートフォンで自分の通知を止めたとき (53)
-  - **REQ-01 の外**: メンションの通知の残り (担当者のほかの利用者への通知。届くこととリンクで画面が開くこと・手順書 (`Docs/Example.md`) のとおりの手順は、2026-12-22 に実物で通した。`Docs/TestEnvironment.md` の 6 章「メンションの通知の通し」「手順書のとおりの通し」)・NuGet パッケージとして別のホストに入れたときの動き (2 の手順)
+  - **REQ-01 の外**: メンションの通知の残り (担当者のほかの利用者への通知。届くこととリンクで画面が開くこと・手順書 (`Docs/Example.md`) のとおりの手順は、2026-12-22 に実物で通した。`Docs/TestEnvironment.md` の 6 章「メンションの通知の通し」「手順書のとおりの通し」) (NuGet パッケージとして別のホストに入れたときの動きは、2026-12-22 に確かめた。2 の手順の 3)
   - **レビューで見つけたコードの気になる所は、2026-12-21 に直した**: 展開できない gzip の応答を通信の失敗として扱う (`GoogleClient.IsTransport` に `InvalidDataException` を足した。直す前は素の例外が出ることを、テストで再現した)・
     Chat のテストの抜け (409 の経路・`findDirectMessage` の 400・400 の後の確かめが 404・`SpaceNotFound`。コードは直さずに通った)・古いコメント・エラーとトークンの口の実測 (順 11) の形を `MockShapeTest` に足した。`.Test` は 173 件成功 (SeleniumTest の 13 件と DesignerTest の 5 件も、同じ日に流して全部成功。Live の 6 件は、2 回目の実測のときに流して成功。2 回目の実測でモックを直した後の `.Test` は 174 件)。
     **直していない所**: 見出しのセルが数式の列は列の全体が読み取り専用 (わざと緩めていない。`Docs/GoogleSheets.md` の「制限」)・モックと実物の違い (トークンの口の期限と `iat`・`findDirectMessage` の 400 / 403・`error.details`。`Docs/GoogleWorkspaceMock.md` の「実物との違い」)
@@ -66,7 +66,19 @@
 
 1. README の冒頭の注意書き (実物で確かめた範囲) を、1 で確かめた状態に合わせて直す
 2. Server・Designer・Extras の csproj の版 (0.1.0)・`PackageReleaseNotes` (英語・機能名 1 行) を確かめる。参照している本体の版が公開済みの最新でよいかを確かめる (いまの参照は 1.4.1。2026-12-22 に 1.3.76 から上げた。Extras は Extras.Server 0.42.0)
-3. パッケージを作り (`dotnet pack`)、Example とは別のホストに、プロジェクト参照でなくパッケージとして入れて確かめる: ビルドできること・デザイナの初期化 (`SpecDocs` の登録・メニュー)・モックにつないだ読み書き。
+3. パッケージを作り、Example とは別のホストに、プロジェクト参照でなくパッケージとして入れて確かめる (**2026-12-22 に確かめた: 3 つのパッケージ (0.1.0) を作り、Example の写しをパッケージ参照に替えたホストで、SeleniumTest 17 件・DesignerTest 5 件が通り、`ai-refresh` が `_specs/GoogleSheets.md` を書き出した。相手はモック。公開の前に csproj やコードを変えたら、同じ手順でやり直す**):
+   1. パッケージを、リポジトリの外のフォルダに作る。Server と Extras は `dotnet pack <プロジェクト> -c Release -o <フォルダ>`。Designer は WPF なので、VS の MSBuild で Release をビルドする (`-restore -p:Configuration=Release -p:PackageOutputPath=<フォルダ>`。`-t:Pack` だけでは NU5026 で失敗する)
+   2. パッケージの中身を見る: `lib/` の DLL・README・LICENSE と、依存 (Server → 本体 1.4.1。Designer → Server 0.1.0・本体 1.4.1・本体の Designer 1.4.1。Extras → Server 0.1.0・Extras.Server 0.42.0)
+   3. `Source/Example` をリポジトリの外に写し (`bin`・`obj`・`.ide`・`designer.settings.Development.json` は除く)、`LowCodeApp.Server`・`LowCodeApp.Designer`・`Tools/UpdateMetadata` の csproj の、コネクターへのプロジェクト参照をパッケージ参照 (0.1.0) に替える
+   4. 写しに `nuget.config` を置く: パッケージの入るフォルダ (`globalPackagesFolder`) を写しの隣にし、利用者のキャッシュ (`%USERPROFILE%\.nuget\packages`) は `fallbackPackageFolders` に、1 のフォルダを `packageSources` に書く
+      (**利用者のキャッシュに、公開前の 0.1.0 を入れない**。入ると、公開した後も、その PC では手元で作った方が使われる)
+   5. 写しをビルドする (`LowCodeApp.Server` は dotnet、`LowCodeApp.Designer` は VS の MSBuild)
+   6. 環境変数 `GoogleWorkspaceTest__ExampleDirectory` に写しのフォルダを入れて、SeleniumTest と DesignerTest を流す (テストは、そのフォルダのホストを起動する。無いフォルダを入れると、すぐ失敗する)
+   7. 写しのデザイナで `LowCodeApp.Designer.exe ai-refresh <デザインの写し> --out-dir <フォルダ> --out <結果>` を流し、`_specs/GoogleSheets.md` が書き出されることを見る (リポジトリの `SpecDocs/GoogleSheets.md` と同じ内容)
+   8. 写しとパッケージのフォルダを消す
+
+   見ていないこと: パッケージを参照するホストを実物の Google につなぐこと (Google の側の動きは、パッケージにしても変わらない)・NuGet のサーバーから取ったパッケージ (手元のフォルダから入れた)。
+   気づいたこと: パッケージに XML のドキュメント (IntelliSense に出る説明) は入っていない (csproj に `GenerateDocumentationFile` が無い。M365 のコネクターも同じ)
    相手はモックで足りる (Google の側の動きは、パッケージにしても変わらない)。実物に 1 回つなぐなら、Sheets の Live テストで足り、要るのはサービス アカウントの有効化と鍵の作り直しだけ (管理者の権限は要らない見込み。Chat の Live テストまで流し直す必要は薄い)
 4. 公開はユーザーがする
 

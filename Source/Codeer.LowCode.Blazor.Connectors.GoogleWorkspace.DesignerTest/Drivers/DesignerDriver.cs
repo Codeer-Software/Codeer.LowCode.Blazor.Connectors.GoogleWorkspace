@@ -37,7 +37,11 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.DesignerTest.Drivers
             MainWindow = mainWindow;
         }
 
-        /// <summary>デザイナの exe (このテストと同じ構成でビルドしたもの)。</summary>
+        /// <summary>
+        /// デザイナの exe (このテストと同じ構成でビルドしたもの)。
+        /// 環境変数 GoogleWorkspaceTest__ExampleDirectory があれば、そのフォルダのホストのデザイナを使う
+        /// (Example の写しを、プロジェクト参照でなく NuGet パッケージの参照に替えてビルドしたもの。公開の前の確かめ用。Docs/TODO.md の 2)。
+        /// </summary>
         public static string ExePath
         {
             get
@@ -46,7 +50,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.DesignerTest.Drivers
                 var tfmDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
                 var configuration = Path.GetFileName(Path.GetDirectoryName(tfmDir))!;
                 var source = Path.GetFullPath(Path.Combine(tfmDir, "..", "..", "..", ".."));
-                return Path.Combine(source, "Example", "LowCodeApp.Designer", "bin", configuration, "net8.0-windows", "LowCodeApp.Designer.exe");
+                var example = System.Environment.GetEnvironmentVariable("GoogleWorkspaceTest__ExampleDirectory") is { Length: > 0 } directory ? directory : Path.Combine(source, "Example");
+                return Path.Combine(example, "LowCodeApp.Designer", "bin", configuration, "net8.0-windows", "LowCodeApp.Designer.exe");
             }
         }
 

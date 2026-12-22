@@ -92,7 +92,9 @@ dotnet build-server shutdown
   Example のサーバー (`LowCodeApp.Server` のビルド出力) を別プロセスで起動し、DB と App.zip は一時フォルダに作る。モックは同じテストのプロセスの中 (Kestrel)
   - ログインしてから最初の画面が 10 秒以内に出なければ、テストを 1 つも走らせずに全体を失敗にする (`WebDriverManager.WaitClientStarted`。ふつうは 2 秒ほど。2026-12-22 に足した)。
     「The client (Blazor WebAssembly) did not start within 10 seconds after login.」と出たら、Example のクライアント (Blazor WebAssembly) のビルド出力の食い違い (`_framework` のファイルが 404)。`dotnet build Example/LowCodeApp.Server -m:1 --no-incremental` で作り直してから流す
-    (足す前は、ほとんどのテストが 30 秒ずつ時間切れになり、全体で 9 分近くかかった。壊れた状態は、起動のスクリプトの参照先を無いファイルに変えて作り、15 秒で止まることを見た。実際の食い違いは再現していない)
+    (足す前は、ほとんどのテストが 30 秒ずつ時間切れになり、全体で 9 分近くかかった。足した日に、本物の食い違いが 1 回起きて、3 秒で止まった:
+    テストのプロジェクトのビルドが Example を差分ビルドした後で、ブラウザーのコンソールに `_framework/LowCodeApp.Client.<ハッシュ>.pdb` の 404 が出て、画面がエラーの表示になった。案内のとおりに作り直すと通った)
+  - 環境変数 `GoogleWorkspaceTest__ExampleDirectory` があれば、SeleniumTest と DesignerTest は、そのフォルダのホスト (Example の写しを NuGet パッケージの参照に替えてビルドしたもの) を起動する。公開の前の確かめ用 (`Docs/TODO.md` の 2)。ふだんは入れない
 - DesignerTest (5 件・30 秒ほど): VS の MSBuild で `Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.DesignerTest` をビルド (Example のデザイナも一緒にビルドされる) → `dotnet test ... --no-build`。デザイナが画面に出る。
   1 回の起動に上限 (120 秒) があり、超えたら起動したプロセスだけを止める
 - モックは TestServer で立てる (ポートを開かない)。`ConnectionTest` の gzip のテストだけは、既定の送信 (SocketsHttpHandler) を確かめるために、ループバック (`127.0.0.1` の空いたポート) にサーバーを立てる。接続が切れたときの例外は `AbortAsHttpRequestExceptionHandler` で実物と同じ `HttpRequestException` にしている
@@ -382,6 +384,9 @@ Live テストは、検証用のスクリプトの `Set-GoogleTestEnvironment` �
     DM の無い人・宛先が空の人と一緒にメンションしても、保存は成功して DM のある人には届き、DM の無い人の理由がサーバーのログに出る。接続文字列に連絡のタブが無く Chat の設定も無いアプリでも、案件と依頼の画面は動く
   - Example のデザイン (連絡・候補用のユーザー・ユーザーの管理) を、デザイナの `designcheck` (モックと一時の SQLite) に掛けて指摘 0 件 (手で 1 回流した。DesignerTest には入れていない)
 - 本体を 1.4.1 に上げた後 (2026-12-22): `.Test` 218 件・SeleniumTest 17 件・DesignerTest 5 件が通る (相手はモック。Live の 6 件も、同じ日に 1.4.1 で実物に流して成功)
+- NuGet パッケージとして別のホストに入れたときの動き (2026-12-22。手順は `Docs/TODO.md` の 2 の 3): 3 つのパッケージ (0.1.0) を Release で作り、中身 (DLL・README・LICENSE) と依存の版が想定どおりなことを見た。
+  Example の写しを、プロジェクト参照でなくパッケージ参照に替えたホスト (リポジトリの外。パッケージは手元のフォルダから) がビルドでき、そのホストを相手に SeleniumTest 17 件・DesignerTest 5 件が通った (環境変数 `GoogleWorkspaceTest__ExampleDirectory` でホストを差し替える。無いフォルダを指すとすぐ失敗することで、差し替えが効いていることを見た)。
+  そのホストのデザイナの `ai-refresh` が、`_specs/GoogleSheets.md` をリポジトリのファイルと同じ内容で書き出した (`SpecDocs` の埋め込みと登録)。利用者の NuGet のキャッシュには、公開前のパッケージを入れていない
 
 ### 未確認 (実物の Google で見ていない。`Docs/TODO.md` の 1・項目ごとの一覧は `Docs/Details/Req01Status.md`)
 
@@ -398,7 +403,7 @@ Live テストは、検証用のスクリプトの `Set-GoogleTestEnvironment` �
 - メンションの通知の残り: 担当者のほかの実在の利用者への通知・スマートフォンの Chat アプリでの見え方とリンク・429
 - Example の残り: 保存の途中で画面から行を動かしたときの動き
 - 会社の組織の設定と違う組織 (組織の外との共有を止めている・鍵の作成を止めている) での動き
-- NuGet パッケージとして別のホストに入れたときの動き (Example はプロジェクト参照。相手はモックで足りる。管理者の権限は要らない見込み)
+- NuGet パッケージの残り: パッケージを参照するホストを実物の Google につなぐこと・NuGet のサーバーから取ったパッケージ (手元のフォルダから入れて確かめた。下の「モックと偽物の HTTP で確かめたこと」)
 - 実測の根拠が弱い所 (1 回目の生の記録は消してある・コピーのブックの項目は画面でなく API で用意したタブ・同時の追加は 2 つずつ 10 回) と、モックと実物の違いの残りは `Docs/Details/Req01Status.md`。
 - **実測で分かったが、コードを直すかを決めていない所** (`Docs/Details/Req01Status.md` の「2 回目の実測で出た、決めていないこと」): 列を保護したタブへの追加を `OVERWRITE` で送るか・
   Sheets API が無効のときの文言 (プロジェクトの番号が入る)・decimal に入らない大きさの数値の文言 (数値なのに「数値でない」と言う。小さすぎる値は 0 になる)・見出しのセルが数式の列を列ごと読み取り専用にする動き (わざと変えていない。2 回目の実測で、`ARRAYFORMULA` のほかの 8 つの形でも流し込み先に入力が無いことを見た)

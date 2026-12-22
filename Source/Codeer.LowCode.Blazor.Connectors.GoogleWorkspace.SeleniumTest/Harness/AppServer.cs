@@ -46,7 +46,9 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest.Harness
         public static async Task<AppServer> StartAsync(string googleSheetsConnectionString, Func<string, Task>? editDesign = null, IReadOnlyDictionary<string, string>? settings = null)
         {
             var source = FindSourceDirectory();
-            var example = Path.Combine(source, "Example");
+            //環境変数 GoogleWorkspaceTest__ExampleDirectory があれば、そのフォルダのホストを使う
+            //(Example の写しを、プロジェクト参照でなく NuGet パッケージの参照に替えてビルドしたもの。公開の前の確かめ用。Docs/TODO.md の 2)
+            var example = Environment.GetEnvironmentVariable("GoogleWorkspaceTest__ExampleDirectory") is { Length: > 0 } directory ? directory : Path.Combine(source, "Example");
             var serverDll = Path.Combine(example, "LowCodeApp.Server", "bin", Configuration, "net10.0", "LowCodeApp.Server.dll");
             if (!File.Exists(serverDll)) throw new FileNotFoundException("Build Example/LowCodeApp.Server first.", serverDll);
 
