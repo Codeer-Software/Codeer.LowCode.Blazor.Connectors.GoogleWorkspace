@@ -119,6 +119,8 @@ public class MentionTest
             //連絡の画面だけが、表が無いことを伝える
             var message = driver.WaitErrorMessage(() => driver.Url = server.BaseUrl + "/Main/Note");
             message.Contains("table 'Notes' is not in Sheets of the connection string").IsTrue();
+            //読み出しの失敗は、要求の Id (本番の設定で画面に出る Id) と例外の文言を結ぶ行がサーバーのログに出る
+            driver.WaitUntil(() => System.Text.RegularExpressions.Regex.IsMatch(server.Log, @"Request failed\. TraceIdentifier=\S+ \S+: .*table 'Notes' is not in Sheets"));
         }
         finally
         {

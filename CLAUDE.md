@@ -202,7 +202,7 @@ dotnet build-server shutdown
 - M365 の Example の写しを Google 用に直したもの (Starter の Cookie 認証のホスト・.NET 10 + デザイナ (.NET 8) + デザイン)。動かし方は `Docs/Example.md`
 - データソース名は `GoogleSheets`。接続文字列は appsettings に書かず、環境変数 `ConnectionStrings__GoogleSheets` で渡す (`Data/start-example.ps1`。`-Mock` でモック用の使い捨ての鍵を作る)
 - 結線: サーバー `LowCodeApp.Server/Infrastructure/DataService.cs` (`GoogleSheetsMetadataFile.FromDeployedDesign`)、デザイナ `App.xaml.cs`・`DbAccessorFactory.cs`
-- 保存の失敗の文言は `Infrastructure/ExceptionHandlerUtils.cs` (Google が断った `InvalidRequest`・書き込む権限が無い `Forbidden`・キーの重なりと行のずれ `Conflict`・結果不明 `WriteResultUnknown` を文言の先頭に付ける)
+- 保存と読み出しの失敗の文言は `Infrastructure/ExceptionHandlerUtils.cs` (読み出しの失敗は、画面の Id と例外の文言を結ぶ行をログに出す。保存の失敗は、Google が断った `InvalidRequest`・書き込む権限が無い `Forbidden`・キーの重なりと行のずれ `Conflict`・結果不明 `WriteResultUnknown` を文言の先頭に付ける)
 - `Design/ServerFiles/googlesheets.GoogleSheets.metadata.json` はモックの初期データから作ったもの (タブの ID 101・102・103。表は名前の順)。SeleniumTest の `ExampleMetadataTest` がモックから取り直したものと同じことを確かめる。デザインを変えたら取り直す
 - デザイン: 案件 `Project` (Id = ProjectId を手入力・依頼の一覧)・依頼 `Request` (Id = OperationId・案件へのリンク)・案件ごとの依頼の金額 `RequestSummary` (クロス集計)・ユーザー・連絡 `Note` (Id = NoteId・案件へのリンク・本文は Extras の RichTextField)・メンションの候補用のユーザー `Member` (ユーザーの表を見る・書き込めない)
 - メンションの通知 (2026-12-22): 連絡の本文でメンションして保存すると、Extras の `MentionApi` → `LowCodeApp.Server/Extras/MentionNotifierTable.cs` (名前 `GoogleChat`) → `GoogleChatMentionNotifier` → Chat の DM。
@@ -370,6 +370,11 @@ Live テストは、検証用のスクリプトの `Set-GoogleTestEnvironment` �
 - モックの応答の形が実測と同じこと (`MockShapeTest`。トークンの応答・別の鍵の署名・存在しないブック・範囲の誤りと無いタブ・壊れたトークン・読むだけのトークンでの書き込みと目印の読み出しも)
 - Designer: Example のデザイナで、メタ情報が無いときの案内・あるときは案内なし・接続文字列の誤り (開ける・案内・更新のエラー)・メニューの更新がモック相手に成功すること (DesignerTest)
 - Example: モックにつないで、一覧 (先頭ゼロ・0 円・日本語)・検索・並び・詳細・追加 / 更新 / 削除がモックに反映されること・AllowWrite=false・5xx の文言・キーの重なりの文言・行のずれの文言・保護された列の文言 (SeleniumTest)。起動のスクリプト (`-Mock`) で一覧と集計を画面で
+- Example の本番の設定 (`Production`) での文言 (2026-12-22。発行した出力をモックにつないで、画面で 1 回見た。SeleniumTest には入れていない: テストはビルド出力を起動し、ビルド出力は本番の環境では画面のファイルを返さない):
+  読み出しの失敗は「サーバーでエラーが発生しました。(Id: …)」だけ・書き込みの 503 は結果不明の文言 + Id・403 / 400 / キーの重なりは、それぞれの文言 +「サーバーでエラーが発生しました。(Id: …)」。Google の文言は画面に出ず、ログに出る。
+  画面の Id でログの行を引ける: 保存の失敗は「Submit failed. TraceIdentifier=…」、読み出しの失敗は「Request failed. TraceIdentifier=… 例外の型: 文言」の行。
+  読み出しの失敗の行は、この確かめで無いと分かって足した (`ExceptionHandlerUtils.UseExceptionHandlerSendToFront`。足す前は、ASP.NET Core の例外の行だけで、既定のログの設定では Id が付かなかった)。足した後に、本番の設定で画面の Id とログの行が合うことを見た。SeleniumTest (`MentionTest` の 3 つ目) が、その行が出ることを開発の設定で確かめる。
+  **Starter のホストの写しなので、ほかのコネクターの Example には同じ直しは入っていない**
 - メンションの通知 (2026-12-22。本体 1.4.1・Extras.Server 0.42.0。実物の Chat で通した分は、上の「実物の Google で確かめたこと」):
   - 届け方 (`GoogleChatMentionNotifierTest`): DM への投稿の形 (題とリンク・Chat 構文・投稿の ID)・呼ぶたびに別の投稿・既定の題・送った人の名前が空・題に入る値が記法にならないこと・リンクのエンコード・ホストが作る題とリンク・作る処理の失敗・DM の無い人 / 宛先がリソース名でない / 許可していないオリジン (送らずに Failed)・メンション以外の種類・応答が届かなくても投稿があれば Sent・結果の写し方・設定の誤り
   - Example の画面からの通し (SeleniumTest の `MentionTest`): ユーザーの管理の画面で「Chat の利用者」を入れた人を作る → 連絡の本文で `@` を打って選ぶ → 保存 → モックの Chat の DM に、題とリンク (appsettings の既定のまま) の投稿が 1 つ入る・本文の HTML がタブのセルに文字のまま入る。
@@ -390,7 +395,7 @@ Live テストは、検証用のスクリプトの `Set-GoogleTestEnvironment` �
 - `HttpRequestError` による「つながる前の失敗」の分類 (共有を外したブックは外した直後から 403、完全に削除したブックは 404 になることは、2 回目の片付けで見た)
 - 書く列が 1 つも無い更新の応答 (コネクターは送らない)
 - メンションの通知の残り: 担当者のほかの実在の利用者への通知・スマートフォンの Chat アプリでの見え方とリンク・429
-- Example の残り: 本番の設定での文言、保存の途中で画面から行を動かしたときの動き
+- Example の残り: 保存の途中で画面から行を動かしたときの動き
 - 会社の組織の設定と違う組織 (組織の外との共有を止めている・鍵の作成を止めている) での動き
 - NuGet パッケージとして別のホストに入れたときの動き (Example はプロジェクト参照。相手はモックで足りる。管理者の権限は要らない見込み)
 - 実測の根拠が弱い所 (1 回目の生の記録は消してある・コピーのブックの項目は画面でなく API で用意したタブ・同時の追加は 2 つずつ 10 回) と、モックと実物の違いの残りは `Docs/Details/Req01Status.md`。
