@@ -48,7 +48,8 @@ Elaphos (Codeer.LowCode.Blazor) を Google Workspace につなぐコネクター
 | 文書 | 内容 |
 |---|---|
 | [Details/WorkLog.md](Details/WorkLog.md) | 2026-12-22 までの作業の経過 (いつ・何を確かめ・何を直したか) |
-| [TestEnvironment.md](TestEnvironment.md) の 6 章 | 実物に送った要求と応答の細部 (日付順) |
+| [Details/TestResults.md](Details/TestResults.md) | 実物に送った要求と応答の細部 (行った順) |
+| [Details/EnvironmentLog.md](Details/EnvironmentLog.md) | 検証の環境を作った・片付けた記録 |
 | `01`〜`03` ([01-GoogleWorkspace-API.md](01-GoogleWorkspace-API.md) など) | 作り始める前の、外部の調査者の資料。提案であって決定ではありません (食い違う所は CLAUDE.md が正) |
 | [04-GoogleWorkspace-ResearchRequest.md](04-GoogleWorkspace-ResearchRequest.md)・[05-GoogleWorkspace-REQ-01.md](05-GoogleWorkspace-REQ-01.md)・[GoogleWorkspace-REQ-01.http](GoogleWorkspace-REQ-01.http) | Google の挙動の調査の依頼 (REQ-01。73 項目)・公開資料だけの回答・実測で送る要求の検証キット。依頼書とキットは書き換えません。食い違う所は実測が正です |
 | `REQ-01-*.md` | 検証キットを作ってもらったときの依頼とやり取り |
@@ -85,11 +86,12 @@ Designer は WPF なので VS の MSBuild でビルドします (CLAUDE.md の�
 |---|---|
 | 作り (ファイルの役割・要求の組み立て・値の変換・公開の型) | CLAUDE.md の「設計」・「リポジトリ構成」 |
 | 実物の Google の答え方 | VerifiedBehavior.md の当てはまる章を、今の結果に書き直す (TODO.md の 1 にあった項目なら、そこから消す)。モックとの違いは GoogleWorkspaceMock.md |
-| 送った要求と応答の細部 | TestEnvironment.md の 6 章 (REQ-01 の項目なら、Details/Req01Status.md の行も) |
+| 送った要求と応答の細部 | Details/TestResults.md の末尾 (REQ-01 の項目なら、Details/Req01Status.md の行も) |
 | 利用者に見える動き・制限・設定の項目 | GoogleSheets.md・GoogleChat.md・README.md。デザインのしかたに関わることは `SpecDocs/GoogleSheets.md` にも |
 | テストの件数・ビルドの手順 | CLAUDE.md の「ビルド・テスト」と、この文書の「いまの状態」 |
 | 残したこと・決めて見送ったこと | TODO.md |
 | 人が手でやった手順 (プロジェクト・鍵・Chat アプリの画面の操作など) | TestEnvironment.md |
+| 検証の環境を変えた・片付けた | TestEnvironment.md の 8 章「いまの環境」を直し、いつ何をしたかは Details/EnvironmentLog.md の末尾 |
 | 残す価値のある経過 (決めた理由・うまくいかなかった道) | Details/WorkLog.md の末尾 |
 
 **CLAUDE.md・TODO.md・この文書には、今の状態だけを書きます。** 日付つきの経過を書き足すと、決まりが埋もれて読めなくなります。

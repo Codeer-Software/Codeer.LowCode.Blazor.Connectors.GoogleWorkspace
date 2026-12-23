@@ -8,7 +8,7 @@ using System.Text.Json.Nodes;
 namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
 {
     /// <summary>
-    /// モックの応答の形が、実物の Google で見た形 (2026-12-17・18 の実測。Docs/TestEnvironment.md の 6 章「実測の結果」) と同じこと。
+    /// モックの応答の形が、実物の Google で見た形 (2026-12-17・18 の実測。Docs/Details/TestResults.md) と同じこと。
     /// コネクターを通さずに、モックに要求を直接渡して応答の JSON を見る (モックが実物から離れたら、ここで気づく)。
     /// ID・値は作り物。実測した範囲だけを確かめる。エラーとトークンの口は、モックが実物と同じ所だけを入れてある
     /// (違うと分かっている所は Docs/GoogleWorkspaceMock.md の「実物との違い」。5xx は実物で見ていないので入れない)。
@@ -544,7 +544,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(chat["text"]!.GetValue<string>(), Is.EqualTo("題 *a* [b](https://example.com/c)\nhttps://example.com/a"));
         }
 
-        // ---------------------------------------------------------------- エラーとトークンの口 (2026-12-18 の実測。Docs/TestEnvironment.md の 6 章の順 11)
+        // ---------------------------------------------------------------- エラーとトークンの口 (2026-12-18 の実測。Docs/Details/TestResults.md の順 11)
 
         const string ShapeAccount = "shape@mock-project.iam.gserviceaccount.com";
 

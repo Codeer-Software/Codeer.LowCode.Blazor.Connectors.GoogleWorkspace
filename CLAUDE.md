@@ -22,7 +22,7 @@ NuGet パッケージ `Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server` 
 - **作りの手本**: `Codeer.LowCode.Blazor.Connectors.M365` (同じ構成。`QueryPlanner.cs`・`QueryPlans.cs`・`QueryExecutor.cs` は M365 版の写しを、行を読む所 (`ReadSession`) だけ直したもの。共通化は先送り)
 - **現在地と文書の地図**: `Docs/Handover.md` (初めて取り組む人が最初に読む文書。どこに何を書くかの表もここ)。残っていること・決めて見送ったことは `Docs/TODO.md`
 - **実物の Google の答え方**: `Docs/VerifiedBehavior.md` (検証用の環境で確かめた結果を章別に。下の設計の前提。Google への要求を足す・変える前に読む。応答の値や文言の細部はここが正)
-- **実物の検証環境**: `Docs/TestEnvironment.md` (環境の作り方・接続情報の置き方・実測の順と日付順の記録・片付け)
+- **実物の検証環境**: `Docs/TestEnvironment.md` (環境の作り方・接続情報の置き方・実測の順・いまの環境と片付け)。送った要求と応答の細部は `Docs/Details/TestResults.md`
 - **作業の記録**: `Docs/Details/WorkLog.md` (いつ・何を確かめ・なぜ直したかの経過。今の状態を知るための文書ではない)
 - **調査資料**: `Docs/01-GoogleWorkspace-API.md` (API 調査)・`02-GoogleWorkspace-Design.md` (仕様案)・`03-GoogleWorkspace-Test.md` (実環境の準備と受入試験)。
   外部の調査者の提案で、このリポの決定ではない (食い違うところは「決めてあること」が優先)。資料が触れている `contract/`・`examples/`・`testing/` はこのリポに無い
@@ -82,7 +82,7 @@ dotnet build-server shutdown
   - `ConnectionTest`: 偽物の HTTP (`FakeHandler`) で、JWT の形と署名・トークンの持ち回り・401 / 429 (1 分ごとの割り当ての形は、長めの間隔と案内の文言) / 5xx・書き込みを送り直さないこと・リダイレクト。既定の送信が応答を gzip で求めて展開すること・展開できない gzip の応答を通信の失敗として扱うこと (ループバックのサーバー)
   - `DefinitionTest`: 型の推定・見出しの誤り (見出しのセルがエラーのときは、そのセルを示す。見出しの最後のセルがエラーのときも)・メタ情報のファイル (書き出し・KeepType・読めないファイル)
   - `ReadTest` / `WriteTest`: モック + 本物のコネクター + 本体の `ModuleDataIO` (`MockHarness`)。データはモックの `mock-data.json` (テストごとに作り直す)
-  - `MockShapeTest`: モックの応答の形が、実物で見た形 (`Docs/TestEnvironment.md` の 6 章) と同じこと。コネクターを通さずにモックへ要求を渡して JSON を見る。実測した範囲だけ (エラーとトークンの口は、モックが実物と同じ所だけ)
+  - `MockShapeTest`: モックの応答の形が、実物で見た形 (`Docs/Details/TestResults.md`) と同じこと。コネクターを通さずにモックへ要求を渡して JSON を見る。実測した範囲だけ (エラーとトークンの口は、モックが実物と同じ所だけ)
   - `GoogleChatNotifierTest`: モックの Chat API
   - `GoogleChatMembersTest`: 利用者の一覧 (`GoogleChatMembers`)。モックの Chat API と、モックが返さない形 (アプリのメンバー・形の合わない名前・終わらない続き) を返す偽物の HTTP
   - `GoogleChatMentionNotifierTest`: メンションの届け方 (`.Extras`)。モックの Chat API と、結果の写し方だけを見る偽物の `IGoogleChatNotifier`
@@ -258,7 +258,7 @@ dotnet build-server shutdown
 - 公開リポジトリ。実物のスプレッドシートの ID・鍵・サービスアカウントのメール・利用者の ID・ホスト名・人名を、コード・テスト・文書・ログ出力に書かない (例は作り物。テストの鍵はテストの中で作る)
 - 実物で確かめていないことを「確認済み」と書かない
 - **このファイル・`Docs/Handover.md`・`Docs/TODO.md` には、今の状態だけを書く** (いつ流した・いつ直した・直す前はどうだった、の経過を書き足さない)。どこに何を書くかは `Docs/Handover.md` の「機能を足す・直すときの進め方」の表
-- 実物で分かったことは、`Docs/VerifiedBehavior.md` の当てはまる章を今の結果に書き直す (送った要求と応答の細部は `Docs/TestEnvironment.md` の 6 章)。`Docs/TODO.md` の 1 にあった項目なら、そこから消す
+- 実物で分かったことは、`Docs/VerifiedBehavior.md` の当てはまる章を今の結果に書き直す (送った要求と応答の細部は `Docs/Details/TestResults.md` の末尾に足す)。`Docs/TODO.md` の 1 にあった項目なら、そこから消す
 - 前提と違う所が見つかったら、**コード (`.Server`)・モック (`GoogleWorkspace.Mock`)・文書 (`Docs/GoogleSheets.md` か `GoogleChat.md`・`GoogleWorkspaceMock.md`・`VerifiedBehavior.md`・このファイルの設計) の 3 か所で** 直す
   (モックだけ・コードだけを直すと、テストが実物と違う前提のまま通り続ける)。モックを実物に合わせたら、その形を `.Test` の `MockShapeTest` に足す
 - 検証用の鍵 (`$HOME\.clb-google-test\keys\`) は平文のファイル。開かない・表示しない。検証の環境はリリースまで片付けない (`Docs/TestEnvironment.md` の 8 章)
@@ -274,8 +274,9 @@ dotnet build-server shutdown
 | 内容 | 文書 |
 |---|---|
 | 実物の Google で確かめたこと (章別) | `Docs/VerifiedBehavior.md` |
-| 送った要求と応答の細部 (日付順)・検証の環境の今の状態 | `Docs/TestEnvironment.md` の 6 章・8 章 |
+| 送った要求と応答の細部 (行った順) | `Docs/Details/TestResults.md` |
+| 検証の環境の今の状態 | `Docs/TestEnvironment.md` の 8 章 |
 | REQ-01 の項目ごとの扱い・根拠が弱い所 | `Docs/Details/Req01Status.md` |
 | 未確認・直すかを決めていない所・未実装・決めて見送ったこと | `Docs/TODO.md` |
 | モックと偽物の HTTP で確かめていること | 上の「ビルド・テスト」 |
-| これまでの作業の経過 | `Docs/Details/WorkLog.md` |
+| これまでの作業の経過・環境を作った / 片付けた記録 | `Docs/Details/WorkLog.md`・`Docs/Details/EnvironmentLog.md` |

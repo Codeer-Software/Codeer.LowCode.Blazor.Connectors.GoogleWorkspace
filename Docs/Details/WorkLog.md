@@ -9,11 +9,12 @@
 | 設計と決まり | [CLAUDE.md](../../CLAUDE.md) |
 | 実物の Google がどう答えるか (章別) | [VerifiedBehavior.md](../VerifiedBehavior.md) |
 | 残っていること・決めて見送ったこと | [TODO.md](../TODO.md) |
-| 送った要求と応答の細部 (日付順) | [TestEnvironment.md](../TestEnvironment.md) の 6 章 |
+| 送った要求と応答の細部 (日付順) | [TestResults.md](TestResults.md) |
 | REQ-01 の項目ごとの扱い | [Req01Status.md](Req01Status.md) |
 
 1〜4 は、2026-12-23 に、それまで CLAUDE.md と TODO.md に書き足していたものを、そのまま移したものです。
 文中の「上の」「下の」「この文書」「手順の 4」は移す前の文書の中を指し、テストの件数・「直していない」「まだ見ていない」も、書いた時点のものです (後の項目で変わっているものがあります)。
+文中の「`Docs/TestEnvironment.md` の 6 章「…」」は、いまの [TestResults.md](TestResults.md) の同じ名前の節、「8 章」の片付けの記録は [EnvironmentLog.md](EnvironmentLog.md) です。
 この後の作業の経過は、結論を上の表の文書に書いたうえで、残す価値のあるもの (決めた理由・うまくいかなかった道) だけを、日付の見出しを付けて末尾に書き足します。
 
 ## 1. 実物の Google で確かめたこと (CLAUDE.md にあった記録)

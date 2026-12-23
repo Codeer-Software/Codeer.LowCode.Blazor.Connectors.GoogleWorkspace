@@ -12,7 +12,7 @@ namespace GoogleWorkspace.Mock
 
     /// <summary>
     /// Google Workspace (OAuth 2.0 のトークン・Sheets API v4・Chat API v1) の偽物の状態と処理。応答の形は公開資料から作り、
-    /// Sheets API のうち実物で見たもの (2026-12-17・18。Docs/TestEnvironment.md の 6 章「実測の結果」) は、実物の形に合わせてある。
+    /// Sheets API のうち実物で見たもの (2026-12-17・18。Docs/Details/TestResults.md) は、実物の形に合わせてある。
     /// Chat API は、投稿・DM の検索・書式の種類を 2026-12-18 の実測に合わせた。エラーの応答 (400 / 401 / 403 / 404) とトークンの口は、実物の応答を見た (2026-12-18) が、モックはそれに合わせて直していない
     /// (同じ所は MockShapeTest が見張る。違う所と、実物で見ていない 5xx・Chat の 429 は Docs/GoogleWorkspaceMock.md の「実物との違い」)。
     /// データはこのプロセスの中だけにあり、<see cref="Reset"/> で初期データに戻る。スレッド安全 (全部の処理を 1 つのロックで行う)。
