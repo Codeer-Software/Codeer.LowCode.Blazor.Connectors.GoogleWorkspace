@@ -224,6 +224,11 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             return value.TryGetProperty("numberValue", out _) || value.TryGetProperty("boolValue", out _) || value.TryGetProperty("errorValue", out _);
         }
 
+        /// <summary>グリッドのセルが FALSE (オフのチェックボックス) か。</summary>
+        internal static bool IsFalse(JsonElement cell)
+            => cell.ValueKind == JsonValueKind.Object && cell.TryGetProperty("effectiveValue", out var value) && value.ValueKind == JsonValueKind.Object &&
+                value.TryGetProperty("boolValue", out var b) && b.ValueKind == JsonValueKind.False;
+
         /// <summary>
         /// 値 (JSON の数値・文字・真偽。values API の UNFORMATTED_VALUE・SERIAL_NUMBER と、グリッドの effectiveValue の中身) → 列の型の .NET の値。値が無い・"" は null。
         /// 文字 = 文字のまま (数値は数値の文字・真偽は true / false) / 数値 = JSON の数値 / 日付 = 整数のシリアル値 / 日時 = シリアル値 / 真偽 = JSON の真偽。

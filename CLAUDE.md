@@ -77,7 +77,7 @@ dotnet build-server shutdown
   (`"C:/Program Files/Microsoft Visual Studio/<版>/<エディション>/MSBuild/Current/Bin/MSBuild.exe" <csproj> -restore -m:1 -v:m -p:UseSharedCompilation=false -nodeReuse:false`)
 - dotnet CLI は `MSBUILDDISABLENODEREUSE=1` と `-m:1`。終わったら `dotnet build-server shutdown`
 - ソース (`.cs`・`.csproj`・`.md`・`.json`) は CRLF・UTF-8
-- `.Test` は 259 件・3 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
+- `.Test` は 267 件・3 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
   - `SettingsTest`: 接続文字列の読み取りと誤り・鍵が文言に出ないこと
   - `ConnectionTest`: 偽物の HTTP (`FakeHandler`) で、JWT の形と署名・トークンの持ち回り・401 / 429 (1 分ごとの割り当ての形は、長めの間隔と案内の文言) / 5xx・書き込みを送り直さないこと・リダイレクト。既定の送信が応答を gzip で求めて展開すること・展開できない gzip の応答を通信の失敗として扱うこと (ループバックのサーバー)
   - `DefinitionTest`: 型の推定・見出しの誤り (見出しのセルがエラーのときは、そのセルを示す。見出しの最後のセルがエラーのときも)・メタ情報のファイル (書き出し・KeepType・読めないファイル)
@@ -124,6 +124,9 @@ dotnet build-server shutdown
 - `spreadsheets.get` (タイトルと行数) → グリッド (`spreadsheets.get?ranges='タイトル'!見出しの行:行数&fields=sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(effectiveValue))))`)。
   応答の sheetId・startRow (見出しの行 - 1)・startColumn (0) を確かめる (`GridRows`)
 - 見出しがメタ情報と違えば例外 (メタ情報の更新を案内)。末尾の省略された空のセルは補う。全部空の行は飛ばす (打ち切らない)。空と `""` は null
+- キーのある表では、まだ使っていない行 (`IsUnusedRow`: キーが空で、ほかの書ける列の値が無いか `FALSE` だけ。`IsReadOnly` の列の値は、エラーも見ない) も飛ばす (下の方まで先にチェックボックスや数式を入れてある台帳を読むため)。
+  手で入れた値があってキーが空の行は例外 (キーの付け忘れ)。キーの無い表は飛ばさない (数式の結果だけのタブもある)。
+  型の推定も同じ見分け方で、そういう行は MaxRows に数えず、型は、データの行に値の無い列にだけ使う
 - MaxRows を超えたら例外 (切り捨てない)。キーの空・重なりは例外
 - 数値は JSON の数値を、有効桁 15 桁に丸めた decimal に読む (`SheetsValues.TryGetNumber`。指数表記も読める。実物は計算の結果を 17 桁まで返すので、丸めないと `=0.1+0.2` が `0.30000000000000004` になり、画面の `0.3` と合わない。書き込みが 15 桁を超える数を断るのと同じ丸め。decimal に入らない大きさの値は、「大きすぎて読めない」という文言の例外 (`InvalidRequest`)。ごく小さい値 (`1e-30`) は 0 になる。日付・日時のシリアル値は丸めない)
 - セルのエラー (`effectiveValue.errorValue`。`SheetsValues.FromCell`) と型に合わない値は、行と列を示して例外。文字として入っているエラーの文字 (`RAW` で書いた・アポストロフィつき・値として貼り付けた `#N/A`) は `stringValue` なので文字のまま
@@ -135,7 +138,8 @@ dotnet build-server shutdown
 
 - `AllowWrite=true` で、キーのある表だけ。ほかは例外
 - 追加: タブを読んでキーの重なりを確かめ (`Conflict`)、`values:append` (`RAW`・`INSERT_ROWS`・見出しの全部の列。読み取り専用の列と値の無い列は `null` = 書かない。`""` を送ると、見えない空の文字が入り、配列数式の流し込み先では配列数式が `#REF!` になる)。キーが空 (値なし・空の文字) なら文字の列だけ GUID を採番。応答の `updatedRows` が 1 でなければ結果不明。
-  行が入る位置は Google が決める: 見出しから続く行のかたまりのすぐ下に挿し込まれ、途中に全部が空の行があるタブでは、その空の行の上に入って下の行がずれる (実測。上書きはしない。読み出しは空の行を飛ばすので、足した行は読める)
+  行が入る位置は Google が決める: 見出しから続く行のかたまりのすぐ下に挿し込まれ、途中に全部が空の行があるタブでは、その空の行の上に入って下の行がずれる (実測。上書きはしない。読み出しは空の行を飛ばすので、足した行は読める)。
+  `FALSE` や数式の結果だけの行もかたまりに入り、新しい行はその下に入る (実測)
 - 更新 (`WriteLock` の中): タブを読んでキーで行を探す (無ければ IsUpdated=false)。ExpectedVersion と Where をメモリで確かめる。値を変換する (目印を付ける前に断る。キーを空・空の文字にする更新も断る)。
   1. 目印を付ける: `createDeveloperMetadata` (key `codeer.lowcode.row`・value は GUID・`PROJECT`・位置は行の `dimensionRange`)。結果不明は「何も書いていない」`ServiceUnavailable` に変える
   2. 目印の行と見出しの行を、1 つの `values:batchGetByDataFilter` (`FORMULA`。目印のフィルターと、見出しの行の `gridRange` のフィルター) で読み、

@@ -182,7 +182,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// 表の列の定義を、見出しの行とデータの行のセルの値・書式から作る (メタ情報の更新)。
         /// 見出し = 見出しの行の A 列から最後の空でないセルまで (空・重複・列名に使えない見出しはエラー)。
         /// 型 = データの行のセル: 数値 (日付の書式 → Date・日時の書式 → DateTime・ほか → Number)・文字 → String・真偽 → Bool。型が混ざる・値が 1 つも無い列は String。
-        /// 数式のある列と、配列数式が値を流し込んでいる列は読み取り専用。セルのエラーはエラー。previous (表名 → 前の列) の KeepType の列は、前の型をそのまま使う。
+        /// 数式のある列と、配列数式が値を流し込んでいる列は読み取り専用。セルのエラーはエラー。
+        /// キーの列のある表の、まだ使っていない行 (<see cref="IsUnusedRow"/>) は、数式の有無と、データの行に値の無い列の型だけに使う (エラーのセルも見ない)。previous (表名 → 前の列) の KeepType の列は、前の型をそのまま使う。
         /// </summary>
         internal async Task<List<SheetsTableDefinition>> InferTableDefinitionsAsync(IEnumerable<string>? tables, Func<string, IReadOnlyList<SheetsColumnDefinition>?>? previous)
         {
@@ -192,7 +193,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             {
                 if (!Settings.Sheets.TryGetValue(table, out var binding)) throw TableNotInSheets(table);
                 var sheet = FindSheet(sheets, table, binding.SheetId);
-                var columns = await InferColumnsAsync(table, sheet, previous?.Invoke(table));
+                var columns = await InferColumnsAsync(table, sheet, binding.KeyColumn, previous?.Invoke(table));
                 list.Add(SheetsTableDefinition.Create(Settings.Name, table, binding, columns));
             }
             return list;
@@ -208,7 +209,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
 
         static bool IsDateLike(SheetsColumnType type) => type is SheetsColumnType.Date or SheetsColumnType.DateTime;
 
-        async Task<List<SheetsColumnDefinition>> InferColumnsAsync(string table, SheetProperties sheet, IReadOnlyList<SheetsColumnDefinition>? previous)
+        async Task<List<SheetsColumnDefinition>> InferColumnsAsync(string table, SheetProperties sheet, string? keyColumn, IReadOnlyList<SheetsColumnDefinition>? previous)
         {
             using var grid = await ReadGridAsync(table, sheet, "values(effectiveValue,effectiveFormat/numberFormat/type,userEnteredValue)");
             var rows = grid.Rows;
@@ -236,31 +237,44 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             }
 
             //データの行
-            var types = new SheetsColumnType?[headers.Count];
-            var mixed = new bool[headers.Count];
+            var types = new ColumnTypes(headers.Count);
+            var unusedTypes = new ColumnTypes(headers.Count);
             var readOnly = new bool[headers.Count];
             //見出しが数式の列 (見出しの行に起点を置いた配列数式 ={"見出し";ARRAYFORMULA(...)} など) は、データの行が無くても読み取り専用。
             //見出しだけが数式 (="名前") で下の行は手入力、という列も読み取り専用になる。わざと緩めていない: データの行で見分けて書けるようにすると、
             //見ていない形の配列数式を壊すおそれがある (流し込み先に入力が無いことを実物で見たのは、ARRAYFORMULA・QUERY・FILTER・SORT・UNIQUE・SEQUENCE・MAP・IMPORTRANGE・配列リテラル)
             for (var c = 0; c < headers.Count; c++) readOnly[c] = HasFormula(headerCells[c]);
+            //読み取り専用の列を先に決める (まだ使っていない行を見分けるのに使う)
+            var dataRows = rows.Skip(1).Select(Cells).ToList();
+            foreach (var cells in dataRows)
+            {
+                for (var c = 0; c < headers.Count && c < cells.Count; c++)
+                {
+                    if (HasFormula(cells[c])) readOnly[c] = true;
+                    //値があるのに入力が無いセルは、配列数式が流し込んだ値 (実測: 起点のセルだけに formulaValue があり、流し込み先には userEnteredValue が無い)。
+                    //ここに書くと配列数式が #REF! になるので、読み取り専用
+                    else if (Effective(cells[c]) != null && !cells[c].TryGetProperty("userEnteredValue", out _)) readOnly[c] = true;
+                }
+            }
+            var keyIndex = keyColumn == null ? -1 : headers.IndexOf(keyColumn);
             var count = 0;
             for (var r = 1; r < rows.Count; r++)
             {
-                var cells = Cells(rows[r]);
+                var cells = dataRows[r - 1];
+                var isUnused = 0 <= keyIndex && IsUnusedRow(cells, headers.Count, keyIndex, c => readOnly[c]);
                 var hasValue = false;
                 for (var c = 0; c < headers.Count && c < cells.Count; c++)
                 {
                     var cell = cells[c];
-                    if (cell.ValueKind != JsonValueKind.Object) continue;
-                    if (HasFormula(cell)) readOnly[c] = true;
                     if (Effective(cell) is not { } value) continue;
-                    //値があるのに入力が無いセルは、配列数式が流し込んだ値 (実測: 起点のセルだけに formulaValue があり、流し込み先には userEnteredValue が無い)。
-                    //ここに書くと配列数式が #REF! になるので、読み取り専用
-                    if (!cell.TryGetProperty("userEnteredValue", out _)) readOnly[c] = true;
                     SheetsColumnType? type = null;
                     if (value.TryGetProperty("errorValue", out _))
+                    {
+                        //まだ使っていない行の数式のエラー (=B5/C5 の #DIV/0! など)
+                        if (isUnused) continue;
                         throw new GoogleWorkspaceException($"{Owner}: the cell of row {(Settings.HeaderRow + r).ToString(CultureInfo.InvariantCulture)}, column '{headers[c]}' of table '{table}' is an error. Fix the cell in the spreadsheet.",
                             GoogleWorkspaceErrorKind.InvalidRequest);
+                    }
                     if (value.TryGetProperty("numberValue", out _))
                     {
                         var format = cell.TryGetProperty("effectiveFormat", out var f) && f.TryGetProperty("numberFormat", out var nf) && nf.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
@@ -272,23 +286,53 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                     else if (value.TryGetProperty("stringValue", out var s) && s.GetString() is { Length: > 0 }) type = SheetsColumnType.String;
                     if (type == null) continue;
                     hasValue = true;
-                    if (types[c] == null) types[c] = type;
-                    //日付と日時の混ざった列は日時 (日付は 0 時の日時として読める。文字の列にすると、値がシリアル値の数で出る)
-                    else if (types[c] != type && IsDateLike(types[c]!.Value) && IsDateLike(type.Value)) types[c] = SheetsColumnType.DateTime;
-                    else if (types[c] != type) mixed[c] = true;
+                    (isUnused ? unusedTypes : types).Add(c, type.Value);
                 }
-                if (hasValue && Settings.MaxRows < ++count) throw TooManyRows(table);
+                if (hasValue && !isUnused && Settings.MaxRows < ++count) throw TooManyRows(table);
             }
 
             var columns = new List<SheetsColumnDefinition>();
             for (var c = 0; c < headers.Count; c++)
             {
-                var inferred = mixed[c] || types[c] == null ? SheetsColumnType.String : types[c]!.Value;
+                //データの行に値の無い列は、まだ使っていない行の値で決める (チェックボックスだけを先に並べた台帳でも、その列は真偽)
+                var inferred = types.Get(c) ?? unusedTypes.Get(c) ?? SheetsColumnType.String;
                 var old = previous?.FirstOrDefault(e => e.Name == headers[c]);
                 var keep = old?.KeepType == true;
                 columns.Add(new SheetsColumnDefinition { Name = headers[c], Type = keep ? old!.Type : inferred, IsReadOnly = readOnly[c], KeepType = keep, Index = c });
             }
             return columns;
+        }
+
+        //列ごとに、見た値の型をまとめる
+        sealed class ColumnTypes(int count)
+        {
+            readonly SheetsColumnType?[] _types = new SheetsColumnType?[count];
+
+            public void Add(int column, SheetsColumnType type)
+            {
+                var current = _types[column];
+                if (current == null) _types[column] = type;
+                //日付と日時の混ざった列は日時 (日付は 0 時の日時として読める。文字の列にすると、値がシリアル値の数で出る)
+                else if (current != type) _types[column] = IsDateLike(current.Value) && IsDateLike(type) ? SheetsColumnType.DateTime : SheetsColumnType.String;
+            }
+
+            /// <summary>列の型 (型が混ざっていれば String)。値が 1 つも無ければ null。</summary>
+            public SheetsColumnType? Get(int column) => _types[column];
+        }
+
+        /// <summary>
+        /// キーの列のある表の、まだ使っていない行か: キーが空で、ほかの書ける列の値が、無いか FALSE (オフのチェックボックス) だけの行。
+        /// 台帳の下の方まで先にチェックボックスや数式を入れてあるタブでは、データの無い行にも FALSE や数式の結果がある (FALSE と 0 を実測。割り算なら #DIV/0!)。
+        /// 読み取り専用の列 (数式・配列数式の流し込み先) の値は見ない。手で入れた値があるのにキーが空の行は、まだ使っていない行にしない (キーの付け忘れなので、エラーで伝える)。
+        /// </summary>
+        static bool IsUnusedRow(List<JsonElement> cells, int columnCount, int keyIndex, Func<int, bool> isReadOnly)
+        {
+            for (var c = 0; c < columnCount && c < cells.Count; c++)
+            {
+                if (!SheetsValues.HasValue(cells[c])) continue;
+                if (c == keyIndex || (!isReadOnly(c) && !SheetsValues.IsFalse(cells[c]))) return false;
+            }
+            return true;
         }
 
         //見出しのセルの文字 (数値・真偽の見出しも文字にする)
@@ -397,7 +441,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
 
         /// <summary>
         /// 表のタブを全部読む (グリッドの effectiveValue。エラーのセルは errorValue で分かる)。見出しがメタ情報の列と違えばエラー (列の追加・削除・順序の変更)。
-        /// 全部が空の行は飛ばす (途中の空の行で打ち切らない)。空でない行が MaxRows を超えたらエラー (切り捨てない)。
+        /// 全部が空の行と、キーの列のある表のまだ使っていない行 (<see cref="IsUnusedRow"/>) は飛ばす (途中の空の行で打ち切らない)。ほかの行が MaxRows を超えたらエラー (切り捨てない)。
         /// キーの列のある表は、キーの空・重複をエラーにする。
         /// </summary>
         internal async Task<SheetData> ReadTableAsync(SheetsTableDefinition definition)
@@ -424,6 +468,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 var cells = Cells(rows[r]);
                 //見出しより右のセルは見ない。末尾の省略された空のセルは空
                 if (!cells.Take(columns.Count).Any(SheetsValues.HasValue)) continue;
+                //キーの列の無い表は、数式だけのタブ (IMPORTRANGE・ピボット テーブルなど) のこともあるので、数式の結果だけの行も読む
+                if (!definition.IsReadOnlyTable && IsUnusedRow(cells, columns.Count, definition.Key.Index, c => columns[c].IsReadOnly)) continue;
                 if (Settings.MaxRows <= result.Rows.Count) throw TooManyRows(definition.Name);
                 var row = new Dictionary<string, object?>(StringComparer.Ordinal);
                 foreach (var column in columns)

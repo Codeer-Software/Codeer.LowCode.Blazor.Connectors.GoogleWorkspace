@@ -94,7 +94,7 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
 | `values:batchGetByDataFilter` | `range` は A 列からタブの幅の最後の列まで (26 列のタブなら `Lab!A5:Z5`)。`values` は行の末尾の空の列を省く。数式は `=` で始まる文字 (`FORMULA`)。文字として入っている `=1+1` も、同じ文字で返る (数式と見分けられない)。合う目印が無ければ `valueRanges` が無い |
 | 読むだけのスコープ (`spreadsheets.readonly`) | グリッドの読み出しは通る。`values:batchGetByDataFilter` と `GET developerMetadata/{id}` は 403 `PERMISSION_DENIED` (`Request had insufficient authentication scopes.`)。書き込みも 403 (2026-12-21 の実測) |
 | `values:batchUpdateByDataFilter` | `null` のセルは書かず、数えない。`""` は値と数式を消し、数える。セルの書式は残る。`updatedRange` は A 列から最後の `null` でない列まで。合う目印が無ければ数の項目も `responses` も無い |
-| `values:append` | 表 (`tableRange`) は、範囲の始まりの行から続く、値のある行のかたまり (全部が空の行の手前まで。先頭の列が空でもほかの列に値があれば表に入る)。そのすぐ下に行を挿し込み、下にある行は下へずれる (上書きしない)。`null` のセルは数えず、`""` は数える。`updatedRange` は最後の `null` でない列まで |
+| `values:append` | 表 (`tableRange`) は、範囲の始まりの行から続く、値のある行のかたまり (全部が空の行の手前まで。先頭の列が空でもほかの列に値があれば表に入る。`FALSE`・数式の結果・配列数式が流し込んだ値だけの行も入る)。そのすぐ下に行を挿し込み、下にある行は下へずれる (上書きしない)。`null` のセルは数えず、`""` は数える。`updatedRange` は最後の `null` でない列まで |
 
 ### Chat (Chat アプリの構成の「マークアップ構文」は既定の Markdown)
 

@@ -4,6 +4,7 @@ using Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test.Harness;
 using Codeer.LowCode.Blazor.DataIO;
 using Codeer.LowCode.Blazor.Repository.Data;
 using Codeer.LowCode.Blazor.Repository.Match;
+using GoogleWorkspace.Mock;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using static Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test.Harness.TestUtil;
@@ -237,6 +238,98 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             var e = FindException(Assert.CatchAsync(() => _h.ListAsync("Project", null)))!;
             Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.InvalidRequest));
             Assert.That(e.Message, Does.Contain("rows 2 and 3").And.Contain("ProjectId"));
+        }
+
+        //依頼のタブ (102) の下の方まで、先にチェックボックス (Done)・数式 (Tax・Rate)・配列数式の流し込み (Twice) を入れてある台帳の形。データは 2 行目と 3 行目だけ
+        static void Prefill(MockSheet s)
+        {
+            s.SetCell(1, 6, MockHarness.Cell("Done"));
+            s.SetCell(1, 7, MockHarness.Cell("Tax"));
+            s.SetCell(1, 8, MockHarness.Cell("Rate"));
+            s.SetCell(1, 9, MockHarness.Cell("Twice"));
+            for (var row = 2; row <= 10; row++)
+            {
+                var isData = row <= 3;
+                s.SetCell(row, 6, MockHarness.Cell(row == 2));
+                s.SetCell(row, 7, MockHarness.Cell(new JsonObject { ["formula"] = $"=E{row}*0.1", ["value"] = isData ? 500m : 0m }));
+                s.SetCell(row, 8, MockHarness.Cell(isData ? new JsonObject { ["formula"] = $"=1/E{row}", ["value"] = 0.5m } : new JsonObject { ["formula"] = $"=1/E{row}", ["error"] = "#DIV/0!" }));
+                s.SetCell(row, 9, MockHarness.Cell(row == 2 ? new JsonObject { ["formula"] = "=ARRAYFORMULA(E2:E*2)", ["value"] = 10000m } : new JsonObject { ["spill"] = isData ? 6000m : 0m }));
+            }
+        }
+
+        [Test]
+        public async Task チェックボックスや数式だけの行は飛ばす()
+        {
+            //MaxRows (3) にも数えない (数えると、依頼のタブは 9 行)
+            await using var h = await MockHarness.StartAsync(extra: [("MaxRows", "3")], editMock: m => m.EditSheet(MockHarness.SpreadsheetId, MockHarness.RequestsSheet, Prefill));
+
+            Assert.That((await h.ListAsync("Request", null)).Select(Id), Is.EquivalentTo(new[] { "demo-op-0001", "demo-op-0002" }));
+            var definition = await h.Connection.GetTableDefinitionAsync("Requests");
+            Assert.That(new[] { "Done", "Tax", "Rate", "Twice" }.Select(e => (definition.FindColumn(e)!.Type, definition.FindColumn(e)!.IsReadOnly)),
+                Is.EqualTo(new[] { (SheetsColumnType.Bool, false), (SheetsColumnType.Number, true), (SheetsColumnType.Number, true), (SheetsColumnType.Number, true) }));
+        }
+
+        [Test]
+        public async Task チェックボックスや数式だけの行のあるタブに書ける()
+        {
+            await using var h = await MockHarness.StartAsync(editMock: m => m.EditSheet(MockHarness.SpreadsheetId, MockHarness.RequestsSheet, Prefill));
+
+            var added = await h.AddAsync("Request", "demo-op-0003", d => d.Fields["Title"] = new TextFieldData { Value = "点検依頼" });
+            Assert.That(added.ExceptionMessage, Is.Empty);
+            var updated = await h.UpdateAsync("Request", "demo-op-0002", d => d.Fields["Title"] = new TextFieldData { Value = "変更" });
+            Assert.That(updated.ExceptionMessage, Is.Empty);
+            var deleted = await h.DeleteAsync("Request", "demo-op-0001");
+            Assert.That(deleted.ExceptionMessage, Is.Empty);
+
+            //足した行は、数式などを入れてある行の下に入る (実測。追加の前は 11 行目、上の行を 1 つ消した後は 10 行目)
+            Assert.That(h.Rows(MockHarness.RequestsSheet)[9][0], Is.EqualTo("demo-op-0003"));
+            Assert.That((await h.ListAsync("Request", null)).Select(e => (Id(e), Text(e, "Title"))), Is.EquivalentTo(new[] { ("demo-op-0002", "変更"), ("demo-op-0003", "点検依頼") }));
+        }
+
+        [Test]
+        public async Task データの行がまだ無い台帳はチェックボックスと数式の行から型を決める()
+        {
+            await using var h = await MockHarness.StartAsync(editMock: m => m.EditSheet(MockHarness.SpreadsheetId, MockHarness.RequestsSheet, s =>
+            {
+                Prefill(s);
+                s.Rows.RemoveRange(1, 2);
+            }));
+
+            Assert.That(await h.ListAsync("Request", null), Is.Empty);
+            var definition = await h.Connection.GetTableDefinitionAsync("Requests");
+            Assert.That(definition.FindColumn("Done")!.Type, Is.EqualTo(SheetsColumnType.Bool));
+            Assert.That((definition.FindColumn("Tax")!.Type, definition.FindColumn("Tax")!.IsReadOnly), Is.EqualTo((SheetsColumnType.Number, true)));
+        }
+
+        [TestCase(2, "\"件名だけ\"")]
+        [TestCase(4, "0")]
+        [TestCase(6, "true")]
+        public async Task 手で入れた値があるのにキーが空の行はエラーのまま(int column, string value)
+        {
+            await using var h = await MockHarness.StartAsync(editMock: m => m.EditSheet(MockHarness.SpreadsheetId, MockHarness.RequestsSheet, s =>
+            {
+                Prefill(s);
+                s.SetCell(6, column, MockHarness.Cell(JsonNode.Parse(value)));
+                //使っている行の数式のエラーは、キーの空より先にエラーになるので、消しておく
+                s.SetCell(6, 8, null);
+            }));
+
+            var e = FindException(Assert.CatchAsync(() => h.ListAsync("Request", null)))!;
+            Assert.That(e.Message, Does.Contain("row 6").And.Contain("is empty"));
+        }
+
+        [Test]
+        public async Task キーの無い表は数式の結果だけの行も読む()
+        {
+            //IMPORTRANGE やピボット テーブルのタブは、数式の結果がデータ
+            await using var h = await MockHarness.StartAsync(sheets: "Requests:102", editMock: m => m.EditSheet(MockHarness.SpreadsheetId, MockHarness.RequestsSheet, s =>
+            {
+                s.SetCell(1, 6, MockHarness.Cell("Twice"));
+                for (var row = 2; row <= 5; row++) s.SetCell(row, 6, MockHarness.Cell(row == 2 ? new JsonObject { ["formula"] = "=ARRAYFORMULA(E2:E*2)", ["value"] = 10000m } : new JsonObject { ["spill"] = 0m }));
+            }));
+
+            var data = await h.Connection.ReadTableAsync(await h.Connection.GetTableDefinitionAsync("Requests"));
+            Assert.That(data.RowNumbers, Is.EqualTo(new[] { 2, 3, 4, 5 }));
         }
 
         [Test]

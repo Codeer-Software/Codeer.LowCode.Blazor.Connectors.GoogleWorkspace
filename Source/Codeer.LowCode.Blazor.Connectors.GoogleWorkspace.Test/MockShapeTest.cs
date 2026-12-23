@@ -55,6 +55,11 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
                       "rows": [ [ "Key", "B", "C", "D", "E", "F" ], [ "g1", "b", 1, 2, 3, 4 ], [], [ "far", "b", 1, 2, 3, 4 ] ]
                     },
                     {
+                      "sheetId": 13, "title": "Pre",
+                      "rows": [ [ "Key", "Amount", "Done", "Tax" ], [ "k1", 200, false, { "formula": "=B2*0.1", "value": 20 } ],
+                        [ null, null, false ], [ null, null, null, { "formula": "=B4*0.1", "value": 0 } ], [ null, null, null, { "spill": 0 } ] ]
+                    },
+                    {
                       "sheetId": 11, "title": "Half",
                       "rows": [ [ "Key", "B", "C", "D", "E", "F" ], [ "h1", "b", 1, 2, 3, 4 ], [ null, "b" ] ]
                     },
@@ -389,6 +394,17 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(response!["tableRange"]!.GetValue<string>(), Is.EqualTo("Half!A1:F3"));
             Assert.That(response["updates"]!["updatedRange"]!.GetValue<string>(), Is.EqualTo("Half!A4:F4"));
             Assert.That(Keys(11), Is.EqualTo(new object?[] { "Key", "h1", null, "n1" }));
+        }
+
+        [Test]
+        public void チェックボックスや数式の結果だけの行も表に入る()
+        {
+            //2026-12-23 に実測。オフのチェックボックス (FALSE)・数式の 0・配列数式が流し込んだ 0 だけの行も、値のある行として表に入り、その下に挿し込まれる
+            var response = Append("Pre", "[\"n1\",5,null,null]");
+
+            Assert.That(response!["tableRange"]!.GetValue<string>(), Is.EqualTo("Pre!A1:D5"));
+            Assert.That(response["updates"]!["updatedRange"]!.GetValue<string>(), Is.EqualTo("Pre!A6:B6"));
+            Assert.That(Keys(13), Is.EqualTo(new object?[] { "Key", "k1", null, null, null, "n1" }));
         }
 
         [Test]
