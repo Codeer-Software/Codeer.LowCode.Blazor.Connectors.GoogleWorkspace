@@ -43,6 +43,9 @@ Elaphos (Codeer.LowCode.Blazor) を Google Workspace につなぐコネクター
 | M365 のコネクターとの違いと使い分け | [ComparisonWithM365.md](ComparisonWithM365.md) |
 | デザイナの AI に渡す仕様 (スプレッドシートのモジュールの設計のしかた) | `Source/Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Designer/SpecDocs/GoogleSheets.md` |
 
+**呼び方**: 利用者向けの文書 (README・GoogleSheets.md・Example.md・デザイナの AI に渡す仕様) と CLAUDE.md では、Google の画面と同じ「スプレッドシート」と書きます。
+検証の文書 (VerifiedBehavior.md・TestEnvironment.md・GoogleWorkspaceMock.md・`Details/` の記録) と調査資料では、スプレッドシートのファイル 1 つを「ブック」と呼んでいます (依頼書 04 の呼び方を引き継いだもの。「Live 用のブック」のように、ファイルを区別して呼ぶため)。同じものです。
+
 次の文書は記録です。作業を始めるだけなら、読まなくて構いません。
 
 | 文書 | 内容 |
