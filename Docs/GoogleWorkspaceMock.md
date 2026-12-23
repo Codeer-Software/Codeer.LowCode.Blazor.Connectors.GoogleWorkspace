@@ -47,6 +47,8 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
   その列のセルに書く要求 (`values:batchUpdateByDataFilter`・`values:batchUpdate`) と、そのタブへの行の追加 (`values:append`。保護した列が `null` でも)・行の削除 (`deleteDimension`) を、400 `INVALID_ARGUMENT` で断ります。
   文言は実物と同じ `You are trying to edit a protected cell or object. Please contact the spreadsheet owner to remove protection if you need to edit.` で、要求の形によって前置き (`Invalid dataFilterValueRange[0]: `・`Invalid requests[0].deleteDimension: `) が付きます。
   保護していない列だけの更新・読み出し・目印の付け外しは通ります
+- **固定した行**: タブに `"frozenRowCount": 1` を書くか、テストで `EditSheet(..., s => s.FrozenRowCount = 1)` とすると、タブの情報の `gridProperties` に入ります (0 なら項目ごと無い)。
+  固定していない行が 1 つも残らない `deleteDimension` を、400 `INVALID_ARGUMENT` (`Invalid requests[2].deleteDimension: Sorry, it is not possible to delete all non-frozen rows.`) で断ります (2026-12-23 の実測)
 - **目印の上限**: 1 つのタブの目印の、キーと値の文字数の合計が 30,000 文字を超える `createDeveloperMetadata` を、400 `INVALID_ARGUMENT` (`Invalid requests[0].createDeveloperMetadata: Adding the requested developer metadata would exceed the allowed storage limit.`) で断ります
   (コネクターの形の目印は 50 文字なので、600 個まで)。溜まった形を作るには、`AddDeveloperMetadata` (上限を見ずに直接付ける) を使います
 
@@ -62,7 +64,7 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
 | `POST .../values:batchGetByDataFilter` | 目印 (Developer Metadata の ID か key / value) の付いた行を読む。応答は `valueRanges[].valueRange` (`range` は `タイトル!A{行}:Z{行}`。引用符は要る名前のときだけ)。合う目印が無ければ `spreadsheetId` だけ。範囲のフィルター (`gridRange`。1 行を丸ごと指す形だけ) も一緒に送れて、要素ごとに、合ったフィルターが `dataFilters` に写る (範囲の要素を先に返す。実物の順は決まっていない) |
 | `POST .../values:batchUpdateByDataFilter` | 目印の付いた行に書く (`RAW`・`null` のセルは書かない)。応答は `totalUpdatedRows`・`totalUpdatedColumns`・`totalUpdatedCells`・`totalUpdatedSheets`・`responses[]`。合う目印が無ければ `spreadsheetId` だけ (エラーにしない)。書き込みのスコープが要る |
 | `GET /v4/spreadsheets/{id}/developerMetadata/{metadataId}` | 目印を読む。無ければ 404 `NOT_FOUND` |
-| `POST /v4/spreadsheets/{id}:batchUpdate` | `deleteDimension` (行)・`updateSheetProperties` (タブの名前)・`createDeveloperMetadata` (1 行に付ける。2 行以上は 400。`metadataId` を書けて、同じ ID の目印が残っていれば 400)・`deleteDeveloperMetadata` (ID か key / value で指す。`metadataLocation` (行) と `EXACT_LOCATION` を足すと、その行にあるものだけ。合う目印が無ければ中身の無い応答) |
+| `POST /v4/spreadsheets/{id}:batchUpdate` | `deleteDimension` (行)・`appendDimension` (行。行数を増やす)・`updateSheetProperties` (タブの名前)・`createDeveloperMetadata` (1 行に付ける。2 行以上は 400。`metadataId` を書けて、同じ ID の目印が残っていれば 400)・`deleteDeveloperMetadata` (ID か key / value で指す。`metadataLocation` (行) と `EXACT_LOCATION` を足すと、その行にあるものだけ。合う目印が無ければ中身の無い応答) |
 | `GET /v1/spaces:findDirectMessage?name=users/...` | DM を返す。無ければ 404 `NOT_FOUND` |
 | `GET /v1/spaces?pageSize=&pageToken=` | Chat アプリの入っている DM とスペースの一覧 (DM が先)。続きがあれば `nextPageToken` |
 | `GET /v1/{space}/members?pageSize=&pageToken=` | スペースの人のメンバー (`member.name: users/数字`・`displayName`・`type: HUMAN`)。Chat アプリ自身は返さない |

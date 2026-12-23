@@ -73,6 +73,11 @@ namespace GoogleWorkspace.Mock
         public string Title { get; set; } = string.Empty;
         /// <summary>シートの行数 (gridProperties.rowCount)。行を足すと増え、消すと減る。</summary>
         public int RowCount { get; set; } = 1000;
+        /// <summary>
+        /// 固定した行の数 (gridProperties.frozenRowCount。0 なら応答に入らない)。
+        /// 実物 (2026-12-23 の実測): 固定していない行を全部消す deleteDimension は 400 INVALID_ARGUMENT。
+        /// </summary>
+        public int FrozenRowCount { get; set; }
         public List<List<MockCell?>> Rows { get; set; } = new();
         /// <summary>
         /// 保護されていて、サービス アカウントが「編集できるユーザー」に入っていない列 (0 が A 列。列の全体)。
@@ -114,7 +119,7 @@ namespace GoogleWorkspace.Mock
             }
         }
 
-        public MockSheet Clone() => new() { SheetId = SheetId, Title = Title, RowCount = RowCount, ProtectedColumns = ProtectedColumns.ToList(), Rows = Rows.Select(r => r.Select(c => c?.Clone()).ToList()).ToList() };
+        public MockSheet Clone() => new() { SheetId = SheetId, Title = Title, RowCount = RowCount, FrozenRowCount = FrozenRowCount, ProtectedColumns = ProtectedColumns.ToList(), Rows = Rows.Select(r => r.Select(c => c?.Clone()).ToList()).ToList() };
     }
 
     public sealed class MockSpreadsheet

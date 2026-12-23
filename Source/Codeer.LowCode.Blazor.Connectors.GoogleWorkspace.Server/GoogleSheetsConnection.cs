@@ -7,12 +7,15 @@ using System.Text.Json.Nodes;
 namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
 {
     /// <summary>タブの性質 (spreadsheets.get の sheets.properties)。</summary>
-    sealed record SheetProperties(int SheetId, string Title, int RowCount);
+    sealed record SheetProperties(int SheetId, string Title, int RowCount, int FrozenRowCount);
 
     /// <summary>タブ 1 つを読んだ結果。行はシートの順 (空の行を除く)。</summary>
     sealed class SheetData
     {
         public string Title { get; init; } = string.Empty;
+        /// <summary>タブの行数 (値の無い行も数える) と、そのうち固定した行の数。</summary>
+        public int RowCount { get; init; }
+        public int FrozenRowCount { get; init; }
         /// <summary>行 (列名 → .NET の値)。行番号の列のある表は、その値 (decimal) も入る。</summary>
         public List<Dictionary<string, object?>> Rows { get; } = new();
         /// <summary>行ごとのシートの行番号 (1 始まり。<see cref="Rows"/> と同じ順)。</summary>
@@ -103,10 +106,10 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
 
         // ---------------------------------------------------------------- タブ
 
-        /// <summary>スプレッドシートの全部のタブの ID・タイトル・行数。</summary>
+        /// <summary>スプレッドシートの全部のタブの ID・タイトル・行数・固定した行の数。</summary>
         internal async Task<List<SheetProperties>> GetSheetsAsync()
         {
-            using var json = await _client.SendAsync(HttpMethod.Get, SpreadsheetUrl + "?fields=" + Uri.EscapeDataString("sheets.properties(sheetId,title,sheetType,gridProperties(rowCount))"), null, true)
+            using var json = await _client.SendAsync(HttpMethod.Get, SpreadsheetUrl + "?fields=" + Uri.EscapeDataString("sheets.properties(sheetId,title,sheetType,gridProperties(rowCount,frozenRowCount))"), null, true)
                 ?? throw Unexpected("the properties of the spreadsheet");
             var list = new List<SheetProperties>();
             if (!json.RootElement.TryGetProperty("sheets", out var sheets) || sheets.ValueKind != JsonValueKind.Array) return list;
@@ -119,7 +122,10 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 var isGrid = !p.TryGetProperty("sheetType", out var type) || type.ValueKind != JsonValueKind.String || type.GetString() == "GRID";
                 var rowCount = isGrid && p.TryGetProperty("gridProperties", out var grid) && grid.ValueKind == JsonValueKind.Object &&
                     grid.TryGetProperty("rowCount", out var r) && r.ValueKind == JsonValueKind.Number && r.TryGetInt32(out var rows) ? rows : isGrid ? 0 : -1;
-                list.Add(new SheetProperties(sheetId, title, rowCount));
+                //固定した行が無ければ、項目ごと無い (実測)
+                var frozenRowCount = isGrid && p.TryGetProperty("gridProperties", out var g) && g.ValueKind == JsonValueKind.Object &&
+                    g.TryGetProperty("frozenRowCount", out var f) && f.ValueKind == JsonValueKind.Number && f.TryGetInt32(out var frozen) ? frozen : 0;
+                list.Add(new SheetProperties(sheetId, title, rowCount, frozenRowCount));
             }
             return list;
         }
@@ -465,7 +471,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 throw new GoogleWorkspaceException($"{Owner}: the header row of the tab of table '{definition.Name}' is different from the Google Sheets metadata " +
                     "(a column was added, removed, renamed or moved). Update the Google Sheets metadata in the designer (and deploy the design again).", GoogleWorkspaceErrorKind.InvalidRequest);
 
-            var result = new SheetData { Title = sheet.Title };
+            var result = new SheetData { Title = sheet.Title, RowCount = sheet.RowCount, FrozenRowCount = sheet.FrozenRowCount };
             var keyIndex = new Dictionary<string, int>(StringComparer.Ordinal);
             for (var r = 1; r < rows.Count; r++)
             {
@@ -713,10 +719,11 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// 1. その行にある目印を外す (ID と位置の両方で指す。その行に無ければ何もしない)
         /// 2. 同じ ID の目印を、その行に付け直す (目印が別の行に残っていれば、ID が重なるので断られる = 行が動いていたら、何も消さずに 400 で終わる)
         /// 3. その行を消す (付け直した目印は、行と一緒に消える)
+        /// appendRow なら、3 の前に、タブの下に空の行を 1 つ足す (固定していない行が 1 つも残らない削除は、Google が 400 で断る。実測)。
         /// 戻り値は、1 が目印を外したか (= 消した行が、目印の行だったか)。false は、目印がもう無かった (ほかの人が、同じ時に目印の行を消した) ので、
         /// 詰まってその番号に来た別の行を消したこと (目印が無いと 2 が通るので、これは防げない。気づけるだけ)。
         /// </summary>
-        internal async Task<bool> DeleteAnchoredRowAsync(int sheetId, long metadataId, int rowNumber)
+        internal async Task<bool> DeleteAnchoredRowAsync(int sheetId, long metadataId, int rowNumber, bool appendRow = false)
         {
             var filter = AnchorFilter(metadataId);
             var lookup = (JsonObject)filter["developerMetadataLookup"]!;
@@ -737,14 +744,15 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                             ["visibility"] = "PROJECT",
                         },
                     },
-                },
-                new JsonObject
-                {
-                    ["deleteDimension"] = new JsonObject
-                    {
-                        ["range"] = new JsonObject { ["sheetId"] = sheetId, ["dimension"] = "ROWS", ["startIndex"] = rowNumber - 1, ["endIndex"] = rowNumber },
-                    },
                 });
+            if (appendRow) requests.Add(new JsonObject { ["appendDimension"] = new JsonObject { ["sheetId"] = sheetId, ["dimension"] = "ROWS", ["length"] = 1 } });
+            requests.Add(new JsonObject
+            {
+                ["deleteDimension"] = new JsonObject
+                {
+                    ["range"] = new JsonObject { ["sheetId"] = sheetId, ["dimension"] = "ROWS", ["startIndex"] = rowNumber - 1, ["endIndex"] = rowNumber },
+                },
+            });
             using var json = await _client.SendAsync(HttpMethod.Post, SpreadsheetUrl + ":batchUpdate", new JsonObject { ["requests"] = requests }, false);
             if (json != null && json.RootElement.TryGetProperty("replies", out var replies) && replies.ValueKind == JsonValueKind.Array && 0 < replies.GetArrayLength() &&
                 replies[0].ValueKind == JsonValueKind.Object && replies[0].TryGetProperty("deleteDeveloperMetadata", out var removed) && removed.ValueKind == JsonValueKind.Object)

@@ -60,6 +60,10 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
                         [ null, null, false ], [ null, null, null, { "formula": "=B4*0.1", "value": 0 } ], [ null, null, null, { "spill": 0 } ] ]
                     },
                     {
+                      "sheetId": 14, "title": "Last", "rowCount": 2, "frozenRowCount": 1,
+                      "rows": [ [ "Key", "B" ], [ "l1", 1 ] ]
+                    },
+                    {
                       "sheetId": 11, "title": "Half",
                       "rows": [ [ "Key", "B", "C", "D", "E", "F" ], [ "h1", "b", 1, 2, 3, 4 ], [ null, "b" ] ]
                     },
@@ -316,13 +320,38 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         //その行にある目印を外す・同じ ID で付け直す・その行を消す、を 1 つの要求で送る (コネクターの行の削除の形)
-        JsonNode? DeleteMarkedRow(long id, int sheetId, int row)
+        JsonNode? DeleteMarkedRow(long id, int sheetId, int row, bool appendRow = false)
         {
             var place = "{\"dimensionRange\":{\"sheetId\":" + sheetId + ",\"dimension\":\"ROWS\",\"startIndex\":" + (row - 1) + ",\"endIndex\":" + row + "}}";
             return Send("POST", Root + ":batchUpdate", JsonNode.Parse("{\"requests\":[" +
                 "{\"deleteDeveloperMetadata\":{\"dataFilter\":{\"developerMetadataLookup\":{\"metadataId\":" + id + ",\"metadataLocation\":" + place + ",\"locationMatchingStrategy\":\"EXACT_LOCATION\"}}}}," +
                 "{\"createDeveloperMetadata\":{\"developerMetadata\":{\"metadataId\":" + id + ",\"metadataKey\":\"codeer.lowcode.row\",\"metadataValue\":\"v2\",\"location\":" + place + ",\"visibility\":\"PROJECT\"}}}," +
+                (appendRow ? "{\"appendDimension\":{\"sheetId\":" + sheetId + ",\"dimension\":\"ROWS\",\"length\":1}}," : string.Empty) +
                 "{\"deleteDimension\":{\"range\":{\"sheetId\":" + sheetId + ",\"dimension\":\"ROWS\",\"startIndex\":" + (row - 1) + ",\"endIndex\":" + row + "}}}]}"));
+        }
+
+        [Test]
+        public void 固定していない行を全部消す要求は400で空の行を足してからなら消せる()
+        {
+            //2026-12-23 の実測。タブ 14 は、見出しを固定して、データの行が 1 つ (余りの行なし)
+            var sheets = Send("GET", Root, null, ("fields", "sheets.properties(sheetId,title,sheetType,gridProperties(rowCount,frozenRowCount))"))!["sheets"]!.AsArray();
+            JsonNode Grid(int sheetId) => sheets.Single(e => e!["properties"]!["sheetId"]!.GetValue<int>() == sheetId)!["properties"]!["gridProperties"]!;
+            Assert.That(Grid(14)["frozenRowCount"]!.GetValue<int>(), Is.EqualTo(1));
+            Assert.That(Grid(10).AsObject().ContainsKey("frozenRowCount"), Is.False);
+            var (id, _) = Mark(14, 2);
+
+            var refused = DeleteMarkedRow(id, 14, 2);
+            Assert.That(_status, Is.EqualTo(400));
+            Assert.That(Text(refused!["error"]), Is.EqualTo("{\"code\":400,\"message\":\"Invalid requests[2].deleteDimension: Sorry, it is not possible to delete all non-frozen rows.\",\"status\":\"INVALID_ARGUMENT\"}"));
+            Assert.That(Keys(14), Is.EqualTo(new object?[] { "Key", "l1" }));
+
+            var deleted = DeleteMarkedRow(id, 14, 2, true);
+            Assert.That(_status, Is.EqualTo(200));
+            Assert.That(deleted!["replies"]!.AsArray(), Has.Count.EqualTo(4));
+            Assert.That(deleted["replies"]![0]!["deleteDeveloperMetadata"]!["deletedDeveloperMetadata"]!.AsArray(), Has.Count.EqualTo(1));
+            Assert.That(Keys(14), Is.EqualTo(new object?[] { "Key" }));
+            Assert.That(_mock.GetSheet(Book, 14).RowCount, Is.EqualTo(2));
+            Assert.That(_mock.DeveloperMetadataCount(Book), Is.EqualTo(0));
         }
 
         [Test]

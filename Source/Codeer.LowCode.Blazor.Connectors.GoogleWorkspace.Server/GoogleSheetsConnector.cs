@@ -231,10 +231,12 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 {
                     var rowNumber = await CheckAnchoredRowAsync(definition, anchor, key, Array.Empty<string>(), null);
                     if (rowNumber == null) return new ConnectorDeleteResult();
+                    //消す行のほかに、固定していない行が無い (見出しを固定して、下の余った行を消してあるタブの、最後の 1 件)
+                    var isLastUnfrozenRow = sheet.FrozenRowCount < rowNumber.Value && sheet.RowCount - sheet.FrozenRowCount <= 1;
                     bool wasAnchoredRow;
                     try
                     {
-                        wasAnchoredRow = await _connection.DeleteAnchoredRowAsync(definition.SheetId, anchor, rowNumber.Value);
+                        wasAnchoredRow = await _connection.DeleteAnchoredRowAsync(definition.SheetId, anchor, rowNumber.Value, isLastUnfrozenRow);
                     }
                     catch (GoogleWorkspaceException e) when (e.Kind == GoogleWorkspaceErrorKind.InvalidRequest)
                     {

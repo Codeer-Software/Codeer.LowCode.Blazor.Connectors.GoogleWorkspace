@@ -92,6 +92,7 @@ namespace GoogleWorkspace.Mock
                             SheetId = t!["sheetId"]?.GetValue<int>() ?? 0,
                             Title = t["title"]!.GetValue<string>(),
                             RowCount = t["rowCount"]?.GetValue<int>() ?? 1000,
+                            FrozenRowCount = t["frozenRowCount"]?.GetValue<int>() ?? 0,
                             ProtectedColumns = (t["protectedColumns"] as JsonArray ?? new()).Select(e => e!.GetValue<int>()).ToList(),
                         };
                         foreach (var row in t["rows"] as JsonArray ?? new())
@@ -508,6 +509,9 @@ namespace GoogleWorkspace.Mock
                 for (var i = 0; i < spreadsheet.Sheets.Count; i++)
                 {
                     var sheet = spreadsheet.Sheets[i];
+                    var grid = new JsonObject { ["rowCount"] = sheet.RowCount, ["columnCount"] = Math.Max(26, LastColumn(sheet)) };
+                    //実測: 固定した行が無ければ、項目ごと無い
+                    if (sheet.FrozenRowCount != 0) grid["frozenRowCount"] = sheet.FrozenRowCount;
                     //実測 (REQ-01 の 2): タブの ID・並びの番号は 0 でも入る
                     var properties = new JsonObject
                     {
@@ -515,7 +519,7 @@ namespace GoogleWorkspace.Mock
                         ["title"] = sheet.Title,
                         ["index"] = i,
                         ["sheetType"] = "GRID",
-                        ["gridProperties"] = new JsonObject { ["rowCount"] = sheet.RowCount, ["columnCount"] = Math.Max(26, LastColumn(sheet)) },
+                        ["gridProperties"] = grid,
                     };
                     sheets.Add(new JsonObject { ["properties"] = properties });
                 }
@@ -764,7 +768,7 @@ namespace GoogleWorkspace.Mock
             return new MockResponse(200, new JsonObject { ["spreadsheetId"] = spreadsheet.SpreadsheetId, ["totalUpdatedCells"] = cellsUpdated });
         }
 
-        //spreadsheets.batchUpdate (deleteDimension の行・updateSheetProperties の title・createDeveloperMetadata・deleteDeveloperMetadata だけ)
+        //spreadsheets.batchUpdate (deleteDimension と appendDimension の行・updateSheetProperties の title・createDeveloperMetadata・deleteDeveloperMetadata だけ)
         //実物は、どれかの要求が断られると全部を行わない。モックは順に行い、断られた所で止まる (前の要求は戻さない)。コネクターの送る組み合わせでは、結果が同じになる
         MockResponse BatchUpdate(MockSpreadsheet spreadsheet, string body)
         {
@@ -785,6 +789,9 @@ namespace GoogleWorkspace.Mock
                     //実測: 列を保護しているタブは、行を消せない
                     if (sheet.ProtectedColumns.Count != 0)
                         throw new MockError(400, "Invalid requests[" + index.ToString(CultureInfo.InvariantCulture) + "].deleteDimension: " + ProtectedMessage);
+                    //実測: 固定していない行が 1 行も残らない削除は断られる
+                    if (sheet.FrozenRowCount != 0 && start <= sheet.FrozenRowCount && end == sheet.RowCount)
+                        throw new MockError(400, "Invalid requests[" + index.ToString(CultureInfo.InvariantCulture) + "].deleteDimension: Sorry, it is not possible to delete all non-frozen rows.");
                     for (var i = end - 1; start <= i; i--) if (i < sheet.Rows.Count) sheet.Rows.RemoveAt(i);
                     sheet.RowCount -= end - start;
                     replies.Add(new JsonObject());
@@ -832,6 +839,14 @@ namespace GoogleWorkspace.Mock
                     var deleted = new JsonObject();
                     if (matched.Count != 0) deleted["deletedDeveloperMetadata"] = new JsonArray(matched.Select(e => (JsonNode)MetadataJson(e)).ToArray());
                     replies.Add(new JsonObject { ["deleteDeveloperMetadata"] = deleted });
+                }
+                else if (item?["appendDimension"] is JsonObject append)
+                {
+                    var sheetId = append["sheetId"]?.GetValue<int>() ?? 0;
+                    var sheet = spreadsheet.Sheets.FirstOrDefault(e => e.SheetId == sheetId) ?? throw new MockError(400, "No grid with id: " + sheetId.ToString(CultureInfo.InvariantCulture));
+                    if (append["dimension"]?.GetValue<string>() != "ROWS") throw new MockError(400, "The mock supports only ROWS.");
+                    sheet.RowCount += append["length"]!.GetValue<int>();
+                    replies.Add(new JsonObject());
                 }
                 else if (item?["updateSheetProperties"]?["properties"] is JsonObject properties)
                 {

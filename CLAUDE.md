@@ -77,7 +77,7 @@ dotnet build-server shutdown
   (`"C:/Program Files/Microsoft Visual Studio/<版>/<エディション>/MSBuild/Current/Bin/MSBuild.exe" <csproj> -restore -m:1 -v:m -p:UseSharedCompilation=false -nodeReuse:false`)
 - dotnet CLI は `MSBUILDDISABLENODEREUSE=1` と `-m:1`。終わったら `dotnet build-server shutdown`
 - ソース (`.cs`・`.csproj`・`.md`・`.json`) は CRLF・UTF-8
-- `.Test` は 280 件・3 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
+- `.Test` は 285 件・3 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
   - `SettingsTest`: 接続文字列の読み取りと誤り・鍵が文言に出ないこと
   - `ConnectionTest`: 偽物の HTTP (`FakeHandler`) で、JWT の形と署名・トークンの持ち回り・401 / 429 (1 分ごとの割り当ての形は、長めの間隔と案内の文言) / 5xx・書き込みを送り直さないこと・リダイレクト。既定の送信が応答を gzip で求めて展開すること・展開できない gzip の応答を通信の失敗として扱うこと (ループバックのサーバー)
   - `DefinitionTest`: 型の推定・見出しの誤り (見出しのセルがエラーのときは、そのセルを示す。見出しの最後のセルがエラーのときも)・メタ情報のファイル (書き出し・KeepType・読めないファイル)
@@ -121,7 +121,7 @@ dotnet build-server shutdown
 
 ### 読み出し
 
-- `spreadsheets.get` (タイトルと行数) → グリッド (`spreadsheets.get?ranges='タイトル'!見出しの行:行数&fields=sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(effectiveValue))))`)。
+- `spreadsheets.get` (タイトル・行数・固定した行の数) → グリッド (`spreadsheets.get?ranges='タイトル'!見出しの行:行数&fields=sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(effectiveValue))))`)。
   応答の sheetId・startRow (見出しの行 - 1)・startColumn (0) を確かめる (`GridRows`)
 - 見出しがメタ情報と違えば例外 (メタ情報の更新を案内)。末尾の省略された空のセルは補う。全部空の行は飛ばす (打ち切らない)。空と `""` は null
 - キーのある表では、まだ使っていない行 (`IsUnusedRow`: キーが空で、ほかの書ける列の値が無いか `FALSE` だけ。`IsReadOnly` の列の値は、エラーも見ない) も飛ばす (下の方まで先にチェックボックスや数式を入れてある台帳を読むため)。
@@ -154,6 +154,8 @@ dotnet build-server shutdown
   1. その行にある目印を外す (`deleteDeveloperMetadata`。ID と位置 (`metadataLocation` + `EXACT_LOCATION`) の両方で指す。その行に無ければ何もしない)
   2. 同じ `metadataId` の目印を、その行に付け直す (目印が別の行に残っていれば、ID の重なりで 400 = 行が動いていたら、要求の全体が行われない)
   3. その行を消す (`deleteDimension`。付け直した目印は行と一緒に消える)
+  - 消す行のほかに、固定していない行が無いとき (見出しを固定して余りの行を消してあるタブの、最後の 1 件) だけ、3 の前に `appendDimension` で空の行を 1 つ足す (固定していない行が残らない削除は 400。実測)。
+    見分けるのは、タブを読んだときの `rowCount` と `frozenRowCount` (要求は増えない)
   - 400 で断られたら、目印の今の位置を読み直し、読んだ位置と違えば `Conflict` (「moved while deleting」。何も消えていない)。同じなら、Google の理由のまま (保護の `Forbidden` など)
   - 200 で、1 の応答に外した目印が無ければ、目印の行はほかの人に消されていて、詰まって同じ番号に来た行を消したので `WriteResultUnknown` (版の履歴から戻すよう伝える)
 - 同じプロセスの、同じスプレッドシートへの書き込みは `WriteLock` で 1 つずつ (錠は API の URL とスプレッドシートの ID ごと。接続が別でも同じ錠)

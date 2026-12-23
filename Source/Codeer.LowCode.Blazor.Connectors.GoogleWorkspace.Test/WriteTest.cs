@@ -385,6 +385,36 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(_h.MarkerCount, Is.EqualTo(0));
         }
 
+        [TestCase(1, 2, true)]
+        [TestCase(2, 3, true)]
+        [TestCase(1, 3, false)]
+        [TestCase(0, 2, false)]
+        public async Task 最後の1件は固定していない行がほかに無いときだけ空の行を足してから消す(int frozenRowCount, int rowCount, bool isAppended)
+        {
+            //見出しと、データの行が 1 つ。固定した行が 2 のときは、その行まで固定してあるタブ
+            _h.EditSheet(MockHarness.ProjectsSheet, s =>
+            {
+                s.Rows.RemoveRange(2, 2);
+                if (frozenRowCount == 2) s.Rows.Insert(1, new());
+                s.RowCount = rowCount;
+                s.FrozenRowCount = frozenRowCount;
+            });
+
+            AssertSucceeded(await _h.DeleteAsync("Project", "000031"));
+
+            Assert.That(await _h.ListAsync("Project", null), Is.Empty);
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+            var requests = JsonNode.Parse(_h.WriteRequests.Single().Body)!["requests"]!.AsArray();
+            Assert.That(requests.Select(e => ((JsonObject)e!).Single().Key), Is.EqualTo(isAppended
+                ? new[] { "deleteDeveloperMetadata", "createDeveloperMetadata", "appendDimension", "deleteDimension" }
+                : new[] { "deleteDeveloperMetadata", "createDeveloperMetadata", "deleteDimension" }));
+            if (isAppended) Assert.That(requests[2]!["appendDimension"]!.ToJsonString(), Is.EqualTo("{\"sheetId\":101,\"dimension\":\"ROWS\",\"length\":1}"));
+
+            //その後も足せる
+            AssertSucceeded(await _h.AddAsync("Project", "000034", FillProject));
+            Assert.That((await _h.ListAsync("Project", null)).Select(Id), Is.EqualTo(new[] { "000034" }));
+        }
+
         [Test]
         public async Task 削除はその行を消す()
         {
