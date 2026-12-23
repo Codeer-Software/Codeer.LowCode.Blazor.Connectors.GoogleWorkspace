@@ -80,13 +80,14 @@ dotnet build-server shutdown
 - `.Test` は 285 件・3 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
   - `SettingsTest`: 接続文字列の読み取りと誤り・鍵が文言に出ないこと
   - `ConnectionTest`: 偽物の HTTP (`FakeHandler`) で、JWT の形と署名・トークンの持ち回り・401 / 429 (1 分ごとの割り当ての形は、長めの間隔と案内の文言) / 5xx・書き込みを送り直さないこと・リダイレクト。既定の送信が応答を gzip で求めて展開すること・展開できない gzip の応答を通信の失敗として扱うこと (ループバックのサーバー)
-  - `DefinitionTest`: 型の推定・見出しの誤り (見出しのセルがエラーのときは、そのセルを示す。見出しの最後のセルがエラーのときも)・メタ情報のファイル (書き出し・KeepType・読めないファイル)
+  - `DefinitionTest`: 型の推定・見出しの誤り (見出しのセルがエラーのときは、そのセルを示す。見出しの最後のセルがエラーのときも)・メタ情報のファイル (書き出し・接続の情報を書かないこと・KeepType・読めないファイル)
   - `ReadTest` / `WriteTest`: モック + 本物のコネクター + 本体の `ModuleDataIO` (`MockHarness`)。データはモックの `mock-data.json` (テストごとに作り直す)
   - `MockShapeTest`: モックの応答の形が、実物で見た形 (`Docs/Details/TestResults.md`) と同じこと。コネクターを通さずにモックへ要求を渡して JSON を見る。実測した範囲だけ (エラーとトークンの口は、モックが実物と同じ所だけ)
   - `GoogleChatNotifierTest`: モックの Chat API
   - `GoogleChatMembersTest`: 利用者の一覧 (`GoogleChatMembers`)。モックの Chat API と、モックが返さない形 (アプリのメンバー・形の合わない名前・終わらない続き) を返す偽物の HTTP
   - `GoogleChatMentionNotifierTest`: メンションの届け方 (`.Extras`)。モックの Chat API と、結果の写し方だけを見る偽物の `IGoogleChatNotifier`
-  - `Live/`: 実物の Google (環境変数 `ConnectionStrings__GoogleSheetsLive`、書き込みは `GoogleWorkspaceTest__AllowWrite=1`、Chat は `GoogleWorkspaceTest__ChatKeyFile`・`ChatSpace`・`AllowSend=1`、配列数式の列がある表は `ConnectionStrings__GoogleSheetsLiveArray`)。足す行のキーは `clb-live-` で始め、最後に消す
+  - `Live/`: 実物の Google (環境変数 `ConnectionStrings__GoogleSheetsLive`、書き込みは `GoogleWorkspaceTest__AllowWrite=1`、Chat は `GoogleWorkspaceTest__ChatKeyFile`・`ChatSpace`・`AllowSend=1`、配列数式の列がある表は `ConnectionStrings__GoogleSheetsLiveArray`)。足す行のキーは `clb-live-` で始め、最後に消す。
+    続けて流すときは 1 分ほど空ける (1 回で、読み出しの割り当ての近くまで使う)。テストを足すときは、読み出しの回数を増やしすぎない
 - SeleniumTest (20 件・1 分半ほど。Chrome が要る): `MSBUILDDISABLENODEREUSE=1 dotnet build Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest -m:1` → **`dotnet build Example/LowCodeApp.Server -m:1 --no-incremental`** → `dotnet test ... --no-build`。
   **流す前に、いつも Example のサーバーを差分なしでビルドし直す** (テストのプロジェクトのビルドの後に。テストのプロジェクトのビルドが Example を差分ビルドすると、クライアントの出力が食い違って画面が動かない)。
   Example のサーバー (`LowCodeApp.Server` のビルド出力) を別プロセスで起動し、DB と App.zip は一時フォルダに作る。モックは同じテストのプロセスの中 (Kestrel)

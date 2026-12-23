@@ -19,7 +19,7 @@
 
 - 5xx の本文と `Retry-After` (57)・書き込みが 5xx で終わったときに、書けていることがあるか (58)。起こせない。出たときに控える
 - Chat の 429 (54)
-- 割り当ての残り: 4 回とも断られたときの文言・`values:batchGetByDataFilter` がどちらの割り当てに数えられるか・プロジェクトごとの割り当てと、1 分ごとでない割り当ての 429 の形・割り当てを引き上げたプロジェクト
+- 割り当ての残り: 4 回とも断られた書き込みの文言 (読み出しは見た)・`values:batchGetByDataFilter` がどちらの割り当てに数えられるか・プロジェクトごとの割り当てと、1 分ごとでない割り当ての 429 の形・割り当てを引き上げたプロジェクト
 - `HttpRequestError` による「つながる前の失敗」の分類
 
 組織と権限:
@@ -86,9 +86,9 @@ NuGet パッケージ:
 
 1. README の冒頭の注意書き (実物で確かめた範囲) を、1 で確かめた状態に合わせる (公開の前に実測を足したら、もう一度見る)
 2. Server・Designer・Extras の csproj の版 (0.1.0)・`PackageReleaseNotes` (英語・機能名 1 行) を確かめる。参照している本体の版が公開済みの最新でよいかを確かめる (いまの参照は 1.4.1。Extras は Extras.Server 0.42.0)
-3. パッケージを作り、Example とは別のホストに、プロジェクト参照でなくパッケージとして入れて確かめる。いまの 0.1.0 は確かめてある ([VerifiedBehavior.md](VerifiedBehavior.md) の 13 章・[Details/WorkLog.md](Details/WorkLog.md) の 4)。**公開の前に csproj やコードを変えたら、同じ手順でやり直す**:
+3. パッケージを作り、Example とは別のホストに、プロジェクト参照でなくパッケージとして入れて確かめる。前に一度、通してある ([VerifiedBehavior.md](VerifiedBehavior.md) の 13 章・[Details/WorkLog.md](Details/WorkLog.md) の 4)。その後に、コードを直し、パッケージにアイコンを足したので、**公開の前に、同じ手順でやり直す** (前任者のレビューが終わってから):
    1. パッケージを、リポジトリの外のフォルダに作る。Server と Extras は `dotnet pack <プロジェクト> -c Release -o <フォルダ>`。Designer は WPF なので、VS の MSBuild で Release をビルドする (`-restore -p:Configuration=Release -p:PackageOutputPath=<フォルダ>`。`-t:Pack` だけでは NU5026 で失敗する)
-   2. パッケージの中身を見る: `lib/` の DLL・README・LICENSE と、依存 (Server → 本体 1.4.1。Designer → Server 0.1.0・本体 1.4.1・本体の Designer 1.4.1。Extras → Server 0.1.0・Extras.Server 0.42.0)
+   2. パッケージの中身を見る: `lib/` の DLL・README・LICENSE・アイコン (`IconNuget.png`) と、依存 (Server → 本体 1.4.1。Designer → Server 0.1.0・本体 1.4.1・本体の Designer 1.4.1。Extras → Server 0.1.0・Extras.Server 0.42.0)
    3. `Source/Example` をリポジトリの外に写し (`bin`・`obj`・`.ide`・`designer.settings.Development.json` は除く)、`LowCodeApp.Server`・`LowCodeApp.Designer`・`Tools/UpdateMetadata`・`Tools/ListChatUsers` の csproj の、コネクターへのプロジェクト参照をパッケージ参照 (0.1.0) に替える
    4. 写しに `nuget.config` を置く: パッケージの入るフォルダ (`globalPackagesFolder`) を写しの隣にし、利用者のキャッシュ (`%USERPROFILE%\.nuget\packages`) は `fallbackPackageFolders` に、1 のフォルダを `packageSources` に書く
       (**利用者のキャッシュに、公開前の 0.1.0 を入れない**。入ると、公開した後も、その PC では手元で作った方が使われる)
@@ -99,6 +99,8 @@ NuGet パッケージ:
 
    相手は、モックで足りる (Google の側の動きは、パッケージにしても変わらない)。実物につなぐなら、写しのホストのビルド出力を、一時フォルダの DB と App.zip・環境変数の接続文字列で起動する (検証の環境が残っている間は、そのまま流せる)
 4. 公開はユーザーがする
+5. ふりかえりの文書 (`Docs/Retrospective.md`) を書く: 想定と違っていたこと・予定から変えたこと・次のコネクターを作る人への注意。手本は M365 のリポジトリの同じ名前の文書。
+   前任者のレビューの結果も入れたいので、レビューの後に書く (材料は [Details/WorkLog.md](Details/WorkLog.md) と [VerifiedBehavior.md](VerifiedBehavior.md) に残してある)
 
 ## 3. 読み出しを BigQuery に任せる設定 (大きい表向け)
 

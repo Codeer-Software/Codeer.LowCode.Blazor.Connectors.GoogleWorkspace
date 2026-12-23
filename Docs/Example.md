@@ -214,3 +214,16 @@ pwsh Source/Example/Data/start-example.ps1 -Https   # https://localhost:7137 で
   ログインの DB と App.zip はテストが一時フォルダに作るので、上の 2〜6 の手順は要りません。
   メンションの通知の通し (`MentionTest`): ユーザーの管理の画面でメンションされる人を作り、連絡の本文でメンションして保存して、モックの Chat に投稿が入ること・DM の無い人がいても保存とほかの人への通知が止まらないこと・連絡のタブも Chat の設定も無いアプリでほかの画面が動くこと
 - `Source/Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.DesignerTest`: この Example のデザイナを起動して、メタ情報の案内と更新を確かめます (VS の MSBuild でビルドしてから `dotnet test --no-build`)
+
+## テンプレートとの違い
+
+Web アプリとデザイナは、Starter (https://github.com/Codeer-Software/Codeer.LowCode.Blazor.Starter) の Cookie 認証のホストを元にしています。自分のアプリに組み込むときや、ホストを新しい版に合わせるときは、次のファイルを見てください。
+
+| ファイル | 違い |
+|---|---|
+| `LowCodeApp.Server/Infrastructure/DataService.cs` | `DbAccessor` の `Connectors` に `GoogleSheetsConnector` を渡す (表の定義は、配られたデザインのメタ情報のファイル) |
+| `LowCodeApp.Server/Infrastructure/ExceptionHandlerUtils.cs` | 保存と読み出しの失敗の文言 (書き込み済みで残った行・Google が断ったとき・権限が無いとき・行のずれ・結果不明・API の割り当て) と、読み出しの失敗のログ |
+| `LowCodeApp.Server/Extras/ExtrasApiTable.cs`・`Extras/MentionNotifierTable.cs`・`Infrastructure/SystemConfig.cs` | メンションの通知を Google Chat に送る結線 (`MentionApi` と届け方の対応表・設定 `GoogleChat`・`GoogleChatMention`) |
+| `LowCodeApp.Server/LowCodeApp.Server.csproj` | `.Server`・`.Extras` の参照 (利用者のアプリでは `PackageReference`) |
+| `LowCodeApp.Server/appsettings*.json` | データソース (Main = SQLite・GoogleSheets = Connector)・`GoogleChat`・`GoogleChatMention` |
+| `LowCodeApp.Designer/App.xaml.cs`・`DbAccessorFactory.cs`・csproj | `GoogleWorkspaceDesignerInitializer` の 3 つの呼び出しと、`.Designer` の参照 |

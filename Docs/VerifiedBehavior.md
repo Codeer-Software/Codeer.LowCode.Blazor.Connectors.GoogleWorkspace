@@ -62,7 +62,8 @@ Google の API (トークン・Sheets・Chat) が実際にどう答えるかを�
 - `error.details` の `ErrorInfo` は、`reason` が `RATE_LIMIT_EXCEEDED`、`metadata` に `quota_unit` (`1/min/{project}/{user}`)・`quota_limit_value` (`60`)・`window_start_time` などが入る
 - きっちり 60 回ではない (初めの 1 分に 106 回通った回がある。断られている間も、ところどころ通る)。断られ始めてから通るまでは 15〜30 秒ほど。`window_start_time` の 60 秒後を過ぎても断られるので、明ける時刻は応答から決められない
 - コネクターを通すと (間隔は 4・8・16 秒): 割り当てに当てた直後の読み出しは 3 回目 (14.7 秒) で通り、更新は目印を付ける要求が 4 回目 (30.6 秒後) で通って成功した。
-  断られ切った書き込みは、目印を付ける要求で止まり、何も書かれず目印も残らない (間隔を延ばす前の実測)。延ばした後の、4 回とも断られたときの文言は、実物では出ていない
+  断られ切った書き込みは、目印を付ける要求で止まり、何も書かれず目印も残らない (間隔を延ばす前の実測)。
+  4 回とも断られた読み出しの例外は、Google の文言 (`Quota exceeded for quota metric 'Read requests' and limit 'Read requests per minute per user' …`) の後に、コネクターの案内 (`A per-minute quota of the Google API was exceeded, and it did not recover while retrying. Wait about a minute and try again`) が付く
 
 ## 4. タブとグリッドの読み出し
 

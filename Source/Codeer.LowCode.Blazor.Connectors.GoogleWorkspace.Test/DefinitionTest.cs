@@ -252,6 +252,11 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             //行番号の列はファイルに書かない
             Assert.That(File.ReadAllText(MetadataPath), Does.Not.Contain("__row"));
 
+            //ファイルはデザインと一緒に配られるので、接続の情報 (スプレッドシートの ID・メールアドレス・鍵) は書かない
+            Assert.That(json.AsObject().Select(e => e.Key), Is.EqualTo(new[] { "Tables" }));
+            Assert.That(tables.SelectMany(e => e!.AsObject().Select(x => x.Key)).Distinct(), Is.EqualTo(new[] { "Name", "SheetId", "Title", "Key", "Columns" }));
+            Assert.That(File.ReadAllText(MetadataPath), Does.Not.Contain(MockHarness.SpreadsheetId).And.Not.Contain(TestKeys.Email).And.Not.Contain("PRIVATE KEY"));
+
             //ファイルを使うコネクターは、表の定義のためにスプレッドシートを読まない
             var (connector, io) = _h.CreateIO(MockHarness.ConnectionString(), GoogleSheetsMetadataFile.FromProject(_project));
             _h.Mock.ClearRequests();

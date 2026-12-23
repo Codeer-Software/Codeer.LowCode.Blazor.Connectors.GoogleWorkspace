@@ -59,6 +59,12 @@ Elaphos (Codeer.LowCode.Blazor) を Google Workspace につなぐコネクター
 
 ## 準備
 
+### 要るもの
+
+- .NET 8 と .NET 10 の SDK (.NET 10 は、Example の Web アプリと SeleniumTest)
+- Visual Studio (.NET デスクトップ開発。`.Designer`・Example のデザイナ・`.DesignerTest` が WPF のため)
+- Chrome (SeleniumTest)・PowerShell 7 (`start-example.ps1`)
+
 ### 手元に置くリポジトリ
 
 - このリポジトリ
