@@ -47,7 +47,7 @@ Elaphos (Codeer.LowCode.Blazor) を Google Workspace につなぐコネクター
 
 | 文書 | 内容 |
 |---|---|
-| [Details/WorkLog.md](Details/WorkLog.md) | 2026-12-22 までの作業の経過 (いつ・何を確かめ・何を直したか) |
+| [Details/WorkLog.md](Details/WorkLog.md) | 作業の経過 (いつ・何を確かめ・何を直したか) |
 | [Details/TestResults.md](Details/TestResults.md) | 実物に送った要求と応答の細部 (行った順) |
 | [Details/EnvironmentLog.md](Details/EnvironmentLog.md) | 検証の環境を作った・片付けた記録 |
 | `01`〜`03` ([01-GoogleWorkspace-API.md](01-GoogleWorkspace-API.md) など) | 作り始める前の、外部の調査者の資料。提案であって決定ではありません (食い違う所は CLAUDE.md が正) |

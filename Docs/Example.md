@@ -165,7 +165,7 @@ pwsh Source/Example/Data/start-example.ps1 -Https   # https://localhost:7137 で
 メニューの「連絡」(スプレッドシートの `Notes` のタブ) の本文 (Extras の RichTextField) で `@` を打って人を選び、保存すると、その人と Chat アプリのダイレクト メッセージに通知が投稿されます。
 投稿は「<送った人の表示名> さんが、連絡であなたをメンションしました」と、その連絡の画面へのリンクの 2 行です。
 
-**2026-12-22 時点: モックの Chat API につないだ通しを SeleniumTest (`MentionTest`) で確かめています。実物の Google Chat でも通しました** (利用者 1 人。画面でメンションして保存 → DM に投稿 → リンクで連絡の画面が開く。結果は `Docs/Details/TestResults.md` の「メンションの通知の通し」)。
+**2026-12-23 時点: モックの Chat API につないだ通しを SeleniumTest (`MentionTest`) で確かめています。実物の Google Chat でも通しました** (利用者 2 人。自分へのメンションと、ほかの利用者へのメンション。画面でメンションして保存 → その人の DM に投稿 → リンクで連絡の画面が開く。結果は `Docs/Details/TestResults.md` の「メンションの通知の通し」と「2 人目の利用者」)。
 届け方の仕様は [GoogleChat.md](GoogleChat.md) の「メンションの通知を Google Chat に送る」にあります。
 
 組み込んである所:
