@@ -6,6 +6,7 @@
 		<Nullable>enable</Nullable>
 		<GeneratePackageOnBuild>True</GeneratePackageOnBuild>
 		<Version>0.1.0</Version>
+		<PackageIcon>IconNuget.png</PackageIcon>
 		<Authors>Codeer</Authors>
 		<Company>Codeer</Company>
 		<Description>Google Workspace connector for Elaphos. Binds modules to tabs of a Google Sheets spreadsheet as a data source (list, search, aggregate, append, update and delete through the Sheets API with a service account) and posts notifications to Google Chat direct messages and allowed spaces.</Description>
@@ -34,6 +35,7 @@
 	<ItemGroup>
 		<None Include="..\..\README.md" Pack="true" PackagePath="\" />
 		<None Include="..\..\LICENSE" Pack="true" PackagePath="\" />
+		<None Include="..\..\IconNuget.png" Pack="true" PackagePath="\" Visible="false" />
 	</ItemGroup>
 
 </Project>

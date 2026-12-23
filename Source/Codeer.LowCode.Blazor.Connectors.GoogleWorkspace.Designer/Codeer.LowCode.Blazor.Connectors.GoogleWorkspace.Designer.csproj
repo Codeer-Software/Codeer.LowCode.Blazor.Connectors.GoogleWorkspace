@@ -7,6 +7,7 @@
 		<ImplicitUsings>enable</ImplicitUsings>
 		<GeneratePackageOnBuild>True</GeneratePackageOnBuild>
 		<Version>0.1.0</Version>
+		<PackageIcon>IconNuget.png</PackageIcon>
 		<Authors>Codeer</Authors>
 		<Company>Codeer</Company>
 		<Description>Designer support for Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server. Registers the specification document that AI assistants read when designing modules bound to tabs of Google Sheets spreadsheets, and adds a menu that updates the Google Sheets metadata file.</Description>
@@ -33,6 +34,7 @@
 	<ItemGroup>
 		<None Include="..\..\README.md" Pack="true" PackagePath="\" />
 		<None Include="..\..\LICENSE" Pack="true" PackagePath="\" />
+		<None Include="..\..\IconNuget.png" Pack="true" PackagePath="\" Visible="false" />
 	</ItemGroup>
 
 	<!-- AI 用の仕様ドキュメント。SpecDocCatalog に登録して ai-refresh が _specs/<名前>.md に書き出す -->
