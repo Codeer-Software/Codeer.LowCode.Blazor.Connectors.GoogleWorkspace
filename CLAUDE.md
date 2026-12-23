@@ -77,7 +77,7 @@ dotnet build-server shutdown
   (`"C:/Program Files/Microsoft Visual Studio/<版>/<エディション>/MSBuild/Current/Bin/MSBuild.exe" <csproj> -restore -m:1 -v:m -p:UseSharedCompilation=false -nodeReuse:false`)
 - dotnet CLI は `MSBUILDDISABLENODEREUSE=1` と `-m:1`。終わったら `dotnet build-server shutdown`
 - ソース (`.cs`・`.csproj`・`.md`・`.json`) は CRLF・UTF-8
-- `.Test` は 277 件・3 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
+- `.Test` は 280 件・3 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
   - `SettingsTest`: 接続文字列の読み取りと誤り・鍵が文言に出ないこと
   - `ConnectionTest`: 偽物の HTTP (`FakeHandler`) で、JWT の形と署名・トークンの持ち回り・401 / 429 (1 分ごとの割り当ての形は、長めの間隔と案内の文言) / 5xx・書き込みを送り直さないこと・リダイレクト。既定の送信が応答を gzip で求めて展開すること・展開できない gzip の応答を通信の失敗として扱うこと (ループバックのサーバー)
   - `DefinitionTest`: 型の推定・見出しの誤り (見出しのセルがエラーのときは、そのセルを示す。見出しの最後のセルがエラーのときも)・メタ情報のファイル (書き出し・KeepType・読めないファイル)
@@ -175,6 +175,7 @@ dotnet build-server shutdown
 ### 接続 (`GoogleClient`)
 
 - トークン: JWT (iss・scope・aud = トークンの URL・iat・exp = 1 時間) を jwt-bearer で送る。期限の 5 分前まで持ち回る。スコープは Sheets が `spreadsheets.readonly` (AllowWrite=false) / `spreadsheets`、Chat が `chat.bot`
+- やり直しを待つ間も、呼ぶ側の取り消し (`CancellationToken`) が効く (受け取るのは Chat の口だけ。本体の `IDataSourceConnector` には取り消しの口が無い)
 - 401 は 1 回だけトークンを取り直す。読み出しは 429・500 / 502 / 503 / 504・通信の失敗をやり直す (4 回まで。`Retry-After` が 60 秒を超えたら待たない)。書き込みは 429 だけ
   実物の Sheets の 429 には `Retry-After` が無い。待つ時間は、自前の間隔になる: ふつうは 1・2・4 秒 + ゆらぎ (`GetBackoff`)。
   1 分ごとの割り当ての 429 (`error.details` に、`reason` が `RATE_LIMIT_EXCEEDED` で `metadata.quota_unit` が `1/min` で始まる `ErrorInfo`。`IsPerMinuteQuota`) は 4・8・16 秒 + ゆらぎ (`GetQuotaBackoff`。1 分を待ち切る長さにはしない: 画面の要求が手前のプロキシの時間切れに掛かる)。

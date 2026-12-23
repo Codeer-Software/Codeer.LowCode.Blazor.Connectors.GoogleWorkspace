@@ -108,7 +108,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test.Harness
         internal GoogleSheetsConnection CreateConnection(string connectionString)
             => new(CreateSettings(connectionString), Handler)
             {
-                Delay = e =>
+                Delay = (e, _) =>
                 {
                     lock (Delays) Delays.Add(e);
                     return Task.CompletedTask;
@@ -129,7 +129,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test.Harness
             edit?.Invoke(settings);
             return new GoogleChatMembers(settings, Handler)
             {
-                Delay = e =>
+                Delay = (e, _) =>
                 {
                     lock (Delays) Delays.Add(e);
                     return Task.CompletedTask;
@@ -152,7 +152,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test.Harness
             edit?.Invoke(settings);
             return new GoogleChatNotifier(settings, Handler)
             {
-                Delay = e =>
+                Delay = (e, _) =>
                 {
                     lock (Delays) Delays.Add(e);
                     return Task.CompletedTask;

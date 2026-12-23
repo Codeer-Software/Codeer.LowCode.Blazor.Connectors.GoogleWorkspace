@@ -155,6 +155,29 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(_h.Mock.Messages, Has.Count.EqualTo(1));
         }
 
+        [TestCase("/token", 503, GoogleChatNotificationStatus.Failed)]
+        [TestCase("findDirectMessage", 503, GoogleChatNotificationStatus.Failed)]
+        [TestCase("/messages", 429, GoogleChatNotificationStatus.Unknown)]
+        public async Task やり直しを待つ間も取り消せる(string path, int status, GoogleChatNotificationStatus expected)
+        {
+            _h.Mock.AddFault(new MockFault { Method = path == "findDirectMessage" ? "GET" : "POST", PathContains = path, Status = status });
+            using var source = new CancellationTokenSource();
+            bool? canceled = null;
+            var notifier = _h.CreateNotifier();
+            notifier.Delay = (_, token) =>
+            {
+                source.Cancel();
+                canceled = token.IsCancellationRequested;
+                return Task.Delay(1, token);
+            };
+
+            var result = await notifier.SendAsync(Notification(new ChatDirect(User1)), source.Token);
+
+            Assert.That(canceled, Is.True);
+            Assert.That((result.Status, result.ReasonCode), Is.EqualTo((expected, GoogleChatReasonCodes.Canceled)));
+            Assert.That(_h.Mock.Messages, Is.Empty);
+        }
+
         [Test]
         public async Task 投稿の429が続けばFailedで送り直せる()
         {

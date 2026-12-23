@@ -43,7 +43,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         internal SemaphoreSlim WriteLock { get; }
 
         //テストで待ち時間・時刻を差し替える口
-        internal Func<TimeSpan, Task> Delay
+        internal Func<TimeSpan, CancellationToken, Task> Delay
         {
             get => _client.Delay;
             set => _client.Delay = value;

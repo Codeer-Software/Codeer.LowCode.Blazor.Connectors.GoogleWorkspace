@@ -31,7 +31,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         DateTimeOffset _tokenExpires;
 
         //テストで待ち時間・時刻を差し替える口
-        internal Func<TimeSpan, Task> Delay { get; set; } = Task.Delay;
+        internal Func<TimeSpan, CancellationToken, Task> Delay { get; set; } = Task.Delay;
         internal Func<DateTimeOffset> Now { get; set; } = () => DateTimeOffset.UtcNow;
 
         /// <summary>取ったトークンの数 (持ち回りを確かめるテスト用)。</summary>
@@ -114,7 +114,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 {
                     if (attempt < MaxAttempts)
                     {
-                        await Delay(GetBackoff(attempt));
+                        await Delay(GetBackoff(attempt), cancellationToken);
                         continue;
                     }
                     throw new GoogleWorkspaceException($"{_service}: could not reach the token endpoint of Google to sign in (network error or timeout), so nothing was sent to Google.", GoogleWorkspaceErrorKind.ServiceUnavailable, e);
@@ -125,7 +125,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                     var status = (int)response.StatusCode;
                     if ((status == 429 || 500 <= status) && attempt < MaxAttempts)
                     {
-                        await Delay(GetRetryAfter(response) is { } wait && wait <= MaxRetryAfter ? wait : GetBackoff(attempt));
+                        await Delay(GetRetryAfter(response) is { } wait && wait <= MaxRetryAfter ? wait : GetBackoff(attempt), cancellationToken);
                         continue;
                     }
                     var text = await ReadTextAsync(response, cancellationToken) ?? string.Empty;
@@ -201,7 +201,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                                 GoogleWorkspaceErrorKind.WriteResultUnknown, e);
                         if (attempt < MaxAttempts)
                         {
-                            await Delay(GetBackoff(attempt));
+                            await Delay(GetBackoff(attempt), cancellationToken);
                             continue;
                         }
                         throw new GoogleWorkspaceException($"{_service}: could not reach Google (network error or timeout).", GoogleWorkspaceErrorKind.ServiceUnavailable, e);
@@ -235,7 +235,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                         var wait = GetRetryAfter(response) ?? (isPerMinuteQuota ? GetQuotaBackoff(attempt) : GetBackoff(attempt));
                         if (wait <= MaxRetryAfter)
                         {
-                            await Delay(wait);
+                            await Delay(wait, cancellationToken);
                             continue;
                         }
                     }

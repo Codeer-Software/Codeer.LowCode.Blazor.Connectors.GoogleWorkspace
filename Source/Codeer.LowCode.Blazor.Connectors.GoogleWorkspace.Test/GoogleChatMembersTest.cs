@@ -104,7 +104,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         {
             handler = new FakeHandler((request, _) => request.Uri.Host == "token.example.test" ? FakeHandler.Token() : api(request));
             var settings = new GoogleChatSettings { ServiceAccountEmail = TestKeys.Email, PrivateKey = TestKeys.PrivateKeyPem, ApiUrl = "https://chat.example.test/", TokenUrl = "https://token.example.test/token" };
-            return new GoogleChatMembers(settings, handler) { Delay = _ => Task.CompletedTask };
+            return new GoogleChatMembers(settings, handler) { Delay = (_, _) => Task.CompletedTask };
         }
 
         [Test]

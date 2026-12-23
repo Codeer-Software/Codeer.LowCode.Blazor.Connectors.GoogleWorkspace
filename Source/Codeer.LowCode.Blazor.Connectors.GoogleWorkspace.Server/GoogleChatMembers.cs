@@ -35,7 +35,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         readonly GoogleClient _client;
 
         //テストで待ち時間を差し替える口
-        internal Func<TimeSpan, Task> Delay
+        internal Func<TimeSpan, CancellationToken, Task> Delay
         {
             get => _client.Delay;
             set => _client.Delay = value;

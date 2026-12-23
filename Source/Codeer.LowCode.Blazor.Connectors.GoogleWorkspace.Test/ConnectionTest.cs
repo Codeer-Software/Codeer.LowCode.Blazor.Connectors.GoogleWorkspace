@@ -39,7 +39,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             var settings = GoogleSheetsConnectionSettings.FromDataSource(new DataSource { Name = "GS", ConnectionString = connectionString })!;
             return new GoogleSheetsConnection(settings, fake)
             {
-                Delay = e =>
+                Delay = (e, _) =>
                 {
                     _delays.Add(e);
                     return Task.CompletedTask;
@@ -433,7 +433,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
                 ("ApiUrl", url + "/"), ("TokenUrl", url + "/token"));
             return new GoogleSheetsConnection(GoogleSheetsConnectionSettings.FromDataSource(new DataSource { Name = "GS", ConnectionString = connectionString })!, null)
             {
-                Delay = e =>
+                Delay = (e, _) =>
                 {
                     _delays.Add(e);
                     return Task.CompletedTask;
