@@ -717,6 +717,22 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         [Test]
+        public void 数式のまま読むとイコールで始まる文字は数式と同じ形で返る()
+        {
+            //2026-12-23 に実測。RAW で書いた「=1+1」は文字のまま入り、数式のまま読む要求 (FORMULA) には、本物の数式と同じ文字で返る (見分けられない)。
+            //グリッドでは、文字は effectiveValue.stringValue、数式は計算した後の値
+            Append("Add", "[\"n1\",\"=1+1\"]");
+            _mock.EditSheet(Book, 9, s => s.Rows[1][1] = MockCell.FromJson(JsonNode.Parse("{\"formula\":\"=1+1\",\"value\":2}")));
+
+            Assert.That(Text(ReadMarked(Mark(9, 4).Id)!["valueRanges"]![0]!["valueRange"]!["values"]), Is.EqualTo("[[\"n1\",\"=1+1\"]]"));
+            Assert.That(ReadMarked(Mark(9, 2).Id)!["valueRanges"]![0]!["valueRange"]!["values"]![0]![1]!.GetValue<string>(), Is.EqualTo("=1+1"));
+
+            var rows = Grid("'Add'!1:10", "values(effectiveValue)")["data"]![0]!["rowData"]!.AsArray();
+            Assert.That(Text(rows[3]!["values"]![1]), Is.EqualTo("{\"effectiveValue\":{\"stringValue\":\"=1+1\"}}"));
+            Assert.That(Text(rows[1]!["values"]![1]), Is.EqualTo("{\"effectiveValue\":{\"numberValue\":2}}"));
+        }
+
+        [Test]
         public void 読むだけのトークンでは目印で指す読み出しと目印のGETは403()
         {
             //REQ-01 の 35 (D35b・D35d。2026-12-21 に実測)。グリッドの読み出し (D35a) は通る。コードがこの 2 つを送るのは AllowWrite=true (読み書きのスコープ) のときだけ

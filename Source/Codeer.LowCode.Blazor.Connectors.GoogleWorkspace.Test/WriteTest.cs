@@ -1,6 +1,7 @@
 using Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server;
 using Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test.Harness;
 using Codeer.LowCode.Blazor.DataIO;
+using Codeer.LowCode.Blazor.DataIO.Connectors;
 using Codeer.LowCode.Blazor.Repository.Data;
 using Codeer.LowCode.Blazor.Repository.Match;
 using GoogleWorkspace.Mock;
@@ -93,6 +94,32 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(definition.FindColumn("DueDate")!.Type, Is.EqualTo(Server.SheetsColumnType.Date));
             var item = (await _h.ListAsync("Project", Value("Id.Value", MatchComparison.Equal, "000031"))).Single();
             Assert.That(Field<DateFieldData>(item, "DueDate")!.Value, Is.EqualTo(new DateOnly(2027, 3, 1)));
+        }
+
+        [Test]
+        public async Task 空の文字のキーでの作成はGUIDを採番しキーを空の文字にする更新は断る()
+        {
+            //空の文字をそのまま書くと、キーの空の行ができて、タブが読めなくなる。コネクターをじかに呼んで確かめる (本体が空の文字のキーを渡すことがあるかは見ていない)
+            var (connector, _) = _h.CreateIO(MockHarness.ConnectionString());
+            var inserted = await connector.InsertAsync(new ConnectorInsertCommand
+            {
+                TableName = "Requests",
+                KeyColumnNames = new() { "OperationId" },
+                Values = new() { new() { ColumnName = "OperationId", Value = "" }, new() { ColumnName = "Title", Value = "点検依頼" } },
+            });
+            Assert.That(Guid.TryParse((string)inserted.KeyValues.Single(), out _), Is.True);
+            Assert.That(_h.Rows(MockHarness.RequestsSheet)[3][0], Is.EqualTo(inserted.KeyValues.Single()));
+
+            var existing = _h.Rows(MockHarness.RequestsSheet)[1][0]!;
+            var e = Assert.CatchAsync<GoogleWorkspaceException>(() => connector.UpdateAsync(new ConnectorUpdateCommand
+            {
+                TableName = "Requests",
+                Key = new() { new() { ColumnName = "OperationId", Value = existing } },
+                Values = new() { new() { ColumnName = "OperationId", Value = "" } },
+            }));
+            Assert.That(e!.Message, Does.Contain("cannot be made empty"));
+            Assert.That(_h.Rows(MockHarness.RequestsSheet)[1][0], Is.EqualTo(existing));
+            Assert.That(await _h.ListAsync("Request", null), Has.Count.EqualTo(3));
         }
 
         [Test]
@@ -454,6 +481,31 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(2, 4, MockHarness.Cell(new JsonObject { ["formula"] = "=SUM(1,2)", ["value"] = 3 })));
 
             var result = await _h.UpdateAsync("Project", "000031", d => d.Fields["Amount"] = new NumberFieldData { Value = 1m });
+            Assert.That(result.ExceptionMessage, Does.Contain("formula"));
+            Assert.That(_h.WriteRequests, Is.Empty);
+        }
+
+        [Test]
+        public async Task イコールで始まる文字を保存した項目も更新できる()
+        {
+            //実物は、RAW で書いた「=」で始まる文字を文字のまま持ち、数式のまま読む要求には、数式と同じ形 (=1+1) で返す (実測)。数式と取り違えて断らない
+            AssertSucceeded(await _h.UpdateAsync("Project", "000031", d => d.Fields["Name"] = new TextFieldData { Value = "=====" }));
+            AssertSucceeded(await _h.UpdateAsync("Project", "000031", d => d.Fields["Name"] = new TextFieldData { Value = "=1+1" }));
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet).Single(e => (string?)e[0] == "000031")[1], Is.EqualTo("=1+1"));
+            Assert.That((await _h.ListAsync("Project", Value("Id.Value", MatchComparison.Equal, "000031"))).Single().Fields["Name"], Is.InstanceOf<TextFieldData>().And.Property("Value").EqualTo("=1+1"));
+
+            AssertSucceeded(await _h.UpdateAsync("Project", "000031", d => d.Fields["Name"] = new TextFieldData { Value = "点検" }));
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet).Single(e => (string?)e[0] == "000031")[1], Is.EqualTo("点検"));
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+        }
+
+        [Test]
+        public async Task 文字の列の数式は結果が文字でも上書きしない()
+        {
+            await _h.ListAsync("Project", null);
+            _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(2, 1, MockHarness.Cell(new JsonObject { ["formula"] = "=\"=a\"&\"b\"", ["value"] = "=ab" })));
+
+            var result = await _h.UpdateAsync("Project", "000031", d => d.Fields["Name"] = new TextFieldData { Value = "x" });
             Assert.That(result.ExceptionMessage, Does.Contain("formula"));
             Assert.That(_h.WriteRequests, Is.Empty);
         }

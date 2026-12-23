@@ -26,7 +26,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             _ => "#ERROR!",
         };
 
-        static readonly Regex NumberText = new(@"^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?$", RegexOptions.CultureInvariant);
+        static readonly Regex NumberText = new(@"^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)([eE][+-]?[0-9]+)?\z", RegexOptions.CultureInvariant);
 
         /// <summary>数値を decimal にする。decimal に入らない値 (桁あふれ・NaN・無限大) は GoogleWorkspaceException。</summary>
         internal static decimal ToDecimal(object value)
@@ -125,8 +125,9 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                         case DateTime dateTime: converted = DateTime.SpecifyKind(dateTime, DateTimeKind.Unspecified); return true;
                         case DateOnly date: converted = date.ToDateTime(TimeOnly.MinValue); return true;
                         case DateTimeOffset offset: converted = offset.DateTime; return true;
-                        case string s when DateTime.TryParse(s.Trim(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed):
-                            converted = DateTime.SpecifyKind(parsed, DateTimeKind.Unspecified);
+                        //Z や時差の付いた文字も、書かれた時刻のまま読む (DateTime.TryParse は、サーバーの時刻帯の時刻に換算する)
+                        case string s when DateTimeOffset.TryParse(s.Trim(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var parsed):
+                            converted = DateTime.SpecifyKind(parsed.DateTime, DateTimeKind.Unspecified);
                             return true;
                     }
                     return false;

@@ -101,7 +101,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             if (command.KeyColumnNames.Count != 1 || command.KeyColumnNames[0] != definition.KeyColumn) throw KeyNotBound(definition);
             var values = Values(definition, command.Values, true);
             var key = definition.Key;
-            if (!values.TryGetValue(key.Name, out var keyValue) || keyValue == null)
+            //空の文字のキーは、キーなしと同じ (そのまま書くと、キーの空の行ができて、タブが読めなくなる)
+            if (!values.TryGetValue(key.Name, out var keyValue) || keyValue == null || keyValue is string { Length: 0 })
             {
                 if (key.Type != SheetsColumnType.String)
                     throw new GoogleWorkspaceException($"The key column '{key.Name}' of table '{definition.Name}' is not text, so the connector cannot make a key. Enter the key.", GoogleWorkspaceErrorKind.InvalidRequest);
@@ -175,7 +176,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 //キーを変える更新は、ほかの行と重ならないこと
                 if (values.TryGetValue(definition.KeyColumn, out var newKey))
                 {
-                    if (newKey == null || !SheetsValues.TryConvert(definition.Key.Type, newKey, out var newKeyConverted))
+                    if (newKey == null || newKey is string { Length: 0 } || !SheetsValues.TryConvert(definition.Key.Type, newKey, out var newKeyConverted))
                         throw new GoogleWorkspaceException($"The key column '{definition.KeyColumn}' of table '{definition.Name}' cannot be made empty.", GoogleWorkspaceErrorKind.InvalidRequest);
                     var other = FindRow(definition, sheet, newKeyConverted);
                     if (0 <= other && other != index)
@@ -190,7 +191,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 var anchor = await _connection.CreateRowAnchorAsync(definition.Name, definition.SheetId, sheet.RowNumbers[index]);
                 try
                 {
-                    if (await CheckAnchoredRowAsync(definition, anchor, key, values.Keys) == null) return new ConnectorUpdateResult { IsUpdated = false };
+                    if (await CheckAnchoredRowAsync(definition, anchor, key, values.Keys, row) == null) return new ConnectorUpdateResult { IsUpdated = false };
                     //書く前に行が消されていれば、どのセルも書かれない
                     var updated = await _connection.UpdateAnchoredRowAsync(anchor, cells);
                     return new ConnectorUpdateResult { IsUpdated = 0 < updated };
@@ -226,7 +227,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 var deleted = false;
                 try
                 {
-                    var rowNumber = await CheckAnchoredRowAsync(definition, anchor, key, Array.Empty<string>());
+                    var rowNumber = await CheckAnchoredRowAsync(definition, anchor, key, Array.Empty<string>(), null);
                     if (rowNumber == null) return new ConnectorDeleteResult();
                     bool wasAnchoredRow;
                     try
@@ -282,7 +283,12 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// 目印の行を数式のまま読み、キーが読んだときのままか (目印を付けるまでに行がずれていないか)・書くセルに数式が無いかを確かめ、目印の今の行番号を返す。
         /// 目印の行が無ければ (行が消された) null。
         /// </summary>
-        async Task<int?> CheckAnchoredRowAsync(SheetsTableDefinition definition, long anchor, object key, IEnumerable<string> writeColumns)
+        /// <remarks>
+        /// 数式のまま読むと、文字として入っている「=」で始まる値 (RAW で書いた <c>=====</c> や <c>=1+1</c>) も、数式と同じ形で返る (実測)。
+        /// 見分けるのに、タブを読んだときの値 (<paramref name="readRow"/>。計算した後の値) を使う: 同じ文字なら、数式でなく文字。
+        /// 数式の結果が、その数式と同じ文字になるセル (<c>=A1</c> で、A1 の文字が <c>=A1</c>) だけは、文字と見分けられない。
+        /// </remarks>
+        async Task<int?> CheckAnchoredRowAsync(SheetsTableDefinition definition, long anchor, object key, IEnumerable<string> writeColumns, IReadOnlyDictionary<string, object?>? readRow)
         {
             var read = await _connection.ReadAnchoredRowAsync(definition.Name, anchor);
             if (read == null) return null;
@@ -303,9 +309,13 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             foreach (var name in writeColumns)
             {
                 var column = definition.FindColumn(name)!;
-                if (column.Index < cells.Count && cells[column.Index].ValueKind == JsonValueKind.String && cells[column.Index].GetString()!.StartsWith('='))
-                    throw new GoogleWorkspaceException($"The cell of row {rowNumber.ToString(CultureInfo.InvariantCulture)}, column '{name}' of table '{definition.Name}' has a formula, so it is not overwritten. " +
-                        "Update the Google Sheets metadata (the column becomes read-only).", GoogleWorkspaceErrorKind.InvalidRequest);
+                if (cells.Count <= column.Index || cells[column.Index].ValueKind != JsonValueKind.String) continue;
+                var text = cells[column.Index].GetString()!;
+                if (!text.StartsWith('=')) continue;
+                //タブを読んだときの値と同じ文字なら、数式でなく、文字として入っている値
+                if (readRow != null && readRow.TryGetValue(name, out var readValue) && readValue is string readText && string.Equals(readText, text, StringComparison.Ordinal)) continue;
+                throw new GoogleWorkspaceException($"The cell of row {rowNumber.ToString(CultureInfo.InvariantCulture)}, column '{name}' of table '{definition.Name}' has a formula, so it is not overwritten. " +
+                    "Update the Google Sheets metadata (the column becomes read-only).", GoogleWorkspaceErrorKind.InvalidRequest);
             }
             return rowNumber;
         }

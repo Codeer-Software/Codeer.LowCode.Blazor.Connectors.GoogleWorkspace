@@ -79,7 +79,7 @@ Sheets と Chat を、**会社で使っている Google Workspace の組織**の
 
 ### 担当者の PC
 
-- PowerShell 7 (5 章のひな形が使う。Windows に最初から入っている 5.1 では動きません)・.NET 8 と .NET 10 の SDK・Visual Studio ([Handover.md](Handover.md) の「準備」)
+- PowerShell 7 (5 章のひな形が使う。Windows に最初から入っている 5.1 では動きません)・.NET 8 と .NET 10 の SDK・Visual Studio (ビルドの手順は [Handover.md](Handover.md) の「準備」)
 - 画面の操作用のブラウザー。会社のアカウントでログインして操作します (個人の Google アカウントと取り違えない)
 
 ### 担当者が先に決めること
@@ -407,7 +407,7 @@ $GoogleTest.Kit = @{
     space        = ''
     userNoDm     = ''
 }
-# Live/ のテストと Example が読む環境変数を、この PowerShell のプロセスにだけ入れる (値は表示しない)。
+# Live/ のテストが読む環境変数を、この PowerShell のプロセスにだけ入れる (値は表示しない)。
 # -AllowWrite で行の追加・更新・削除のテスト、-AllowSend で Chat への投稿のテストも動く
 function Set-GoogleTestEnvironment([switch]$AllowWrite, [switch]$AllowSend) {
     $b = [System.Data.Common.DbConnectionStringBuilder]::new()
@@ -753,7 +753,7 @@ Claude Code が、キットの番号で 1 つずつ送ります (5 章の `Invok
 | Chat アプリ | 担当者がインストールしてある (DM が 1 つ)。利用者 B は、一度インストールして、アンインストールした |
 | テスト用のスペース | 1 つ (メンバーは担当者と利用者 B。アプリを足してある)。ID は、検証用のスクリプトの `ChatSpace` |
 | Live 用のブック | 担当者のマイドライブ。`Projects`・`Requests` と、連絡のタブ `Notes` (見出しだけ)。`Notes` のタブの ID は `$HOME\.clb-google-test\notes-sheet-id.txt`。`Live/` のテストと Example の期待値が、このブックの行に合わせてある |
-| REQ-01 用・コピーのブック | ゴミ箱の中 (空にしていない。サービス アカウントへの共有も付いたまま)。**ゴミ箱の中でも、API から読めて書ける** (`LiveArrayFormulaTest` は、コピーのブックを使う) |
+| REQ-01 用・コピーのブック | ゴミ箱の中 (空にしていない。サービス アカウントへの共有も付いたまま)。**ゴミ箱の中でも、API から読めて書ける** (`LiveArrayFormulaTest` は、コピーのブックを使う)。ドライブは、ゴミ箱に入れてから 30 日で完全に削除する、という理解 (確かめていない)。リリースまで使うなら、その前にゴミ箱から戻す |
 | 利用者 B (もとからあるダミーの利用者) | 担当者がログインできるようにしてある。Chat アプリは入れていない (公開設定には入っているので、入れ直せる)。テスト用のスペースのメンバー。`users/数字` は控えていない (要るときは `Tools/ListChatUsers` で引く) |
 | 担当者の特権管理者の権限 | 付いたまま (リリースの後に返す) |
 | 組織の設定 | 検証のために変えていない |

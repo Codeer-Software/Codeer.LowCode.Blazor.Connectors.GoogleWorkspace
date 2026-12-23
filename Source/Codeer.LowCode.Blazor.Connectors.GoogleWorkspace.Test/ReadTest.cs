@@ -416,5 +416,16 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             var one = await h.ListAsync("ProjectRow", Value("Id.Value", MatchComparison.Equal, "3"));
             Assert.That(one.Select(e => Text(e, "Code")), Is.EqualTo(new[] { "000032" }));
         }
+
+        [TestCase("2026-12-06T08:00:00Z")]
+        [TestCase("2026-12-06T08:00:00+09:00")]
+        [TestCase("2026-12-06 08:00:00")]
+        public void 日時の列に渡した文字は時差が付いていても書かれた時刻のまま読む(string text)
+        {
+            //日時は壁時計の時刻のまま扱う。Z や時差の付いた文字を、サーバーの時刻帯の時刻に換算しない
+            Assert.That(SheetsValues.TryConvert(SheetsColumnType.DateTime, text, out var converted), Is.True);
+            Assert.That(converted, Is.EqualTo(new DateTime(2026, 12, 6, 8, 0, 0, DateTimeKind.Unspecified)));
+            Assert.That(((DateTime)converted!).Kind, Is.EqualTo(DateTimeKind.Unspecified));
+        }
     }
 }

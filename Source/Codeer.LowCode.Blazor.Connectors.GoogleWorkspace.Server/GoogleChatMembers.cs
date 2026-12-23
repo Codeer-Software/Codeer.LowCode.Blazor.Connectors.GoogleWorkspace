@@ -27,8 +27,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         //続きのページをたどる上限 (応答が続きを返し続けたときに止める)
         const int MaxPages = 1000;
 
-        static readonly Regex UserPattern = new("^users/[0-9]{1,30}$", RegexOptions.CultureInvariant);
-        static readonly Regex SpacePattern = new("^spaces/[A-Za-z0-9_-]{1,100}$", RegexOptions.CultureInvariant);
+        static readonly Regex UserPattern = new("^users/[0-9]{1,30}\\z", RegexOptions.CultureInvariant);
+        static readonly Regex SpacePattern = new("^spaces/[A-Za-z0-9_-]{1,100}\\z", RegexOptions.CultureInvariant);
 
         const string Owner = "Google Chat settings";
 

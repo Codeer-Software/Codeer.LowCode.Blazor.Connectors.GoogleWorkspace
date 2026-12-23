@@ -77,7 +77,7 @@ dotnet build-server shutdown
   (`"C:/Program Files/Microsoft Visual Studio/<版>/<エディション>/MSBuild/Current/Bin/MSBuild.exe" <csproj> -restore -m:1 -v:m -p:UseSharedCompilation=false -nodeReuse:false`)
 - dotnet CLI は `MSBUILDDISABLENODEREUSE=1` と `-m:1`。終わったら `dotnet build-server shutdown`
 - ソース (`.cs`・`.csproj`・`.md`・`.json`) は CRLF・UTF-8
-- `.Test` は 246 件・3 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
+- `.Test` は 255 件・3 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
   - `SettingsTest`: 接続文字列の読み取りと誤り・鍵が文言に出ないこと
   - `ConnectionTest`: 偽物の HTTP (`FakeHandler`) で、JWT の形と署名・トークンの持ち回り・401 / 429 (1 分ごとの割り当ての形は、長めの間隔と案内の文言) / 5xx・書き込みを送り直さないこと・リダイレクト。既定の送信が応答を gzip で求めて展開すること・展開できない gzip の応答を通信の失敗として扱うこと (ループバックのサーバー)
   - `DefinitionTest`: 型の推定・見出しの誤り (見出しのセルがエラーのときは、そのセルを示す。見出しの最後のセルがエラーのときも)・メタ情報のファイル (書き出し・KeepType・読めないファイル)
@@ -87,11 +87,11 @@ dotnet build-server shutdown
   - `GoogleChatMembersTest`: 利用者の一覧 (`GoogleChatMembers`)。モックの Chat API と、モックが返さない形 (アプリのメンバー・形の合わない名前・終わらない続き) を返す偽物の HTTP
   - `GoogleChatMentionNotifierTest`: メンションの届け方 (`.Extras`)。モックの Chat API と、結果の写し方だけを見る偽物の `IGoogleChatNotifier`
   - `Live/`: 実物の Google (環境変数 `ConnectionStrings__GoogleSheetsLive`、書き込みは `GoogleWorkspaceTest__AllowWrite=1`、Chat は `GoogleWorkspaceTest__ChatKeyFile`・`ChatSpace`・`AllowSend=1`、配列数式の列がある表は `ConnectionStrings__GoogleSheetsLiveArray`)。足す行のキーは `clb-live-` で始め、最後に消す
-- SeleniumTest (18 件・1 分半ほど。Chrome が要る): `MSBUILDDISABLENODEREUSE=1 dotnet build Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest -m:1` → **`dotnet build Example/LowCodeApp.Server -m:1 --no-incremental`** → `dotnet test ... --no-build`。
+- SeleniumTest (20 件・1 分半ほど。Chrome が要る): `MSBUILDDISABLENODEREUSE=1 dotnet build Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest -m:1` → **`dotnet build Example/LowCodeApp.Server -m:1 --no-incremental`** → `dotnet test ... --no-build`。
   **流す前に、いつも Example のサーバーを差分なしでビルドし直す** (テストのプロジェクトのビルドの後に。テストのプロジェクトのビルドが Example を差分ビルドすると、クライアントの出力が食い違って画面が動かない)。
   Example のサーバー (`LowCodeApp.Server` のビルド出力) を別プロセスで起動し、DB と App.zip は一時フォルダに作る。モックは同じテストのプロセスの中 (Kestrel)
   - 「The client (Blazor WebAssembly) did not start within 10 seconds after login.」で全体が失敗したら、上の食い違い (`_framework` のファイルが 404)。`dotnet build Example/LowCodeApp.Server -m:1 --no-incremental` で作り直してから流す (`WebDriverManager.WaitClientStarted`)
-  - 見ているもの: 一覧・検索・並び・詳細・追加 / 更新 / 削除・書き込みの失敗の文言・メンションの通知の通し (`MentionTest`)・Example のメタ情報のファイルがモックと合っていること (`ExampleMetadataTest`)
+  - 見ているもの: 一覧・検索・並び・詳細・追加 / 更新 / 削除・書き込みの失敗の文言 (コネクターが種類を言い換えた失敗 = 行が動いて断られた削除・目印を付けられなかった保存も)・メンションの通知の通し (`MentionTest`)・Example のメタ情報のファイルがモックと合っていること (`ExampleMetadataTest`)
   - 環境変数 `GoogleWorkspaceTest__ExampleDirectory` があれば、SeleniumTest と DesignerTest は、そのフォルダのホスト (Example の写しを NuGet パッケージの参照に替えてビルドしたもの) を起動する。公開の前の確かめ用 (`Docs/TODO.md` の 2)。ふだんは入れない
 - DesignerTest (5 件・30 秒ほど): VS の MSBuild で `Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.DesignerTest` をビルド (Example のデザイナも一緒にビルドされる) → `dotnet test ... --no-build`。デザイナが画面に出る。
   1 回の起動に上限 (120 秒) があり、超えたら起動したプロセスだけを止める
@@ -133,11 +133,13 @@ dotnet build-server shutdown
 ### 書き込み (`GoogleSheetsConnector`)
 
 - `AllowWrite=true` で、キーのある表だけ。ほかは例外
-- 追加: タブを読んでキーの重なりを確かめ (`Conflict`)、`values:append` (`RAW`・`INSERT_ROWS`・見出しの全部の列。読み取り専用の列と値の無い列は `null` = 書かない。`""` を送ると、見えない空の文字が入り、配列数式の流し込み先では配列数式が `#REF!` になる)。キーが空なら文字の列だけ GUID を採番。応答の `updatedRows` が 1 でなければ結果不明。
+- 追加: タブを読んでキーの重なりを確かめ (`Conflict`)、`values:append` (`RAW`・`INSERT_ROWS`・見出しの全部の列。読み取り専用の列と値の無い列は `null` = 書かない。`""` を送ると、見えない空の文字が入り、配列数式の流し込み先では配列数式が `#REF!` になる)。キーが空 (値なし・空の文字) なら文字の列だけ GUID を採番。応答の `updatedRows` が 1 でなければ結果不明。
   行が入る位置は Google が決める: 見出しから続く行のかたまりのすぐ下に挿し込まれ、途中に全部が空の行があるタブでは、その空の行の上に入って下の行がずれる (実測。上書きはしない。読み出しは空の行を飛ばすので、足した行は読める)
-- 更新 (`WriteLock` の中): タブを読んでキーで行を探す (無ければ IsUpdated=false)。ExpectedVersion と Where をメモリで確かめる。値を変換する (目印を付ける前に断る)。
+- 更新 (`WriteLock` の中): タブを読んでキーで行を探す (無ければ IsUpdated=false)。ExpectedVersion と Where をメモリで確かめる。値を変換する (目印を付ける前に断る。キーを空・空の文字にする更新も断る)。
   1. 目印を付ける: `createDeveloperMetadata` (key `codeer.lowcode.row`・value は GUID・`PROJECT`・位置は行の `dimensionRange`)。結果不明は「何も書いていない」`ServiceUnavailable` に変える
-  2. 目印の行を `values:batchGetByDataFilter` (`FORMULA`) で読み、キーが同じこと (違えば `Conflict`「moved」)・書くセルが数式でないことを確かめる
+  2. 目印の行を `values:batchGetByDataFilter` (`FORMULA`) で読み、キーが同じこと (違えば `Conflict`「moved」)・書くセルが数式でないことを確かめる。
+     `FORMULA` の読み方では、文字として入っている `=` で始まる値 (`RAW` で書いた `=1+1`・`=====`) も数式と同じ文字で返る (実測) ので、タブを読んだときの値 (`effectiveValue`) と同じ文字なら、文字として通す
+     (数式の結果が、その数式と同じ文字になるセルは、文字と見分けられない)
   3. `values:batchUpdateByDataFilter` (`RAW`・A 列からの 1 行・書かない列は null) で目印の行に書く。書いたセルが 0 (目印の行が消された) なら IsUpdated=false
   4. `deleteDeveloperMetadata` で目印を外す (失敗は無視。目印が残るだけ)
 - 削除: 目印を付ける → 確かめる (目印の今の行番号を読む) → 1 つの `batchUpdate` に 3 つの要求を入れて消す (`GoogleSheetsConnection.DeleteAnchoredRowAsync`):
@@ -147,6 +149,7 @@ dotnet build-server shutdown
   - 400 で断られたら、目印の今の位置を読み直し、読んだ位置と違えば `Conflict` (「moved while deleting」。何も消えていない)。同じなら、Google の理由のまま (保護の `Forbidden` など)
   - 200 で、1 の応答に外した目印が無ければ、目印の行はほかの人に消されていて、詰まって同じ番号に来た行を消したので `WriteResultUnknown` (版の履歴から戻すよう伝える)
 - 同じプロセスの書き込みは `WriteLock` で 1 つずつ
+- 値の変換 (`SheetsValues.TryConvert`): 日時の列に文字を渡されたら、`Z`・時差が付いていても、書かれた時刻のまま読む (サーバーの時刻帯に換算しない。日時は壁時計の時刻)
 - **制限**: メタ情報を更新した後で配列数式を足した列は、更新するまで読み取り専用にならない (書くと配列数式が壊れる。更新の前の確かめは、流し込み先を数式と見分けられない)。
   更新で値を消すと `""` を送るので、何も無いセルでなく空の文字のセルになる (読み出しは空。`ISBLANK` は FALSE)
 - **制限** (実測): 保護の「編集できるユーザー」にサービスアカウントが入っていないセルへの書き込みは、Google が 403 でなく 400 `INVALID_ARGUMENT` で断る。コネクターは、文言 (`You are trying to edit a protected cell or object`) で見分けて `Forbidden` にする (文言が変わると `InvalidRequest` に戻る)。
@@ -154,7 +157,7 @@ dotnet build-server shutdown
 - **制限** (実測): 目印は、1 つのタブに 600 個まで (キー 18 文字 + 値 32 文字 = 50 文字 × 600 = 30,000 文字。行ごとの小さい上限は無く、ブックごとの上限は 66,755 個まで付けても当たらなかった)。外しそこねた目印がそこまで溜まると、更新と削除が 400 (`InvalidRequest`) になる。そのときの例外の文言で、掃除 (キーで指す `deleteDeveloperMetadata`。全部消える) を案内する (`CreateRowAnchorAsync`。自動では消さない: ほかのプロセスの書き込みの途中の目印も消えるため)
 - **制限** (実測): 削除は行番号でしか指せないので、目印の位置を読んでから消す要求までの間 (続けて送る 2 つの要求の間。0.3 秒ほど) に、ほかの人が同じ行を消すと、詰まって同じ番号に来たすぐ下の行を消す
   (防げない。応答で気づいて `WriteResultUnknown` で伝える。その間に行が動いただけなら、何も消さずに `Conflict`)。楽観ロックに使える版は無い
-- **制限** (実測): API の割り当ては、サービス アカウント 1 つにつき、読み出しが 1 分に 60 回・書き込みが 1 分に 60 回 (プロジェクトの既定)。読み出し 1 回はタブ 1 つにつき要求 2 つ、更新・削除 1 回は読み出し 3 つと書き込み 3 つ。
+- **制限** (実測): API の割り当ては、サービス アカウント 1 つにつき、読み出しが 1 分に 60 回・書き込みが 1 分に 60 回 (プロジェクトの既定)。読み出し 1 回はタブ 1 つにつき要求 2 つ、更新 1 回は読み出し 3 つと書き込み 3 つ、削除 1 回は読み出し 3 つと書き込み 2 つ。
   超えると 429。1 分ごとの割り当ての 429 は、間を 4・8・16 秒に延ばしてやり直す (合わせて 30 秒ほど)。
   それでも断られたら、案内つきの `ServiceUnavailable` (書き込みは何も書かれない)。断られ始めてから通るまでは、実測で 15〜30 秒ほどなので、待ち切れないこともある
 
@@ -175,13 +178,13 @@ dotnet build-server shutdown
 
 - `ServerFiles/googlesheets.<データソース名>.metadata.json`。`{Tables: [{Name, SheetId, Title, Key, Columns: [{Name, Type, ReadOnly, KeepType}]}]}`。Type は文字 (整数は不可)
 - `FromProject` (デザイナ)・`FromDeployedDesign` (Web アプリ。App.zip の日時と大きさで差し替えを知る)・`UpdateAsync` (前のファイルの KeepType を残し、書く内容を読み直して確かめてから書く。同じファイルの更新は直列)
-- 型・名前・重なりの誤りは飛ばさずに例外。SheetId・Title・Key は手がかりで、実行には接続文字列の `Sheets` を使う
+- 型・名前・重なり (列の名前・表の名前) の誤りは飛ばさずに例外。前のファイルが読めないときは、更新も同じ例外で止まる (直した型を黙って捨てない。文言は、ファイルを直すか、消して更新し直すよう案内する)。SheetId・Title・Key は手がかりで、実行には接続文字列の `Sheets` を使う
 
 ## 設計: Google Chat の通知 (`GoogleChatNotifier`)
 
 - 宛先は `ChatDirect` (`users/数字` だけ → `GET v1/spaces:findDirectMessage?name=users/...` で DM を引く。無ければ `Failed`・`DirectMessageNotFound`。共有スペースへ回さない) と `ChatSpace` (`AllowedSpaces` にあるものだけ。メンションは `<users/...>`)
 - 投稿は `POST v1/{space}/messages?requestId=<UUID>&messageId=client-...` に `{text, markupSyntax: MARKUP_SYNTAX_CHAT}`。本文は Topic + 改行 + リンク (`AllowedLinkOrigins` の https だけ)。Topic に制御文字 (改行以外) と `< >` は不可。32,000 バイトを超えたら送らない
-- `SendAsync` は例外を投げず `Sent` / `Failed` / `Unknown` で返す (作るときの設定の誤りだけ例外)。やり直すのは 429 だけ。応答なし・5xx・409 は `GET v1/{space}/messages/client-...` で確かめ、あれば `Sent`、無い / 確かめられなければ `Unknown` (`NotConfirmed`)
+- `SendAsync` は例外を投げず `Sent` / `Failed` / `Unknown` で返す (作るときの設定の誤りだけ例外)。投稿をやり直すのは 429 だけ (DM を引く要求と、確かめの GET は読み出しなので、5xx・通信の失敗もやり直す)。応答なし・5xx・409 は `GET v1/{space}/messages/client-...` で確かめ、あれば `Sent`、無い / 確かめられなければ `Unknown` (`NotConfirmed`)
   - 400 で断られたときも投稿を読む (実物は、別の `requestId` で同じ `messageId` を送ると 409 でなく 400 を返す)。あれば `Sent`、無ければ `Failed` (`Rejected`)、確かめられなければ `Unknown`。無い投稿の GET は、実物では 404 でなく 403
   - 読む要求も 400 で断られたら (スペースの ID の形が合わない)、投稿は無いので `Failed` (`Rejected`)。無いスペースは、実物では 404 でなく 403 なので `Failed` (`Forbidden`。`SpaceNotFound` は 404 のときだけで、実物では見ていない)
 - 書式は投稿ごとに Chat 構文を指定する (Chat アプリの構成の「マークアップ構文」の既定は、新しいアプリでは Markdown。指定しないと、改行 1 つが空白になり、題の `[文字](URL)` が宛先の見えないリンクになる)。
@@ -224,7 +227,8 @@ dotnet build-server shutdown
 - M365 の Example の写しを Google 用に直したもの (Starter の Cookie 認証のホスト・.NET 10 + デザイナ (.NET 8) + デザイン)。動かし方は `Docs/Example.md`
 - データソース名は `GoogleSheets`。接続文字列は appsettings に書かず、環境変数 `ConnectionStrings__GoogleSheets` で渡す (`Data/start-example.ps1`。`-Mock` でモック用の使い捨ての鍵を作る)
 - 結線: サーバー `LowCodeApp.Server/Infrastructure/DataService.cs` (`GoogleSheetsMetadataFile.FromDeployedDesign`)、デザイナ `App.xaml.cs`・`DbAccessorFactory.cs`
-- 保存と読み出しの失敗の文言は `Infrastructure/ExceptionHandlerUtils.cs` (読み出しの失敗は、画面の Id と例外の文言を結ぶ行をログに出す。保存の失敗は、Google が断った `InvalidRequest`・書き込む権限が無い `Forbidden`・キーの重なりと行のずれ `Conflict`・結果不明 `WriteResultUnknown`・回数の上限 (HTTP 429 の `ServiceUnavailable`。読み出しの失敗にも付ける) を文言の先頭に付ける)
+- 保存と読み出しの失敗の文言は `Infrastructure/ExceptionHandlerUtils.cs` (読み出しの失敗は、画面の Id と例外の文言を結ぶ行をログに出す。保存の失敗は、Google が断った `InvalidRequest`・書き込む権限が無い `Forbidden`・キーの重なりと行のずれ `Conflict`・結果不明 `WriteResultUnknown`・回数の上限 (HTTP 429 の `ServiceUnavailable`。読み出しの失敗にも付ける) を文言の先頭に付ける)。
+  失敗の種類は、いちばん外側の `GoogleWorkspaceException` で見る (コネクターは、種類を言い換えるときに元の例外を内側に持つ。内側まで探すと、言い換える前の種類の文言になる)
 - `Design/ServerFiles/googlesheets.GoogleSheets.metadata.json` はモックの初期データから作ったもの (タブの ID 101・102・103。表は名前の順)。SeleniumTest の `ExampleMetadataTest` がモックから取り直したものと同じことを確かめる。デザインを変えたら取り直す
 - `Tools/UpdateMetadata` (メタ情報を画面なしで取り直す)・`Tools/ListChatUsers` (Chat の利用者の `users/数字` を一覧にする)。どちらも `.Server` だけを参照するコンソールのアプリで、slnx には入れていない
 - デザイン: 案件 `Project` (Id = ProjectId を手入力・依頼の一覧)・依頼 `Request` (Id = OperationId・案件へのリンク)・案件ごとの依頼の金額 `RequestSummary` (クロス集計)・ユーザー・連絡 `Note` (Id = NoteId・案件へのリンク・本文は Extras の RichTextField)・メンションの候補用のユーザー `Member` (ユーザーの表を見る・書き込めない)

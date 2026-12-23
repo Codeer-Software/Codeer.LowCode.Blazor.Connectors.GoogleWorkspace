@@ -97,6 +97,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             try
             {
                 var bytes = DesignDataFileManager.ReadProjectServerFile(projectDirectory, fileName);
+                //読めない前のファイルを、黙って捨てない (直した型の KeepType が消える)。Parse の文言が、直すか消すかを案内する
                 var previous = bytes == null ? new() : Parse(bytes, fileName);
                 var tables = await connection.InferTableDefinitionsAsync(null, name => previous.GetValueOrDefault(name));
                 var titles = (await connection.GetSheetsAsync()).ToDictionary(e => e.SheetId, e => e.Title);
@@ -187,7 +188,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             catch (JsonException e)
             {
                 throw new GoogleWorkspaceException($"The Google Sheets metadata file '{fileName}' cannot be read ({e.Path}). " +
-                    "Type must be one of String, Number, Date, DateTime and Bool. Fix the file or update the Google Sheets metadata again.", GoogleWorkspaceErrorKind.NotSupported);
+                    "Type must be one of String, Number, Date, DateTime and Bool. Fix the file, or delete it and update the Google Sheets metadata again.", GoogleWorkspaceErrorKind.NotSupported);
             }
             var tables = new Dictionary<string, List<SheetsColumnDefinition>>(StringComparer.Ordinal);
             foreach (var table in data?.Tables ?? new())
@@ -198,11 +199,13 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 foreach (var column in (table.Columns ?? new()).Where(e => e != null))
                 {
                     if (SheetsTableDefinition.GetHeaderProblem(column.Name ?? string.Empty) != null || columns.Any(e => e.Name == column.Name) || !Enum.IsDefined(column.Type))
-                        throw new GoogleWorkspaceException($"The Google Sheets metadata file '{fileName}' has an invalid column in table '{table.Name}'. Fix the file or update the Google Sheets metadata again.",
+                        throw new GoogleWorkspaceException($"The Google Sheets metadata file '{fileName}' has an invalid column in table '{table.Name}'. Fix the file, or delete it and update the Google Sheets metadata again.",
                             GoogleWorkspaceErrorKind.NotSupported);
                     columns.Add(new SheetsColumnDefinition { Name = column.Name!, Type = column.Type, IsReadOnly = column.ReadOnly, KeepType = column.KeepType, Index = index++ });
                 }
-                tables[table.Name] = columns;
+                if (!tables.TryAdd(table.Name, columns))
+                    throw new GoogleWorkspaceException($"The Google Sheets metadata file '{fileName}' has more than one table '{table.Name}'. Fix the file, or delete it and update the Google Sheets metadata again.",
+                        GoogleWorkspaceErrorKind.NotSupported);
             }
             return tables;
         }

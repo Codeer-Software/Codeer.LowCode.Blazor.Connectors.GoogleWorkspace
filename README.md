@@ -9,7 +9,7 @@
 
 Microsoft 365 版 (SharePoint のリスト・Teams の通知) との違いと使い分けは、[Docs/ComparisonWithM365.md](Docs/ComparisonWithM365.md) にあります。
 
-> **実物の Google で確かめた範囲** (2026-12-17〜22。Google Workspace の組織 1 つの中の、検証用のブックと、利用者 1 人・テスト用のスペース):
+> **実物の Google で確かめた範囲** (2026-12-17〜23。Google Workspace の組織 1 つの中の、検証用のブックと、利用者 2 人・テスト用のスペース):
 >
 > - **スプレッドシート**: トークンの取得・列の型の推定・読み出し・追加 / 更新 / 削除。保護された範囲・閲覧者で共有したブック・共有ドライブに置いたブック・Sheets API を有効にしていないプロジェクトで出る、例外の種類と文言
 > - **Google Chat の通知**: Chat アプリの準備・DM とスペースへの投稿・送り直しても投稿が重ならないこと
@@ -116,7 +116,7 @@ var result = await notifier.SendAsync(new GoogleChatNotification(
 設定の項目・結果の読み方・制限の全部は [Docs/GoogleChat.md](Docs/GoogleChat.md)。
 
 Codeer.LowCode.Blazor.Extras の RichTextField でメンションされた人に通知を出すなら、パッケージ `Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Extras` の `GoogleChatMentionNotifier` を、Extras の届け方の対応表に並べます
-(同じ文書の「メンションの通知を Google Chat に送る」。2026-12-22 に、実物の Google Chat で、利用者 1 人を相手に通しました)。
+(同じ文書の「メンションの通知を Google Chat に送る」。実物の Google Chat で、利用者 2 人を相手に通しました)。
 
 ## サンプルアプリとテスト
 

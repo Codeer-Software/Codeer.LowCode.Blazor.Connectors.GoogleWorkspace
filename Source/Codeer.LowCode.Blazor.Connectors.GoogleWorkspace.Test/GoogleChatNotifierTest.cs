@@ -89,6 +89,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         [TestCase("users/abc")]
         [TestCase("spaces/mock-dm-0001")]
         [TestCase("")]
+        [TestCase("users/100000000000000000001\n")]
         public async Task usersの形でない宛先は送らない(string user)
         {
             var result = await _notifier.SendAsync(Notification(new ChatDirect(user)));
@@ -123,6 +124,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         [TestCase("mention-0001")]
         [TestCase("client-Upper")]
         [TestCase("client-")]
+        [TestCase("client-abc\n")]
         public async Task 形の違うmessageIdは送らない(string messageId)
         {
             var result = await _notifier.SendAsync(Notification(new ChatDirect(User1), messageId: messageId));

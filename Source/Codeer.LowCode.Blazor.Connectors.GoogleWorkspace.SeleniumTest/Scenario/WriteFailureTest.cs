@@ -56,6 +56,58 @@ public class WriteFailureTest
     }
 
     [Test]
+    public void 目印を付けられなかった保存は結果不明と言わない()
+    {
+        var mock = WebDriverManager.Mock;
+        var detail = OpenDetail(_driver, "000033");
+        //行に目印を付ける要求が 503。行には何も書いていないので、コネクターは「何も書いていない」と伝える (元の結果不明の例外は、内側に持つ)。
+        //内側の種類を見て「書き込みの結果を確認できませんでした」と出さない
+        mock.Mock.AddFault(new MockFault { Method = "POST", PathContains = ":batchUpdate", Status = 503 });
+
+        detail.Amount.Input.Edit("9999");
+        var message = _driver.WaitErrorMessage(() => detail.SubmitButton.Submit.Click());
+        message.Contains("Nothing was written to the rows").IsTrue();
+        message.Contains("書き込みの結果を確認できませんでした").IsFalse();
+        _driver.CloseErrorToasts();
+        mock.FindRow(MockServer.ProjectsSheet, "000033")![4].Is(8000m);
+    }
+
+    [Test]
+    public void 削除の途中で行がずれたら何も消さずにやり直しを促す()
+    {
+        var mock = WebDriverManager.Mock;
+        WebDriverManager.Navigate("/Main/Project");
+        var page = _driver.AttachProjectListPage();
+        _driver.WaitUntil(() => page.List.Items.Count >= 3);
+        var items = page.List.Items;
+        var row = Enumerable.Range(0, items.Count).Select(i => items.GetItem(i)).First(e => e.Id.Element.Text == "000032");
+        //目印の位置を読んでから消す要求までの間に、ほかの人が上に行を挿し込んだ形。Google は消す要求を 400 で断り、コネクターは Conflict に言い換える
+        //(Google の 400 は、内側に持つ)。内側の種類を見て「入力した値の形式」の文言を出さない
+        var done = false;
+        mock.Mock.BeforeHandle = (request, m) =>
+        {
+            if (done || !request.Body.Contains("deleteDimension", StringComparison.Ordinal)) return;
+            done = true;
+            m.EditSheet(MockServer.SpreadsheetId, MockServer.ProjectsSheet, s => s.Rows.Insert(1, new() { new MockCell { Value = "000030" }, new MockCell { Value = "割り込み" } }));
+        };
+
+        var message = _driver.WaitErrorMessage(() =>
+        {
+            row.Delete.Click();
+            _driver.ClickMessageBoxButton(0);
+        });
+        message.Contains("ほかの人が行を動かしました").IsTrue();
+        message.Contains("入力した値の形式").IsFalse();
+        _driver.CloseErrorToasts();
+        (mock.FindRow(MockServer.ProjectsSheet, "000032") != null).IsTrue();
+        mock.Mock.DeveloperMetadataCount(MockServer.SpreadsheetId).Is(0);
+
+        //挿し込んだ行を消して元に戻す
+        mock.Mock.BeforeHandle = null;
+        mock.Mock.EditSheet(MockServer.SpreadsheetId, MockServer.ProjectsSheet, s => s.Rows.RemoveAt(1));
+    }
+
+    [Test]
     public void 既にある案件番号での作成はキーの重なりを伝えて何も書かない()
     {
         var mock = WebDriverManager.Mock;

@@ -136,21 +136,20 @@ namespace LowCodeApp.Server.Infrastructure
         const string ThrottledWriteText = "Google の API の回数の上限に達しました。この行は書き込んでいません。1 分ほど待ってから、保存し直してください。";
 
         static bool IsThrottled(Exception? ex)
-        {
-            for (; ex != null; ex = ex.InnerException)
-            {
-                if (ex is GoogleWorkspaceException { Kind: GoogleWorkspaceErrorKind.ServiceUnavailable } e && (int?)e.StatusCode == 429) return true;
-            }
-            return false;
-        }
+            => Outermost(ex) is { Kind: GoogleWorkspaceErrorKind.ServiceUnavailable } e && (int?)e.StatusCode == 429;
 
-        static bool Find(Exception? ex, GoogleWorkspaceErrorKind kind)
+        static bool Find(Exception? ex, GoogleWorkspaceErrorKind kind) => Outermost(ex)?.Kind == kind;
+
+        //失敗の種類は、いちばん外側の GoogleWorkspaceException で見る。コネクターは、種類を言い換えるときに、元の例外を内側に持つ
+        //(行が動いて断られた削除は、Google の 400 を内側に持つ Conflict。目印を付けられなかった書き込みは、結果不明を内側に持つ「何も書いていない」)。
+        //内側まで種類を探すと、言い換える前の種類の文言を出してしまう
+        static GoogleWorkspaceException? Outermost(Exception? ex)
         {
             for (; ex != null; ex = ex.InnerException)
             {
-                if (ex is GoogleWorkspaceException e && e.Kind == kind) return true;
+                if (ex is GoogleWorkspaceException e) return e;
             }
-            return false;
+            return null;
         }
 
         static string GetMessages(this Exception? ex)

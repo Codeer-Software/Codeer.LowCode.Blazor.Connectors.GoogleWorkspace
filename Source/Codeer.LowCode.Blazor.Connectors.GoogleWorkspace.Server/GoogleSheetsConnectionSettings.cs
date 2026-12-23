@@ -24,11 +24,11 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// <summary>ConnectionString の Provider の値。これがあるデータソースを Google スプレッドシートとして扱う。</summary>
         public const string ProviderName = "GoogleSheets";
 
-        static readonly Regex AliasPattern = new("^[A-Za-z0-9_]{1,100}$", RegexOptions.CultureInvariant);
+        static readonly Regex AliasPattern = new("^[A-Za-z0-9_]{1,100}\\z", RegexOptions.CultureInvariant);
         //スプレッドシートの ID (URL の /d/ と /edit の間)。URL のパスに入れるので使える文字を絞る
-        static readonly Regex SpreadsheetIdPattern = new("^[A-Za-z0-9_-]{1,200}$", RegexOptions.CultureInvariant);
+        static readonly Regex SpreadsheetIdPattern = new("^[A-Za-z0-9_-]{1,200}\\z", RegexOptions.CultureInvariant);
         //文言に出してよいキーの名前 (知らないキーを伝えるとき)
-        static readonly Regex ShowableKeyPattern = new("^[A-Za-z0-9_]{1,40}$", RegexOptions.CultureInvariant);
+        static readonly Regex ShowableKeyPattern = new("^[A-Za-z0-9_]{1,40}\\z", RegexOptions.CultureInvariant);
 
         static readonly HashSet<string> KnownKeys = new(StringComparer.OrdinalIgnoreCase)
         {

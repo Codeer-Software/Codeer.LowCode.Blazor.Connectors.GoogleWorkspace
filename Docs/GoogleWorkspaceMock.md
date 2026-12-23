@@ -3,8 +3,8 @@
 Google のトークンの口・Sheets API v4・Chat API v1 の、テストと手元の確かめ用の偽物です。パッケージにはしません。
 テスト (`.Test` の `Harness/MockHarness`) は同じものをプロセスの中 (TestServer) で立てます。
 
-> モックの応答の形・エラーは、Google の公開資料を読んで作りました。そのうち Sheets API の下の「実物に合わせた所」は、実物で見た形 (2026-12-17・18・21。`Docs/Details/TestResults.md`) に合わせてあります。
-> Chat API は、下の「実物に合わせた所」の Chat の所だけを実物 (2026-12-18) に合わせてあります。エラーの応答 (400 / 401 / 403 / 404) とトークンの口は、2026-12-18 に実物の応答を見ましたが (`Docs/Details/TestResults.md` の順 11)、モックはそれに合わせて直していません。実物と同じ所 (トークンの応答・別の鍵の署名・存在しないブック・範囲の誤りと無いタブ・壊れたトークン・読むだけのトークンでの書き込みと目印の読み出し) は `MockShapeTest` が見張り、分かっている違いは、下の「実物との違い」に書いてあります。実物で違いが見つかったら、コード・モック・文書を揃えて直し、実測した形を `.Test` の `MockShapeTest` に足してください。
+> モックの応答の形・エラーは、Google の公開資料を読んで作りました。そのうち Sheets API の下の「実物に合わせた所」は、実物で見た形 (`Docs/Details/TestResults.md`) に合わせてあります。
+> Chat API は、下の「実物に合わせた所」の Chat の所だけを実物に合わせてあります。エラーの応答 (400 / 401 / 403 / 404) とトークンの口は、実物の応答を見ましたが (`Docs/Details/TestResults.md` の順 11)、モックは、保護の 400 と割り当ての 429 のほかは、それに合わせて直していません。実物と同じ所 (トークンの応答・別の鍵の署名・存在しないブック・範囲の誤りと無いタブ・壊れたトークン・読むだけのトークンでの書き込みと目印の読み出し) は `MockShapeTest` が見張り、分かっている違いは、下の「実物との違い」に書いてあります。実物で違いが見つかったら、コード・モック・文書を揃えて直し、実測した形を `.Test` の `MockShapeTest` に足してください。
 
 ## 動かす
 
@@ -73,7 +73,7 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
 
 目印 (Developer Metadata) は行そのものに結び付けてあり、行の挿入・並べ替えで一緒に動き、行を消すと一緒に消えます (実物でも同じでした。2026-12-17)。テストからは `MockGoogleWorkspace.DeveloperMetadataCount` で残った目印の数を見ます。
 
-## 実物に合わせた所 (2026-12-17・18・21 の実測)
+## 実物に合わせた所
 
 会社の Google Workspace の組織の検証用のブックで見た形です。`.Test` の `MockShapeTest` が、モックがこの形を返すことを確かめます。
 
@@ -91,12 +91,12 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
 | いまある目印と同じ `metadataId` の `createDeveloperMetadata` (2026-12-22) | 400 `INVALID_ARGUMENT` (`Invalid requests[1].createDeveloperMetadata: Cannot add developer metadata with ID [N] because developer metadata with that ID already exists.`)。行と一緒に消えた目印の ID は、また使える |
 | 行の削除の形 (2026-12-22。1 つの `batchUpdate` に、その行にある目印を外す・同じ ID で付け直す・その行を消す) | 目印がその行にあれば 200 (`replies` は、外した目印・付け直した目印・`{}`)。別の行にあれば、付け直しが上の 400 で、何も消えない。目印がもう無ければ 200 で、`replies[0]` は `{"deleteDeveloperMetadata": {}}` (その番号の行が消える) |
 | `GET developerMetadata/{id}` (無いとき) | 404 `NOT_FOUND` (`No developer metadata with ID N.`) |
-| `values:batchGetByDataFilter` | `range` は A 列からタブの幅の最後の列まで (26 列のタブなら `Lab!A5:Z5`)。`values` は行の末尾の空の列を省く。数式は `=` で始まる文字 (`FORMULA`)。合う目印が無ければ `valueRanges` が無い |
+| `values:batchGetByDataFilter` | `range` は A 列からタブの幅の最後の列まで (26 列のタブなら `Lab!A5:Z5`)。`values` は行の末尾の空の列を省く。数式は `=` で始まる文字 (`FORMULA`)。文字として入っている `=1+1` も、同じ文字で返る (数式と見分けられない)。合う目印が無ければ `valueRanges` が無い |
 | 読むだけのスコープ (`spreadsheets.readonly`) | グリッドの読み出しは通る。`values:batchGetByDataFilter` と `GET developerMetadata/{id}` は 403 `PERMISSION_DENIED` (`Request had insufficient authentication scopes.`)。書き込みも 403 (2026-12-21 の実測) |
 | `values:batchUpdateByDataFilter` | `null` のセルは書かず、数えない。`""` は値と数式を消し、数える。セルの書式は残る。`updatedRange` は A 列から最後の `null` でない列まで。合う目印が無ければ数の項目も `responses` も無い |
 | `values:append` | 表 (`tableRange`) は、範囲の始まりの行から続く、値のある行のかたまり (全部が空の行の手前まで。先頭の列が空でもほかの列に値があれば表に入る)。そのすぐ下に行を挿し込み、下にある行は下へずれる (上書きしない)。`null` のセルは数えず、`""` は数える。`updatedRange` は最後の `null` でない列まで |
 
-### Chat (2026-12-18 の実測。Chat アプリの構成の「マークアップ構文」は既定の Markdown)
+### Chat (Chat アプリの構成の「マークアップ構文」は既定の Markdown)
 
 | 要求 | 実物の形 |
 |---|---|
@@ -139,13 +139,13 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
   `error.code: 429`・`error.status: RESOURCE_EXHAUSTED`・`error.message` (割り当ての名前とプロジェクトの番号)・`error.details` (`ErrorInfo` の `reason: RATE_LIMIT_EXCEEDED` と、`metadata` の `quota_unit: 1/min/{project}/{user}` など・`Help`)。`Retry-After` は付けません。
   プロジェクトの番号と `window_start_time` は作り物です。`POST` の読み出し (`values:batchGetByDataFilter`) は、読み出しの割り当ての文言にしています (実物でどちらに数えられるかは、見ていません)。
   `Message` か `RetryAfterSeconds` を書いた 429 と、Chat API への 429 は、前のまま `error.code`・`error.message`・`error.status` だけの形です (Chat の 429 は、実物で見ていません)。モックに、割り当て (1 分に 60 回) そのものはありません
-- エラーの応答 (400 / 401 / 403 / 404) とトークンの口は、実物の応答を見ました (2026-12-18。`Docs/Details/TestResults.md` の順 11) が、モックは公開資料の読みのまま作ってあり、次の所が実物と違います (2026-12-21 のレビューで分かったもの。コネクターの動きには効きません)
+- エラーの応答 (400 / 401 / 403 / 404) とトークンの口は、実物の応答を見ました (`Docs/Details/TestResults.md` の順 11) が、モックは、保護の 400 と割り当ての 429 のほかは公開資料の読みのまま作ってあり、次の所が実物と違います (コネクターの動きには効きません)
   - トークンの口: モックは `exp - iat` が 3,600 秒を超える JWT を断ります。モックは `iat` を今の時刻と比べません。実物は、`iat` が 5 分先まで・`exp` が 65 分先まで (過ぎた `exp` は 5 分前まで) の JWT を通します (2026-12-21 の実測)。
     居ないサービス アカウントの文言は、実物は `Invalid grant: account not found`、モックは鍵を登録してあるときだけ `Invalid JWT Signature.` です (登録が無ければ通します)
   - `findDirectMessage`: 実物は、作り物の ID の値によっては 400 `INVALID_ARGUMENT` (`Invalid user resource name`)、`users/メールアドレス` は 403 を返します。モックは、登録していない宛先をどれも 404 にします
   - Chat アプリのいないスペース: 実物の文言は `This Chat app is not a member of this space.` (無いスペースのときと違う)。モックは、無いスペースと同じ文言を返します
   - `error.details` (`reason` など) は返しません
-- 保護は、列の全体の保護だけです (タブの `protectedColumns`。下の「保護と目印の上限」)。範囲の保護・見出しの行だけの保護・「警告を表示」の保護・編集できる人の区別はありません。
+- 保護は、列の全体の保護だけです (タブの `protectedColumns`。上の「保護と目印の上限」)。範囲の保護・見出しの行だけの保護・「警告を表示」の保護・編集できる人の区別はありません。
   閲覧者で共有したブック (読めるが、書き込みは 403)・Sheets API を無効にしたプロジェクト (403・`SERVICE_DISABLED`) もありません
 - Markdown の「行末の空白 2 つ + 改行」で、モックは空白 2 つを消します。実測の記録は「改行が残る」ことだけで、空白が消えるかは見ていません
 - 行を別の行の上書きで貼り付ける操作 (実物では、目印は動かず行の値だけが変わる) は、テストでセルを直接書き換えて作ります。ブックのコピー (実物では、残っていた目印が同じ ID で付いてくる) はありません

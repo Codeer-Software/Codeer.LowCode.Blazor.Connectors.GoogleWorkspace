@@ -274,6 +274,17 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             File.WriteAllText(MetadataPath, "{\"Tables\":[{\"Name\":\"Projects\",\"Columns\":[{\"Name\":\"ProjectId\",\"Type\":\"String\"},{\"Name\":\"ProjectId\",\"Type\":\"String\"}]}]}");
             Assert.That(FindException(Assert.CatchAsync(() => connector.GetTableDefinitionAsync("Projects")))!.Message, Does.Contain("invalid column"));
 
+            //同じ名前の表が 2 つ (後の方を黙って使わない)
+            File.WriteAllText(MetadataPath, "{\"Tables\":[{\"Name\":\"Projects\",\"Columns\":[{\"Name\":\"ProjectId\",\"Type\":\"String\"}]},{\"Name\":\"Projects\",\"Columns\":[{\"Name\":\"ProjectId\",\"Type\":\"Number\"}]}]}");
+            Assert.That(FindException(Assert.CatchAsync(() => connector.GetTableDefinitionAsync("Projects")))!.Message, Does.Contain("more than one table 'Projects'"));
+
+            //読めないファイルがあると、メタ情報の更新も止まる (直した型の KeepType を黙って捨てない)。文言は、直すか、消して更新し直すかを案内する
+            var update = FindException(Assert.CatchAsync(() => GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project)))!;
+            Assert.That(update.Message, Does.Contain("Fix the file, or delete it and update the Google Sheets metadata again"));
+            File.Delete(MetadataPath);
+            await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project);
+            Assert.That(File.Exists(MetadataPath), Is.True);
+
             //ファイルに無い表は、デザイナでの更新を案内する
             File.WriteAllText(MetadataPath, "{\"Tables\":[]}");
             var missing = FindException(Assert.CatchAsync(() => connector.GetTableDefinitionAsync("Projects")))!;

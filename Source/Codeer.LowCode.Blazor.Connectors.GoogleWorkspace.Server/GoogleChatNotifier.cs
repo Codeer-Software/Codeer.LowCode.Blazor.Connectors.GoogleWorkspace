@@ -22,9 +22,9 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// <summary>本文の書式 (Chat 構文)。Chat アプリの構成の既定に左右されないように、投稿ごとに指定する。</summary>
         internal const string MarkupSyntax = "MARKUP_SYNTAX_CHAT";
 
-        static readonly Regex UserPattern = new("^users/[0-9]{1,30}$", RegexOptions.CultureInvariant);
-        static readonly Regex SpacePattern = new("^spaces/[A-Za-z0-9_-]{1,100}$", RegexOptions.CultureInvariant);
-        static readonly Regex MessageIdPattern = new("^client-[a-z0-9-]{1,56}$", RegexOptions.CultureInvariant);
+        static readonly Regex UserPattern = new("^users/[0-9]{1,30}\\z", RegexOptions.CultureInvariant);
+        static readonly Regex SpacePattern = new("^spaces/[A-Za-z0-9_-]{1,100}\\z", RegexOptions.CultureInvariant);
+        static readonly Regex MessageIdPattern = new("^client-[a-z0-9-]{1,56}\\z", RegexOptions.CultureInvariant);
 
         const string Owner = "Google Chat settings";
 

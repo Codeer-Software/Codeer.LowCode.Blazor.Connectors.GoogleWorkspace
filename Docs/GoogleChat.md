@@ -122,7 +122,7 @@ var result = await notifier.SendAsync(new GoogleChatNotification(
 | `Failed` | 送っていない。`ReasonCode` が理由。`Retryable` が true なら、後で同じ値で送り直してよい |
 | `Unknown` | 投稿されたか分からない。同じ `RequestId`・`MessageId` で送り直せば重なりません |
 
-- やり直すのは 429 (送りすぎ) だけで、`Retry-After` を待ちます (60 秒を超える指定は待たずに `Failed`・`Throttled`)。
+- 投稿をやり直すのは 429 (送りすぎ) だけで、`Retry-After` を待ちます (60 秒を超える指定は待たずに `Failed`・`Throttled`)。DM を引く要求と、投稿があるかを確かめる要求は、読むだけなので、5xx と通信の失敗でもやり直します (4 回まで)。
   `Retry-After` が無いときの間は 1 秒・2 秒・4 秒です。応答が 1 分ごとの割り当ての形 (スプレッドシートの API で実物に見た形) なら、4 秒・8 秒・16 秒になります (Chat の 429 が、その形で返るかは見ていません)
 - 投稿の応答が届かない・サーバーのエラー (5xx) のときは、送り直さずに `MessageId` で投稿を読んで確かめます。あれば `Sent`、無い・確かめられなければ `Unknown` (`NotConfirmed`)
 - 同じ `MessageId` の投稿が既にあるとき (`RequestId` だけが違う送り直し) も、読んで確かめて `Sent` を返します (Google は、このとき 400 を返します)。

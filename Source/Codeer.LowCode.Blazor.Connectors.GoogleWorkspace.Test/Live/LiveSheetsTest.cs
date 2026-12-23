@@ -65,6 +65,16 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test.Live
                 Assert.That(Text(after.Single(e => Id(e) == id), "Status"), Is.EqualTo("完了"));
                 Assert.That(after.Where(e => Id(e) != id).Select(e => (Id(e), Text(e, "Name"))), Is.EqualTo(before), "ほかの行は変わらない");
 
+                //「=」で始まる文字は、文字のまま入り (数式にならない)、その項目をもう一度更新できる (数式のまま読む確かめが、数式と取り違えない)
+                foreach (var name in new[] { "=1+1", "=====", "実物の確認 2" })
+                {
+                    var rename = new ModuleData { Name = "Project" };
+                    rename.Fields["Id"] = new IdFieldData { Value = id };
+                    rename.Fields["Name"] = new TextFieldData { Value = name };
+                    AssertSucceeded(await h.IO.SubmitWithTransactionAsync(new() { new ModuleSubmitData { ModuleName = "Project", Id = id, Update = new() { rename } } }));
+                    Assert.That(Text((await h.ListAsync("Project", Value("Id.Value", MatchComparison.Equal, id))).Single(), "Name"), Is.EqualTo(name));
+                }
+
                 var delete = new ModuleSubmitData { ModuleName = "Project", Id = id, Delete = new() { new ModuleDeleteInfo { ModuleName = "Project", Id = id } } };
                 AssertSucceeded(await h.IO.SubmitWithTransactionAsync(new() { delete }));
                 Assert.That((await h.ListAsync("Project", Value("Id.Value", MatchComparison.Equal, id))), Is.Empty);

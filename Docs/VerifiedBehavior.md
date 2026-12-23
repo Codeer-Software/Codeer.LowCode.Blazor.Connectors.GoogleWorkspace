@@ -97,6 +97,8 @@ Google の API (トークン・Sheets・Chat) が実際にどう答えるかを�
 
 - `createDeveloperMetadata` の応答の `metadataId` は数値、位置は `dimensionRange`。2 行を指すと 400 `INVALID_ARGUMENT`。タブの ID が 0 のタブでは、位置の `sheetId` が無い (`startIndex: 0` は入る)
 - 目印の行の読み出し (`values:batchGetByDataFilter`): `range` は `Lab!A5:Z5` の形 (引用符は、空白を含む名前などのときだけ。列はタブの幅の最後まで)。`values` は行の末尾の空の列を省く
+- 数式のまま読む読み方 (`valueRenderOption=FORMULA`。`values.get` と `values:batchGetByDataFilter`) では、`RAW` で書いた文字の `=1+1`・`=====` と、本物の数式 `=1+1` が、どちらも同じ文字で返る (見分けられない)。
+  グリッドでは、文字は `userEnteredValue.stringValue` と `effectiveValue.stringValue` が `=1+1`、数式は `userEnteredValue.formulaValue` が `=1+1` で `effectiveValue.numberValue` が `2`
 - 合う目印が無いとき: 書き込みも読み出しも 200 で `spreadsheetId` だけ (エラーにならない)。目印を外す要求は 200 で中身なし。`GET developerMetadata/{id}` は 404 `NOT_FOUND`
 - `developerMetadataLookup` の `metadataId` + `metadataLocation` + `EXACT_LOCATION` で、ID と位置の両方で指せる。いまある目印と同じ `metadataId` の `createDeveloperMetadata` は 400 (`… already exists.`)。合う目印の無い `updateDeveloperMetadata` は 200 (歯止めに使えない)
 - 1 つの `batchUpdate` は、どれかの要求が断られると、前の要求も行われない
@@ -216,6 +218,8 @@ Chat アプリの構成:
 ## 13. コネクターを実物につないで確かめたこと
 
 `Live/` の 6 件 (Sheets の 3 件・配列数式の列がある表の 1 件・Chat の 2 件) が、本体 1.4.1 で成功。流した後のブックに、足した行と目印は残らない。
+
+- `=` で始まる文字 (`=1+1`・`=====`) を保存すると、文字のまま入り (読み直すと、書いた文字のまま読める)、その項目を続けて更新できる (Sheets の追加・更新・削除のテストの中)
 
 Example (サンプルアプリ):
 

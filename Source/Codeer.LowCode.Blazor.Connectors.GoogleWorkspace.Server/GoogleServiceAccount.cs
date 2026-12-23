@@ -13,7 +13,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
     /// </summary>
     sealed class GoogleServiceAccount
     {
-        static readonly Regex EmailPattern = new(@"^[^\s@]{1,128}@[^\s@]{1,253}$", RegexOptions.CultureInvariant);
+        static readonly Regex EmailPattern = new(@"^[^\s@]{1,128}@[^\s@]{1,253}\z", RegexOptions.CultureInvariant);
 
         readonly RSA _key;
         readonly string _keyFingerprint;
