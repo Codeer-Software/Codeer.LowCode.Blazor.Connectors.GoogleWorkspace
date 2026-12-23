@@ -254,6 +254,12 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                     if (element.ValueKind is JsonValueKind.True or JsonValueKind.False) return element.GetBoolean();
                     break;
             }
+            //数値なのに読めないのは、decimal に入らない大きさ (TryGetNumber)。「数値でない」と言うと、型の誤りに見える
+            if (column.Type is SheetsColumnType.Number or SheetsColumnType.String && element.ValueKind == JsonValueKind.Number)
+            {
+                throw new GoogleWorkspaceException($"Google Sheets: the cell of row {Row(rowNumber)}, column '{column.Name}' of table '{table}' is a number too large to be read ('{Shorten(element.GetRawText())}'). " +
+                    "The connector reads numbers up to about 7.9e+28. Fix the cell in the spreadsheet.", GoogleWorkspaceErrorKind.InvalidRequest);
+            }
             var expected = column.Type switch
             {
                 SheetsColumnType.Number => "a number",

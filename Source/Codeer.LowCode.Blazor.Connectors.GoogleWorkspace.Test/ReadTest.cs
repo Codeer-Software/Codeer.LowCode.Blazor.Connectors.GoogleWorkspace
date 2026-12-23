@@ -358,6 +358,31 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(SheetsValues.TryGetNumber(document.RootElement, out _), Is.False);
         }
 
+        [TestCase(SheetsColumnType.Number)]
+        [TestCase(SheetsColumnType.String)]
+        public void decimalに入らない大きさの数値は大きすぎると伝える(SheetsColumnType type)
+        {
+            using var document = JsonDocument.Parse("1e+300");
+            var column = new SheetsColumnDefinition { Name = "Amount", Type = type };
+
+            var e = Assert.Throws<GoogleWorkspaceException>(() => SheetsValues.FromValue("Projects", column, 5, document.RootElement))!;
+
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.InvalidRequest));
+            Assert.That(e.Message, Does.Contain("row 5").And.Contain("column 'Amount'").And.Contain("is a number too large to be read ('1e+300')"));
+            Assert.That(e.Message, Does.Not.Contain("is not a number"));
+        }
+
+        [Test]
+        public void 数値の列の文字は数値でないと伝える()
+        {
+            using var document = JsonDocument.Parse("\"abc\"");
+            var column = new SheetsColumnDefinition { Name = "Amount", Type = SheetsColumnType.Number };
+
+            var e = Assert.Throws<GoogleWorkspaceException>(() => SheetsValues.FromValue("Projects", column, 5, document.RootElement))!;
+
+            Assert.That(e.Message, Does.Contain("is not a number ('abc')"));
+        }
+
         [Test]
         public void 接続文字列に無い表はエラー()
         {

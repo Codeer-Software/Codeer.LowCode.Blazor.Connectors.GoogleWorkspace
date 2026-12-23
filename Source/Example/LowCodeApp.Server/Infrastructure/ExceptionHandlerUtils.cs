@@ -35,7 +35,10 @@ namespace LowCodeApp.Server.Infrastructure
                     }
                     context.Response.ContentType = "text/plain";
                     context.Response.StatusCode = (int)HttpStatusCode.InternalServerError;
-                    await context.Response.WriteAsync(ToClientMessage(ex, context));
+                    var message = ToClientMessage(ex, context);
+                    //Google の API の回数の上限 (429)。本番の文言は「サーバーでエラー」で、待てば直ることが分からないので、文言を先に付ける
+                    if (IsThrottled(ex)) message = ThrottledText + " " + message;
+                    await context.Response.WriteAsync(message);
                 });
             });
         }
@@ -60,6 +63,8 @@ namespace LowCodeApp.Server.Infrastructure
                 //書けたか分からない (開発時は原文だけになるので、利用者向けの文言を先に付ける。本番の文言は ToClientMessage がこれにする)
                 else if (IsWriteResultUnknown(result.Exception) && !result.ExceptionMessage.StartsWith(WriteResultUnknownText, StringComparison.Ordinal))
                     result.ExceptionMessage = WriteResultUnknownText + " " + result.ExceptionMessage;
+                //Google の API の回数の上限 (429)。Google が要求を受け付けていないので、何も書いていない。待ってやり直してもらう
+                else if (IsThrottled(result.Exception)) result.ExceptionMessage = ThrottledWriteText + " " + result.ExceptionMessage;
             }
             foreach (var result in results.Where(e => e.UnrevertedRecords.Count != 0 && !string.IsNullOrEmpty(e.ExceptionMessage)))
             {
@@ -76,6 +81,7 @@ namespace LowCodeApp.Server.Infrastructure
             if (result.Exception != null && DbErrors.IsUniqueViolation(result.Exception)) return "同じ値のデータが既にあります。";
             if (IsDevelopment) return result.Error ?? string.Empty;
             if (IsWriteResultUnknown(result.Exception)) return WriteResultUnknownText;
+            if (IsThrottled(result.Exception)) return ThrottledText;
             return "ジョブでエラーが発生しました。";
         }
 
@@ -122,6 +128,21 @@ namespace LowCodeApp.Server.Infrastructure
         static bool IsConflict(Exception? ex) => Find(ex, GoogleWorkspaceErrorKind.Conflict);
 
         static bool IsWriteResultUnknown(Exception? ex) => Find(ex, GoogleWorkspaceErrorKind.WriteResultUnknown);
+
+        //Google の API の回数の上限 (HTTP 429。スプレッドシートの API は、サービス アカウントごとに読み出し・書き込みとも 1 分に 60 回)。
+        //コネクターが 30 秒ほど待ってやり直しても通らなかったとき。利用者の全員で分け合う上限なので、利用者には、待ってやり直すことだけを伝える
+        const string ThrottledText = "Google の API の回数の上限に達しました。1 分ほど待ってから、操作し直してください。";
+
+        const string ThrottledWriteText = "Google の API の回数の上限に達しました。この行は書き込んでいません。1 分ほど待ってから、保存し直してください。";
+
+        static bool IsThrottled(Exception? ex)
+        {
+            for (; ex != null; ex = ex.InnerException)
+            {
+                if (ex is GoogleWorkspaceException { Kind: GoogleWorkspaceErrorKind.ServiceUnavailable } e && (int?)e.StatusCode == 429) return true;
+            }
+            return false;
+        }
 
         static bool Find(Exception? ex, GoogleWorkspaceErrorKind kind)
         {

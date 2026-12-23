@@ -7,7 +7,7 @@ using OpenQA.Selenium;
 namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest.Scenario;
 
 /// <summary>
-/// 保存の失敗が利用者に分かる文言で出ること: 書き込みの 5xx (書けたか分からない)・キーの重なり・保存の途中の行のずれ・保護された列・AllowWrite=false (読むだけ) の Web アプリ。
+/// 保存の失敗が利用者に分かる文言で出ること: 書き込みの 5xx (書けたか分からない)・回数の上限 (429)・キーの重なり・保存の途中の行のずれ・保護された列・AllowWrite=false (読むだけ) の Web アプリ。
 /// </summary>
 public class WriteFailureTest
 {
@@ -37,6 +37,22 @@ public class WriteFailureTest
         _driver.CloseErrorToasts();
         //モックは 503 を返して書いていない
         mock.FindRow(MockServer.ProjectsSheet, "000033")![4].Is(8000m);
+    }
+
+    [Test]
+    public void 回数の上限で断られた保存は待ってやり直すよう伝えて何も書かない()
+    {
+        var mock = WebDriverManager.Mock;
+        var detail = OpenDetail(_driver, "000033");
+        //行に目印を付ける要求が 429。Retry-After が 60 秒を超えるので、コネクターは待たずに失敗にする (テストを待たせない)
+        mock.Mock.AddFault(new MockFault { Method = "POST", PathContains = ":batchUpdate", Status = 429, RetryAfterSeconds = 120 });
+
+        detail.Amount.Input.Edit("9999");
+        var message = _driver.WaitErrorMessage(() => detail.SubmitButton.Submit.Click());
+        message.Contains("Google の API の回数の上限に達しました。この行は書き込んでいません。").IsTrue();
+        _driver.CloseErrorToasts();
+        mock.FindRow(MockServer.ProjectsSheet, "000033")![4].Is(8000m);
+        mock.Mock.DeveloperMetadataCount(MockServer.SpreadsheetId).Is(0);
     }
 
     [Test]
