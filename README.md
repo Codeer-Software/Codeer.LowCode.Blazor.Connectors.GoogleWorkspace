@@ -18,7 +18,7 @@ Microsoft 365 版 (SharePoint のリスト・Teams の通知) との違いと使
 >
 > **実物で確かめていないこと**: Google が 5xx を返したときの動き (429 は、スプレッドシートの API で見ました)・設定の違う組織 (組織の外との共有を止めている、など) での動き・メンションの通知の、ほかの利用者への届き方・スマートフォンでリンクを開いたときの動き。
 > ここに無い動きは、このリポジトリのモック (`Source/GoogleWorkspace.Mock`) とテストの中の偽物の HTTP で確かめただけです。
-> 確かめた範囲の一覧は [CLAUDE.md](CLAUDE.md) の「確認済み・未確認・未実装」、残りは [Docs/TODO.md](Docs/TODO.md) にあります。
+> 確かめた範囲の一覧は [Docs/VerifiedBehavior.md](Docs/VerifiedBehavior.md)、残りは [Docs/TODO.md](Docs/TODO.md) にあります。
 
 ## 使い方
 
