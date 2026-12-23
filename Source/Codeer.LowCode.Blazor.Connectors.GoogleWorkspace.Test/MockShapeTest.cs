@@ -733,6 +733,28 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         [Test]
+        public void 目印の行と見出しの行は1つの要求で読めてフィルターが写る()
+        {
+            //2026-12-23 に実測。目印のフィルターと範囲のフィルター (gridRange) を一緒に送ると、要素ごとに、合ったフィルターが dataFilters に写る。
+            //要素の順は、要求の順と決まっていない (実物で、どちらの順も見た)。合う目印が無ければ、範囲の要素だけが返る
+            var id = Mark(9, 3).Id;
+            var header = JsonNode.Parse("{\"gridRange\":{\"sheetId\":9,\"startRowIndex\":0,\"endRowIndex\":1}}")!;
+            JsonNode? Read(JsonNode lookup) => Send("POST", Root + "/values:batchGetByDataFilter",
+                new JsonObject { ["dataFilters"] = new JsonArray(lookup, header.DeepClone()), ["majorDimension"] = "ROWS", ["valueRenderOption"] = "FORMULA" });
+
+            var ranges = Read(Lookup(id))!["valueRanges"]!.AsArray();
+            Assert.That(ranges.Select(e => Text(e)).OrderBy(e => e, StringComparer.Ordinal), Is.EqualTo(new[]
+            {
+                "{\"valueRange\":{\"range\":\"Add!A1:Z1\",\"majorDimension\":\"ROWS\",\"values\":[[\"Key\",\"B\",\"C\",\"D\",\"E\",\"F\"]]},\"dataFilters\":[{\"gridRange\":{\"sheetId\":9,\"startRowIndex\":0,\"endRowIndex\":1}}]}",
+                "{\"valueRange\":{\"range\":\"Add!A3:Z3\",\"majorDimension\":\"ROWS\",\"values\":[[\"a2\",\"b\",1,2,3,4]]},\"dataFilters\":[{\"developerMetadataLookup\":{\"metadataId\":" + id + "}}]}",
+            }));
+
+            var missing = Read(Lookup(987654))!["valueRanges"]!.AsArray();
+            Assert.That(missing, Has.Count.EqualTo(1));
+            Assert.That(missing[0]!["dataFilters"]![0]!["gridRange"], Is.Not.Null);
+        }
+
+        [Test]
         public void 読むだけのトークンでは目印で指す読み出しと目印のGETは403()
         {
             //REQ-01 の 35 (D35b・D35d。2026-12-21 に実測)。グリッドの読み出し (D35a) は通る。コードがこの 2 つを送るのは AllowWrite=true (読み書きのスコープ) のときだけ

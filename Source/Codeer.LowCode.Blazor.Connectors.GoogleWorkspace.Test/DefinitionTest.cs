@@ -73,6 +73,33 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         [Test]
+        public async Task 日付の書式の列に時刻のある値や日時の書式が混ざると日時と推定する()
+        {
+            //日付と推定すると、時刻のある値の行が読めない。型の混ざった列として文字にすると、値がシリアル値の数で出る
+            _h.EditSheet(MockHarness.ProjectsSheet, s =>
+            {
+                s.SetCell(1, 6, MockHarness.Cell("Timed"));
+                s.SetCell(1, 7, MockHarness.Cell("Both"));
+                s.SetCell(1, 8, MockHarness.Cell("DateAndText"));
+                s.SetCell(2, 6, MockHarness.Cell(new JsonObject { ["value"] = 46376, ["format"] = "DATE" }));
+                s.SetCell(3, 6, MockHarness.Cell(new JsonObject { ["value"] = 46377.5, ["format"] = "DATE" }));
+                s.SetCell(2, 7, MockHarness.Cell(new JsonObject { ["value"] = 46376, ["format"] = "DATE" }));
+                s.SetCell(3, 7, MockHarness.Cell(new JsonObject { ["value"] = 46377.25, ["format"] = "DATE_TIME" }));
+                s.SetCell(2, 8, MockHarness.Cell(new JsonObject { ["value"] = 46376, ["format"] = "DATE" }));
+                s.SetCell(3, 8, MockHarness.Cell("未定"));
+            });
+
+            var columns = Columns((await _h.Connector.GetTableDefinitionAsync("Projects"))!);
+
+            Assert.That(columns["Timed"], Is.EqualTo(("System.DateTime", "sheets_datetime")));
+            Assert.That(columns["Both"], Is.EqualTo(("System.DateTime", "sheets_datetime")));
+            Assert.That(columns["DateAndText"].Type, Is.EqualTo("System.String"));
+            Assert.That(columns["DueDate"], Is.EqualTo(("System.DateOnly", "sheets_date")));
+            //その定義で、タブが読める
+            Assert.That(await _h.ListAsync("Project", null), Is.Not.Empty);
+        }
+
+        [Test]
         public async Task 書式だけのセルが続くタブでも型を推定でき行の数に数えない()
         {
             //実物は、fields に書式があると、値が無く書式だけのセルも返す (列全体に書式を付けたタブは、値の無い行も返る。2026-12-17 の実測)

@@ -81,6 +81,7 @@ Google の API (トークン・Sheets・Chat) が実際にどう答えるかを�
 - 型の推定に使う `numberFormat.type`: `TEXT`・`NUMBER`・`CURRENCY`・`PERCENT`・`SCIENTIFIC`・`DATE`・`DATE_TIME`・`TIME` (経過時間も `TIME`)。書式が自動のセルとチェックボックスには無い。書式なしで入れた日付は `DATE`、`25%` は `PERCENT` になる
 - 数式は、グリッドの `userEnteredValue.formulaValue`。チェックボックスを付けたセルには `userEnteredValue.boolValue: false` が入る (値があって入力が無いセルにはならない)
 - ブックのタイムゾーンを変えても、入力した日付・日時の値は変わらない
+- 日付の書式 (`DATE`) のセルに、`RAW` で小数のあるシリアル値を書くと、書式は `DATE` のまま、値は小数のまま (時刻のある値)。`USER_ENTERED` で日時の文字 (`2026/12/21 12:00:00`) を書くと、そのセルだけ書式が `DATE_TIME` になる (書式が自動のセルに書いたときと同じ)
 - 数値の JSON: 大きい値・小さい値は指数表記 (`1e+20`・`1.5e-10`)。数式に書いた 15 桁を超える数は 15 桁に切られる。**計算の結果は 17 桁まで返る** (`=0.1+0.2` → `0.30000000000000004`)。
   コネクターは有効桁 15 桁に丸めて読む (`0.3`。`=1/3` → `0.333333333333333`、`=2^53` → `9007199254740990`)。decimal に入らない大きさ (`1e+300`) は読めずに `InvalidRequest`、`1e-30` は 0 になる
 - 画面で打った 16〜19 桁の整数は、文字として入る (小数は 15 桁の数値)。空白だけのセルは空白の文字
@@ -99,6 +100,8 @@ Google の API (トークン・Sheets・Chat) が実際にどう答えるかを�
 - 目印の行の読み出し (`values:batchGetByDataFilter`): `range` は `Lab!A5:Z5` の形 (引用符は、空白を含む名前などのときだけ。列はタブの幅の最後まで)。`values` は行の末尾の空の列を省く
 - 数式のまま読む読み方 (`valueRenderOption=FORMULA`。`values.get` と `values:batchGetByDataFilter`) では、`RAW` で書いた文字の `=1+1`・`=====` と、本物の数式 `=1+1` が、どちらも同じ文字で返る (見分けられない)。
   グリッドでは、文字は `userEnteredValue.stringValue` と `effectiveValue.stringValue` が `=1+1`、数式は `userEnteredValue.formulaValue` が `=1+1` で `effectiveValue.numberValue` が `2`
+- 目印のフィルターと範囲のフィルター (`gridRange`。見出しの行) は、1 つの `values:batchGetByDataFilter` で一緒に送れる。応答の `valueRanges` の要素ごとに、合ったフィルターが `dataFilters` に写る。
+  **要素の順は、要求の順と決まっていない** (同じ要求の形で、目印が先のときと、範囲が先のときがあった)。合う目印が無ければ、範囲の要素だけが返る。列を挿し込んだ後は、見出しの行も目印の行も、挿し込まれた位置に空の文字が入る
 - 合う目印が無いとき: 書き込みも読み出しも 200 で `spreadsheetId` だけ (エラーにならない)。目印を外す要求は 200 で中身なし。`GET developerMetadata/{id}` は 404 `NOT_FOUND`
 - `developerMetadataLookup` の `metadataId` + `metadataLocation` + `EXACT_LOCATION` で、ID と位置の両方で指せる。いまある目印と同じ `metadataId` の `createDeveloperMetadata` は 400 (`… already exists.`)。合う目印の無い `updateDeveloperMetadata` は 200 (歯止めに使えない)
 - 1 つの `batchUpdate` は、どれかの要求が断られると、前の要求も行われない
@@ -220,6 +223,7 @@ Chat アプリの構成:
 `Live/` の 6 件 (Sheets の 3 件・配列数式の列がある表の 1 件・Chat の 2 件) が、本体 1.4.1 で成功。流した後のブックに、足した行と目印は残らない。
 
 - `=` で始まる文字 (`=1+1`・`=====`) を保存すると、文字のまま入り (読み直すと、書いた文字のまま読める)、その項目を続けて更新できる (Sheets の追加・更新・削除のテストの中)
+- 更新は、書く前に、目印の行と見出しの行を 1 つの要求で読み直して確かめる形で通る (同じテスト。保存の途中に列を挿し込まれた形は、実物では起こしていない)
 
 Example (サンプルアプリ):
 

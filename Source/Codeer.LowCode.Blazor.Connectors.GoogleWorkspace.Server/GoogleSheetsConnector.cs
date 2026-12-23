@@ -290,9 +290,13 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// </remarks>
         async Task<int?> CheckAnchoredRowAsync(SheetsTableDefinition definition, long anchor, object key, IEnumerable<string> writeColumns, IReadOnlyDictionary<string, object?>? readRow)
         {
-            var read = await _connection.ReadAnchoredRowAsync(definition.Name, anchor);
+            //書くとき (readRow がある) は、同じ要求で見出しの行も読み直す。書く要求は A 列からの位置で書くので、タブを読んだ後に列が挿し込まれて・消されていると、値が別の列に入る
+            var read = await _connection.ReadAnchoredRowAsync(definition.Name, anchor, readRow == null ? null : definition.SheetId);
             if (read == null) return null;
-            var (rowNumber, cells) = read.Value;
+            var (rowNumber, cells, header) = read.Value;
+            if (header != null && !GoogleSheetsConnection.IsSameHeader(definition, header))
+                throw new GoogleWorkspaceException($"The columns of the tab of table '{definition.Name}' were changed while saving (a column was added, removed, renamed or moved). Nothing was written. Try again.",
+                    GoogleWorkspaceErrorKind.Conflict);
             var keyColumn = definition.Key;
             object? current;
             try

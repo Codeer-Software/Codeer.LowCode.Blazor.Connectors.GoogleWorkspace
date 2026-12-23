@@ -216,6 +216,39 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         [Test]
+        public async Task 保存の途中で列が挿し込まれたら書かない()
+        {
+            //タブを読んだ後・書く前の確かめ (目印の行と見出しの行を読む要求) までの間に、ほかの人が Name の列の前に列を挿し込んだ形。
+            //書く要求は A 列からの位置で書くので、見出しを見比べないと、値が 1 つ左の列に入る
+            var done = false;
+            _h.Mock.BeforeHandle = (request, mock) =>
+            {
+                if (done || !request.Path.EndsWith(":batchGetByDataFilter", StringComparison.Ordinal)) return;
+                done = true;
+                mock.EditSheet(MockHarness.SpreadsheetId, MockHarness.ProjectsSheet, s => { foreach (var row in s.Rows) row.Insert(1, null); });
+            };
+
+            var result = await _h.UpdateAsync("Project", "000032", d => d.Fields["Status"] = new TextFieldData { Value = "完了" });
+
+            var e = FindException(result.Exception)!;
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.Conflict));
+            Assert.That(e.Message, Does.Contain("columns of the tab").And.Contain("Nothing was written"));
+            Assert.That(_h.WriteRequests, Is.Empty);
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet).Single(r => (string?)r[0] == "000032"), Has.None.EqualTo("完了"));
+        }
+
+        [Test]
+        public async Task 見出しのセルが数式の列があっても更新できる()
+        {
+            //数式のまま読むと、見出しのセルが数式の列は数式の文字で返る (列名と見比べられない)。その列は飛ばして、ほかの列の見出しで確かめる
+            _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(1, 5, MockHarness.Cell(new JsonObject { ["formula"] = "=\"DueDate\"", ["value"] = "DueDate" })));
+
+            AssertSucceeded(await _h.UpdateAsync("Project", "000032", d => d.Fields["Status"] = new TextFieldData { Value = "完了" }));
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet).Single(r => (string?)r[0] == "000032")[3], Is.EqualTo("完了"));
+        }
+
+        [Test]
         public async Task 目印を付ける前に行がずれていたら書かない()
         {
             InsertBeforeMarking();

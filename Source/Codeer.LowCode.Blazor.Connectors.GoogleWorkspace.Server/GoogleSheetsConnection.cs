@@ -206,6 +206,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             _ => SheetsColumnType.Number,
         };
 
+        static bool IsDateLike(SheetsColumnType type) => type is SheetsColumnType.Date or SheetsColumnType.DateTime;
+
         async Task<List<SheetsColumnDefinition>> InferColumnsAsync(string table, SheetProperties sheet, IReadOnlyList<SheetsColumnDefinition>? previous)
         {
             using var grid = await ReadGridAsync(table, sheet, "values(effectiveValue,effectiveFormat/numberFormat/type,userEnteredValue)");
@@ -263,12 +265,16 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                     {
                         var format = cell.TryGetProperty("effectiveFormat", out var f) && f.TryGetProperty("numberFormat", out var nf) && nf.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
                         type = NumberType(format);
+                        //日付の書式でも、時刻のある値 (小数のあるシリアル値) は日時。日付の列にすると、その行が読めない
+                        if (type == SheetsColumnType.Date && value.GetProperty("numberValue").TryGetDecimal(out var serial) && serial != decimal.Truncate(serial)) type = SheetsColumnType.DateTime;
                     }
                     else if (value.TryGetProperty("boolValue", out _)) type = SheetsColumnType.Bool;
                     else if (value.TryGetProperty("stringValue", out var s) && s.GetString() is { Length: > 0 }) type = SheetsColumnType.String;
                     if (type == null) continue;
                     hasValue = true;
                     if (types[c] == null) types[c] = type;
+                    //日付と日時の混ざった列は日時 (日付は 0 時の日時として読める。文字の列にすると、値がシリアル値の数で出る)
+                    else if (types[c] != type && IsDateLike(types[c]!.Value) && IsDateLike(type.Value)) types[c] = SheetsColumnType.DateTime;
                     else if (types[c] != type) mixed[c] = true;
                 }
                 if (hasValue && Settings.MaxRows < ++count) throw TooManyRows(table);
@@ -524,19 +530,39 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             throw Unexpected($"the row marker of table '{table}'");
         }
 
-        /// <summary>目印の付いた行のセルと今の行番号 (values:batchGetByDataFilter・FORMULA。数式のセルは "=" で始まる文字)。目印の行が無ければ null。</summary>
-        internal async Task<(int RowNumber, List<JsonElement> Cells)?> ReadAnchoredRowAsync(string table, long metadataId)
+        /// <summary>
+        /// 目印の付いた行のセルと今の行番号 (values:batchGetByDataFilter・FORMULA。数式のセルは "=" で始まる文字)。目印の行が無ければ null。
+        /// <paramref name="headerSheetId"/> を渡すと、同じ要求で、そのタブの見出しの行も読む (Header。渡さなければ null)。
+        /// 応答の要素の順は決まっていない (実測) ので、どの要素かは、応答に写されるフィルター (dataFilters) で見分ける。
+        /// </summary>
+        internal async Task<(int RowNumber, List<JsonElement> Cells, List<JsonElement>? Header)?> ReadAnchoredRowAsync(string table, long metadataId, int? headerSheetId = null)
         {
+            var filters = new JsonArray(AnchorFilter(metadataId));
+            if (headerSheetId is { } sheetId)
+                filters.Add(new JsonObject { ["gridRange"] = new JsonObject { ["sheetId"] = sheetId, ["startRowIndex"] = Settings.HeaderRow - 1, ["endRowIndex"] = Settings.HeaderRow } });
             var body = new JsonObject
             {
-                ["dataFilters"] = new JsonArray(AnchorFilter(metadataId)),
+                ["dataFilters"] = filters,
                 ["majorDimension"] = "ROWS",
                 ["valueRenderOption"] = "FORMULA",
             };
             //読むだけの要求なので送り直してよい
             using var json = await _client.SendAsync(HttpMethod.Post, SpreadsheetUrl + "/values:batchGetByDataFilter", body, true) ?? throw Unexpected($"the marked row of table '{table}'");
             if (!json.RootElement.TryGetProperty("valueRanges", out var ranges) || ranges.ValueKind != JsonValueKind.Array) return null;
-            var matched = ranges.EnumerateArray().Where(e => e.TryGetProperty("valueRange", out _)).ToList();
+            static bool IsFor(JsonElement entry, string filter)
+                => entry.TryGetProperty("dataFilters", out var f) && f.ValueKind == JsonValueKind.Array && f.EnumerateArray().Any(e => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(filter, out _));
+            static List<JsonElement> FirstRow(JsonElement valueRange)
+                => valueRange.TryGetProperty("values", out var v) && v.ValueKind == JsonValueKind.Array && v.EnumerateArray().FirstOrDefault() is { ValueKind: JsonValueKind.Array } first
+                    ? first.EnumerateArray().Select(e => e.Clone()).ToList() : new();
+            var entries = ranges.EnumerateArray().Where(e => e.TryGetProperty("valueRange", out _)).ToList();
+            List<JsonElement>? header = null;
+            if (headerSheetId != null)
+            {
+                //見出しの行が読めなかった (要素が無い) ときは、空の見出し = 定義と違う、として扱う
+                var headerEntry = entries.FirstOrDefault(e => IsFor(e, "gridRange"));
+                header = headerEntry.ValueKind == JsonValueKind.Object ? FirstRow(headerEntry.GetProperty("valueRange")) : new();
+            }
+            var matched = headerSheetId == null ? entries : entries.Where(e => IsFor(e, "developerMetadataLookup")).ToList();
             if (matched.Count == 0) return null;
             if (1 < matched.Count) throw new GoogleWorkspaceException($"{Owner}: the row marker of table '{table}' matched more than one range.", GoogleWorkspaceErrorKind.Conflict);
             var valueRange = matched[0].GetProperty("valueRange");
@@ -549,7 +575,34 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 if (1 < rows.Count) throw new GoogleWorkspaceException($"{Owner}: the row marker of table '{table}' covers more than one row.", GoogleWorkspaceErrorKind.Conflict);
                 if (rows.Count == 1 && rows[0].ValueKind == JsonValueKind.Array) cells.AddRange(rows[0].EnumerateArray().Select(e => e.Clone()));
             }
-            return (rowNumber, cells);
+            return (rowNumber, cells, header);
+        }
+
+        /// <summary>
+        /// 数式のまま読んだ見出しの行 (<see cref="ReadAnchoredRowAsync"/> の Header) が、表の定義の列の並びのままか。
+        /// 見出しのセルが数式の列は、数式の文字が返るので見比べられない (飛ばす)。定義より右の列は見ない。
+        /// </summary>
+        internal static bool IsSameHeader(SheetsTableDefinition definition, IReadOnlyList<JsonElement> header)
+        {
+            foreach (var column in definition.SheetColumns)
+            {
+                var text = string.Empty;
+                if (column.Index < header.Count)
+                {
+                    var cell = header[column.Index];
+                    text = cell.ValueKind switch
+                    {
+                        JsonValueKind.String => cell.GetString() ?? string.Empty,
+                        JsonValueKind.Number => SheetsValues.TryGetNumber(cell, out var number) ? SheetsValues.FormatNumber(number) : string.Empty,
+                        JsonValueKind.True => "TRUE",
+                        JsonValueKind.False => "FALSE",
+                        _ => string.Empty,
+                    };
+                }
+                if (string.Equals(text, column.Name, StringComparison.Ordinal) || text.StartsWith('=')) continue;
+                return false;
+            }
+            return true;
         }
 
         //A1 記法の範囲 ('タブ'!A5:Z5・'タブ'!5:5) の始まりの行番号

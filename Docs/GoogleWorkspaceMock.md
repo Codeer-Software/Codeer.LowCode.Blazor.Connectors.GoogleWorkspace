@@ -59,7 +59,7 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
 | `GET /v4/spreadsheets/{id}/values/{range}` | 値。`UNFORMATTED_VALUE` + `SERIAL_NUMBER` と `FORMULA` だけ。末尾の空のセル・行は省く |
 | `POST .../values/{range}:append` | `RAW`・`INSERT_ROWS` だけ。範囲の始まりの行から続く行のかたまり (表) のすぐ下に行を挿し込む。応答は `tableRange` と `updates` |
 | `POST .../values:batchUpdate` | セルの書き込み (`RAW`) |
-| `POST .../values:batchGetByDataFilter` | 目印 (Developer Metadata の ID か key / value) の付いた行を読む。応答は `valueRanges[].valueRange` (`range` は `タイトル!A{行}:Z{行}`。引用符は要る名前のときだけ)。合う目印が無ければ `spreadsheetId` だけ |
+| `POST .../values:batchGetByDataFilter` | 目印 (Developer Metadata の ID か key / value) の付いた行を読む。応答は `valueRanges[].valueRange` (`range` は `タイトル!A{行}:Z{行}`。引用符は要る名前のときだけ)。合う目印が無ければ `spreadsheetId` だけ。範囲のフィルター (`gridRange`。1 行を丸ごと指す形だけ) も一緒に送れて、要素ごとに、合ったフィルターが `dataFilters` に写る (範囲の要素を先に返す。実物の順は決まっていない) |
 | `POST .../values:batchUpdateByDataFilter` | 目印の付いた行に書く (`RAW`・`null` のセルは書かない)。応答は `totalUpdatedRows`・`totalUpdatedColumns`・`totalUpdatedCells`・`totalUpdatedSheets`・`responses[]`。合う目印が無ければ `spreadsheetId` だけ (エラーにしない)。書き込みのスコープが要る |
 | `GET /v4/spreadsheets/{id}/developerMetadata/{metadataId}` | 目印を読む。無ければ 404 `NOT_FOUND` |
 | `POST /v4/spreadsheets/{id}:batchUpdate` | `deleteDimension` (行)・`updateSheetProperties` (タブの名前)・`createDeveloperMetadata` (1 行に付ける。2 行以上は 400。`metadataId` を書けて、同じ ID の目印が残っていれば 400)・`deleteDeveloperMetadata` (ID か key / value で指す。`metadataLocation` (行) と `EXACT_LOCATION` を足すと、その行にあるものだけ。合う目印が無ければ中身の無い応答) |

@@ -77,7 +77,7 @@ dotnet build-server shutdown
   (`"C:/Program Files/Microsoft Visual Studio/<版>/<エディション>/MSBuild/Current/Bin/MSBuild.exe" <csproj> -restore -m:1 -v:m -p:UseSharedCompilation=false -nodeReuse:false`)
 - dotnet CLI は `MSBUILDDISABLENODEREUSE=1` と `-m:1`。終わったら `dotnet build-server shutdown`
 - ソース (`.cs`・`.csproj`・`.md`・`.json`) は CRLF・UTF-8
-- `.Test` は 255 件・3 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
+- `.Test` は 259 件・3 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
   - `SettingsTest`: 接続文字列の読み取りと誤り・鍵が文言に出ないこと
   - `ConnectionTest`: 偽物の HTTP (`FakeHandler`) で、JWT の形と署名・トークンの持ち回り・401 / 429 (1 分ごとの割り当ての形は、長めの間隔と案内の文言) / 5xx・書き込みを送り直さないこと・リダイレクト。既定の送信が応答を gzip で求めて展開すること・展開できない gzip の応答を通信の失敗として扱うこと (ループバックのサーバー)
   - `DefinitionTest`: 型の推定・見出しの誤り (見出しのセルがエラーのときは、そのセルを示す。見出しの最後のセルがエラーのときも)・メタ情報のファイル (書き出し・KeepType・読めないファイル)
@@ -114,6 +114,7 @@ dotnet build-server shutdown
 - タブは sheetId で選び、読むたびに今のタイトルを引いて A1 記法にする (`'` は重ねて引用符で囲む)
 - 列は見出しの行。見出しの検査は `SheetsTableDefinition.GetHeaderProblem`。見出しのセルがエラー (許可の前の `IMPORTRANGE` など) なら、そのセルの列とエラーの文字を示して例外 (型の推定と読み出しの両方。見るのは、見出しの列と、そのすぐ右に続くエラーのセル = 見出しの最後の列がエラーになったもの。空のセルを挟んだ右のセルは見ない)
 - 型はメタ情報の更新のときに推定する (`GoogleSheetsConnection.InferColumnsAsync`。グリッド (`ReadGridAsync`) の `effectiveValue`・`numberFormat.type`・`userEnteredValue`)。DATE → Date、DATE_TIME → DateTime、ほかの数値 → Number、真偽 → Bool、混在・空 → String。
+  日付の書式でも時刻のある値 (小数のあるシリアル値) は DateTime。Date と DateTime の混ざった列は DateTime (日付の書式の列に画面で日時を打つと、そのセルだけ書式が DATE_TIME になる。実測)。
   数式の列は ReadOnly。配列数式が値を流し込んでいる列 (値があるのに `userEnteredValue` が無いセルのある列) と、見出しのセルが数式の列も ReadOnly (流し込み先には `formulaValue` が無い。書くと配列数式が壊れる)
 - `DbColumnDefinition`: `RawDbTypeName` は `sheets_text`・`sheets_number`・`sheets_date`・`sheets_datetime`・`sheets_bool`・`sheets_row`。どの列も IsNullable。`IsUtcInstant` は立てない
 - キーの列を書いた表はその列がキー。書いていない表は `__row` (行番号・decimal) をキーにした読み取り専用の表 (`__row` はメタ情報のファイルに書かず、実行時に足す)
@@ -137,7 +138,10 @@ dotnet build-server shutdown
   行が入る位置は Google が決める: 見出しから続く行のかたまりのすぐ下に挿し込まれ、途中に全部が空の行があるタブでは、その空の行の上に入って下の行がずれる (実測。上書きはしない。読み出しは空の行を飛ばすので、足した行は読める)
 - 更新 (`WriteLock` の中): タブを読んでキーで行を探す (無ければ IsUpdated=false)。ExpectedVersion と Where をメモリで確かめる。値を変換する (目印を付ける前に断る。キーを空・空の文字にする更新も断る)。
   1. 目印を付ける: `createDeveloperMetadata` (key `codeer.lowcode.row`・value は GUID・`PROJECT`・位置は行の `dimensionRange`)。結果不明は「何も書いていない」`ServiceUnavailable` に変える
-  2. 目印の行を `values:batchGetByDataFilter` (`FORMULA`) で読み、キーが同じこと (違えば `Conflict`「moved」)・書くセルが数式でないことを確かめる。
+  2. 目印の行と見出しの行を、1 つの `values:batchGetByDataFilter` (`FORMULA`。目印のフィルターと、見出しの行の `gridRange` のフィルター) で読み、
+     見出しが定義の列の並びのままであること (違えば `Conflict`「columns … were changed」。書く要求は A 列からの位置で書くので、タブを読んだ後に列が挿し込まれると、値が別の列に入る)・
+     キーが同じこと (違えば `Conflict`「moved」)・書くセルが数式でないことを確かめる。
+     応答の要素の順は決まっていない (実測) ので、応答に写るフィルター (`dataFilters`) で見分ける。見出しのセルが数式の列は、数式の文字が返るので見比べない。
      `FORMULA` の読み方では、文字として入っている `=` で始まる値 (`RAW` で書いた `=1+1`・`=====`) も数式と同じ文字で返る (実測) ので、タブを読んだときの値 (`effectiveValue`) と同じ文字なら、文字として通す
      (数式の結果が、その数式と同じ文字になるセルは、文字と見分けられない)
   3. `values:batchUpdateByDataFilter` (`RAW`・A 列からの 1 行・書かない列は null) で目印の行に書く。書いたセルが 0 (目印の行が消された) なら IsUpdated=false
@@ -152,6 +156,8 @@ dotnet build-server shutdown
 - 値の変換 (`SheetsValues.TryConvert`): 日時の列に文字を渡されたら、`Z`・時差が付いていても、書かれた時刻のまま読む (サーバーの時刻帯に換算しない。日時は壁時計の時刻)
 - **制限**: メタ情報を更新した後で配列数式を足した列は、更新するまで読み取り専用にならない (書くと配列数式が壊れる。更新の前の確かめは、流し込み先を数式と見分けられない)。
   更新で値を消すと `""` を送るので、何も無いセルでなく空の文字のセルになる (読み出しは空。`ISBLANK` は FALSE)
+- **制限**: 追加は、タブを読んでから `values:append` を送るまでの間に、ほかの人が列を挿し込む・消すと、値が 1 列ずれて入る (防げない。追加は、読んだときの見出しの順で 1 行を書く)。
+  更新は、書く直前に見出しを読み直すので、その後から書く要求までの間 (続けて送る 2 つの要求の間) だけが残る
 - **制限** (実測): 保護の「編集できるユーザー」にサービスアカウントが入っていないセルへの書き込みは、Google が 403 でなく 400 `INVALID_ARGUMENT` で断る。コネクターは、文言 (`You are trying to edit a protected cell or object`) で見分けて `Forbidden` にする (文言が変わると `InvalidRequest` に戻る)。
   列を保護しているタブでは、その列に値を書かなくても、行の追加 (`INSERT_ROWS`) と削除 (`deleteDimension`) が同じ 400 になる (保護していない列の更新は通る。見出しの行だけの保護なら全部通る)
 - **制限** (実測): 目印は、1 つのタブに 600 個まで (キー 18 文字 + 値 32 文字 = 50 文字 × 600 = 30,000 文字。行ごとの小さい上限は無く、ブックごとの上限は 66,755 個まで付けても当たらなかった)。外しそこねた目印がそこまで溜まると、更新と削除が 400 (`InvalidRequest`) になる。そのときの例外の文言で、掃除 (キーで指す `deleteDeveloperMetadata`。全部消える) を案内する (`CreateRowAnchorAsync`。自動では消さない: ほかのプロセスの書き込みの途中の目印も消えるため)
@@ -262,6 +268,7 @@ dotnet build-server shutdown
 - 更新で値を消すときは `""` を送る (消す専用の要求に分けない。更新 1 回が書き込み 2 つに分かれ、片方だけ成功する形ができる)
 - ごく小さい数値は 0 と読む (断らない。15 桁に丸めるのと同じ扱い)
 - 1 分ごとの割り当ての長いやり直しの間隔は、Chat にも同じに掛ける (1 分ごとの割り当てなら、どの API でも明けるのに同じくらい掛かる)
+- 例外の内側 (`InnerException`) の .NET の例外は外さない (通信の失敗の `HttpRequestException` にはホスト名とポートが、鍵のファイルを読めないときの例外にはファイルのパスが入ることがある。コネクターの文言には入れていない。原因を調べる手がかりで、既定の接続先は Google の公開の名前)
 
 ## 守ること
 

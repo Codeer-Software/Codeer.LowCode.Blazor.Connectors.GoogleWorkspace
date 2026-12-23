@@ -96,7 +96,7 @@ public class WriteFailureTest
             row.Delete.Click();
             _driver.ClickMessageBoxButton(0);
         });
-        message.Contains("ほかの人が行を動かしました").IsTrue();
+        message.Contains("ほかの人が行か列を動かしました").IsTrue();
         message.Contains("入力した値の形式").IsFalse();
         _driver.CloseErrorToasts();
         (mock.FindRow(MockServer.ProjectsSheet, "000032") != null).IsTrue();
@@ -145,7 +145,7 @@ public class WriteFailureTest
 
         detail.Amount.Input.Edit("9999");
         var message = _driver.WaitErrorMessage(() => detail.SubmitButton.Submit.Click());
-        message.Contains("ほかの人が行を動かしました").IsTrue();
+        message.Contains("ほかの人が行か列を動かしました").IsTrue();
         _driver.CloseErrorToasts();
         mock.FindRow(MockServer.ProjectsSheet, "000033")![4].Is(8000m);
         mock.Mock.DeveloperMetadataCount(MockServer.SpreadsheetId).Is(0);

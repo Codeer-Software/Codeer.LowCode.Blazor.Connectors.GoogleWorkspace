@@ -921,8 +921,28 @@ namespace GoogleWorkspace.Mock
             if (render is not ("UNFORMATTED_VALUE" or "FORMULA")) throw new MockError(400, "The mock supports only UNFORMATTED_VALUE and FORMULA.");
             if ((request["majorDimension"]?.GetValue<string>() ?? "ROWS") != "ROWS") throw new MockError(400, "The mock supports only ROWS.");
             var ranges = new JsonArray();
+            //範囲のフィルター (gridRange。モックは、1 行を丸ごと指す形だけ)。実測 (2026-12-23): 目印のフィルターと一緒に送れて、要素ごとに、合ったフィルターが dataFilters に写る。
+            //要素の順は、要求の順と決まっていない (どちらの順も見た)。モックは、範囲の要素を先に返す (順に頼るコードがテストで落ちるように)
             foreach (var filter in request["dataFilters"] as JsonArray ?? new())
             {
+                if ((filter as JsonObject)?["gridRange"] is not JsonObject grid) continue;
+                var sheetId = grid["sheetId"]?.GetValue<int>() ?? 0;
+                var sheet = spreadsheet.Sheets.FirstOrDefault(e => e.SheetId == sheetId) ?? throw new MockError(400, "No grid with id: " + sheetId.ToString(CultureInfo.InvariantCulture));
+                var start = grid["startRowIndex"]?.GetValue<int>() ?? 0;
+                if (grid["endRowIndex"]?.GetValue<int>() != start + 1 || grid["startColumnIndex"] != null || grid["endColumnIndex"] != null)
+                    throw new MockError(400, "The mock supports only a gridRange of one whole row.");
+                var valueRange = new JsonObject
+                {
+                    ["range"] = A1Range(sheet, 1, start + 1, Math.Max(26, LastColumn(sheet)), start + 1),
+                    ["majorDimension"] = "ROWS",
+                };
+                var values = start < sheet.Rows.Count ? RowValues(sheet.Rows[start], render) : new JsonArray();
+                if (values.Count != 0) valueRange["values"] = new JsonArray(values);
+                ranges.Add(new JsonObject { ["valueRange"] = valueRange, ["dataFilters"] = new JsonArray(filter!.DeepClone()) });
+            }
+            foreach (var filter in request["dataFilters"] as JsonArray ?? new())
+            {
+                if ((filter as JsonObject)?["gridRange"] != null) continue;
                 foreach (var metadata in MatchMetadata(spreadsheet, filter as JsonObject ?? new()))
                 {
                     var row = metadata.RowNumber!.Value;
