@@ -26,6 +26,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
     public sealed class GoogleSheetsConnection
     {
         static readonly ConcurrentDictionary<string, Lazy<GoogleSheetsConnection>> _shared = new();
+        //API の URL とスプレッドシートの ID → 書き込みの錠 (WriteLock)
+        static readonly ConcurrentDictionary<string, SemaphoreSlim> _writeLocks = new(StringComparer.Ordinal);
 
         readonly GoogleClient _client;
         readonly SemaphoreSlim _definitionLock = new(1, 1);
@@ -34,10 +36,11 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         public GoogleSheetsConnectionSettings Settings { get; }
 
         /// <summary>
-        /// このプロセスの中の書き込みを 1 つずつにする (追加の前のキーの重複の確認と、削除で行番号を引いてから消すまでの間を、このプロセスの中の別の書き込みから守る)。
+        /// このプロセスの中の、同じスプレッドシートへの書き込みを 1 つずつにする (同じスプレッドシートを 2 つのデータソースにしていても、同じ錠を使う)。
+        /// 追加の前のキーの重複の確認から書くまでの間と、削除で行番号を引いてから消すまでの間を、別の書き込みから守る。
         /// ほかのプロセス・スプレッドシートの画面からの変更は防げない (更新・削除は行の目印で行を指すので別の行には書かない。残る隙間は GoogleSheetsConnector.DeleteAsync)。
         /// </summary>
-        internal SemaphoreSlim WriteLock { get; } = new(1, 1);
+        internal SemaphoreSlim WriteLock { get; }
 
         //テストで待ち時間・時刻を差し替える口
         internal Func<TimeSpan, Task> Delay
@@ -65,8 +68,10 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         {
             settings.Validate();
             Settings = settings;
+            var apiUrl = GoogleEndpoints.Validate(settings.Name, nameof(settings.ApiUrl), settings.ApiUrl, true);
+            WriteLock = _writeLocks.GetOrAdd(apiUrl + "\n" + settings.SpreadsheetId, _ => new SemaphoreSlim(1, 1));
             _client = new GoogleClient(settings.CreateServiceAccount(), settings.Scope,
-                GoogleEndpoints.Validate(settings.Name, nameof(settings.ApiUrl), settings.ApiUrl, true),
+                apiUrl,
                 GoogleEndpoints.Validate(settings.Name, nameof(settings.TokenUrl), settings.TokenUrl, false),
                 settings.TimeoutSeconds, "Google Sheets", handler);
         }
@@ -664,8 +669,9 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// <summary>
         /// 目印の付いた行に値を書く (values:batchUpdateByDataFilter・RAW)。row は A 列からの値で、null のセルは書かない (Sheets API は null を飛ばす)。
         /// 行の位置を指すのは目印なので、確かめてから書くまでの間に行が並べ替え・挿入・削除されても、別の行には書かない。書いたセルの数を返す (目印の行が無くなっていれば 0)。
+        /// 応答から書けたかが分からなければ WriteResultUnknown (「行が無かった」にすると、書けているのに失敗と伝えることになる)。
         /// </summary>
-        internal async Task<int> UpdateAnchoredRowAsync(long metadataId, JsonArray row)
+        internal async Task<int> UpdateAnchoredRowAsync(string table, long metadataId, JsonArray row)
         {
             var body = new JsonObject
             {
@@ -678,7 +684,17 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 }),
             };
             using var json = await _client.SendAsync(HttpMethod.Post, SpreadsheetUrl + "/values:batchUpdateByDataFilter", body, false);
-            return json != null && json.RootElement.TryGetProperty("totalUpdatedCells", out var cells) && cells.ValueKind == JsonValueKind.Number && cells.TryGetInt32(out var n) ? n : 0;
+            if (json != null)
+            {
+                if (json.RootElement.TryGetProperty("totalUpdatedCells", out var cells))
+                {
+                    if (cells.ValueKind == JsonValueKind.Number && cells.TryGetInt32(out var n)) return n;
+                }
+                //合う目印が無ければ、spreadsheetId だけが返る (実測)
+                else if (json.RootElement.TryGetProperty("spreadsheetId", out _)) return 0;
+            }
+            throw new GoogleWorkspaceException($"{Owner}: Google accepted the update of table '{table}', but the response does not tell whether the row was written. Check the tab before retrying.",
+                GoogleWorkspaceErrorKind.WriteResultUnknown);
         }
 
         /// <summary>目印を消す (batchUpdate の deleteDeveloperMetadata)。</summary>

@@ -314,6 +314,44 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.WriteResultUnknown));
         }
 
+        [TestCase("")]
+        [TestCase("{}")]
+        [TestCase("{\"totalUpdatedCells\":\"x\"}")]
+        public void 更新の応答から書けたかが分からなければ結果不明(string response)
+        {
+            var fake = Fake((_, _) => FakeHandler.Json(HttpStatusCode.OK, response));
+
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(fake, true).UpdateAnchoredRowAsync("Projects", 77, new JsonArray("x")))!;
+
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.WriteResultUnknown));
+        }
+
+        [Test]
+        public async Task 合う目印が無い更新の応答は0()
+        {
+            //実測の形: 200 で spreadsheetId だけ
+            var fake = Fake((_, _) => FakeHandler.Json(HttpStatusCode.OK, "{\"spreadsheetId\":\"sheet-1\"}"));
+
+            Assert.That(await Create(fake, true).UpdateAnchoredRowAsync("Projects", 77, new JsonArray("x")), Is.EqualTo(0));
+        }
+
+        [Test]
+        public void 同じスプレッドシートへの書き込みは接続が別でも同じ錠で1つずつにする()
+        {
+            static GoogleSheetsConnection New(string name, string spreadsheetId, string sheets, string apiUrl = "https://" + Host + "/")
+                => new(GoogleSheetsConnectionSettings.FromDataSource(new DataSource
+                {
+                    Name = name,
+                    ConnectionString = TestKeys.ConnectionString(("Provider", "GoogleSheets"), ("SpreadsheetId", spreadsheetId), ("Sheets", sheets),
+                        ("ServiceAccountEmail", TestKeys.Email), ("PrivateKey", TestKeys.PrivateKeyEscaped), ("AllowWrite", "true"), ("ApiUrl", apiUrl), ("TokenUrl", "https://" + TokenHost + "/token")),
+                })!);
+            var connection = New("A", "book-1", "Projects:101:ProjectId");
+
+            Assert.That(New("B", "book-1", "Items:101:ProjectId,Requests:102:OperationId").WriteLock, Is.SameAs(connection.WriteLock));
+            Assert.That(New("A", "book-2", "Projects:101:ProjectId").WriteLock, Is.Not.SameAs(connection.WriteLock));
+            Assert.That(New("A", "book-1", "Projects:101:ProjectId", "https://other.example.test/").WriteLock, Is.Not.SameAs(connection.WriteLock));
+        }
+
         [Test]
         public async Task 書き込みの429は送り直す()
         {

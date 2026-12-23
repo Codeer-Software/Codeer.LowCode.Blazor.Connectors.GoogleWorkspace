@@ -230,6 +230,24 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(await _h.ListAsync("Project", null), Has.Count.EqualTo(3));
         }
 
+        [TestCase(AggregateFunction.Sum)]
+        [TestCase(AggregateFunction.Avg)]
+        public void 合計が大きすぎる集計は列を示してエラー(AggregateFunction function)
+        {
+            //1 つずつは読める (約 7.9e28 まで)
+            _h.EditSheet(MockHarness.ProjectsSheet, s =>
+            {
+                s.SetCell(2, 4, MockHarness.Cell(5e28m));
+                s.SetCell(3, 4, MockHarness.Cell(5e28m));
+            });
+            var condition = new AggregateCondition("Project");
+            condition.Measures.Add(new AggregateMeasure { Function = function, Variable = "Amount.Value" });
+
+            var e = FindException(Assert.CatchAsync(() => _h.IO.AggregateAsync(condition)))!;
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.InvalidRequest));
+            Assert.That(e.Message, Does.Contain("Amount").And.Contain("too large"));
+        }
+
         [Test]
         public void キーの重複はエラー()
         {

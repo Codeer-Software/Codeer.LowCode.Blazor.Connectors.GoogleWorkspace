@@ -697,6 +697,51 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         [Test]
+        public void 大きすぎて倍精度と往復できない数は書かない()
+        {
+            var column = new SheetsColumnDefinition { Name = "Amount", Type = SheetsColumnType.Number };
+            foreach (var value in new[] { decimal.MaxValue, decimal.MinValue })
+            {
+                var e = Assert.Throws<GoogleWorkspaceException>(() => SheetsValues.ToCell("Projects", column, value))!;
+                Assert.That(e.Message, Does.Contain("cannot be stored exactly").And.Contain("Amount"));
+            }
+        }
+
+        static ConnectorColumnValue ColumnValue(string name, object? value) => new() { ColumnName = name, Value = value };
+
+        [Test]
+        public async Task 日付のキーは時刻を落として重なりを確かめる()
+        {
+            //2 行目の DueDate は 2026-12-20 (46376)
+            var (connector, _) = _h.CreateIO(MockHarness.ConnectionString("Projects:101:DueDate"));
+            var noon = new DateTime(2026, 12, 20, 12, 0, 0);
+
+            var insert = Assert.ThrowsAsync<GoogleWorkspaceException>(() => connector.InsertAsync(new() { TableName = "Projects", KeyColumnNames = ["DueDate"], Values = [ColumnValue("DueDate", noon)] }))!;
+            var update = Assert.ThrowsAsync<GoogleWorkspaceException>(() => connector.UpdateAsync(new() { TableName = "Projects", Key = [ColumnValue("DueDate", new DateOnly(2027, 1, 10))], Values = [ColumnValue("DueDate", noon)] }))!;
+
+            Assert.That(insert.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.Conflict));
+            Assert.That(update.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.Conflict));
+            Assert.That(_h.WriteRequests, Is.Empty);
+        }
+
+        [Test]
+        public async Task 日時のキーはミリ秒までにして重なりを確かめ書いた値を返す()
+        {
+            _h.EditSheet(MockHarness.ProjectsSheet, s =>
+            {
+                for (var row = 2; row <= 4; row++) s.SetCell(row, 5, MockHarness.Cell(new System.Text.Json.Nodes.JsonObject { ["value"] = 46376.5m + row, ["format"] = "DATE_TIME" }));
+            });
+            var (connector, _) = _h.CreateIO(MockHarness.ConnectionString("Projects:101:DueDate"));
+            var existing = new DateTime(2026, 12, 22, 12, 0, 0);
+
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => connector.InsertAsync(new() { TableName = "Projects", KeyColumnNames = ["DueDate"], Values = [ColumnValue("DueDate", existing.AddTicks(1234))] }))!;
+            var added = await connector.InsertAsync(new() { TableName = "Projects", KeyColumnNames = ["DueDate"], Values = [ColumnValue("DueDate", existing.AddHours(1).AddTicks(1234))] });
+
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.Conflict));
+            Assert.That(added.KeyValues, Is.EqualTo(new object[] { existing.AddHours(1) }));
+        }
+
+        [Test]
         public async Task 倍精度で表せない数は書かない()
         {
             var result = await _h.UpdateAsync("Project", "000031", d => d.Fields["Amount"] = new NumberFieldData { Value = 1234567890.123456789m });

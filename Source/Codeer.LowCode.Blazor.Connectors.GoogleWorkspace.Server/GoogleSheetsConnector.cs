@@ -111,6 +111,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             }
             if (!SheetsValues.TryConvert(key.Type, keyValue, out var keyConverted))
                 throw new GoogleWorkspaceException($"The key '{SheetsValues.Shorten(Convert.ToString(keyValue, CultureInfo.InvariantCulture))}' cannot be written to the key column '{key.Name}' of table '{definition.Name}'.", GoogleWorkspaceErrorKind.InvalidRequest);
+            //重なりは、セルに入る値で確かめる (日付の列に時刻つきの値を渡されると、書かれるのは日付だけ)
+            keyConverted = SheetsValues.ToStored(key.Type, keyConverted);
 
             //書かない列は null。"" を送ると、見えない空の文字がセルに入る (ISBLANK が FALSE になる)。配列数式の流し込み先に入ると、配列数式が #REF! になって列の値が全部消える (実測)
             var row = new JsonArray();
@@ -178,7 +180,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 {
                     if (newKey == null || newKey is string { Length: 0 } || !SheetsValues.TryConvert(definition.Key.Type, newKey, out var newKeyConverted))
                         throw new GoogleWorkspaceException($"The key column '{definition.KeyColumn}' of table '{definition.Name}' cannot be made empty.", GoogleWorkspaceErrorKind.InvalidRequest);
-                    var other = FindRow(definition, sheet, newKeyConverted);
+                    var other = FindRow(definition, sheet, SheetsValues.ToStored(definition.Key.Type, newKeyConverted));
                     if (0 <= other && other != index)
                         throw new GoogleWorkspaceException($"Table '{definition.Name}' already has a row with the same key.", GoogleWorkspaceErrorKind.Conflict);
                 }
@@ -193,7 +195,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 {
                     if (await CheckAnchoredRowAsync(definition, anchor, key, values.Keys, row) == null) return new ConnectorUpdateResult { IsUpdated = false };
                     //書く前に行が消されていれば、どのセルも書かれない
-                    var updated = await _connection.UpdateAnchoredRowAsync(anchor, cells);
+                    var updated = await _connection.UpdateAnchoredRowAsync(definition.Name, anchor, cells);
                     return new ConnectorUpdateResult { IsUpdated = 0 < updated };
                 }
                 finally

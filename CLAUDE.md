@@ -77,7 +77,7 @@ dotnet build-server shutdown
   (`"C:/Program Files/Microsoft Visual Studio/<版>/<エディション>/MSBuild/Current/Bin/MSBuild.exe" <csproj> -restore -m:1 -v:m -p:UseSharedCompilation=false -nodeReuse:false`)
 - dotnet CLI は `MSBUILDDISABLENODEREUSE=1` と `-m:1`。終わったら `dotnet build-server shutdown`
 - ソース (`.cs`・`.csproj`・`.md`・`.json`) は CRLF・UTF-8
-- `.Test` は 267 件・3 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
+- `.Test` は 277 件・3 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
   - `SettingsTest`: 接続文字列の読み取りと誤り・鍵が文言に出ないこと
   - `ConnectionTest`: 偽物の HTTP (`FakeHandler`) で、JWT の形と署名・トークンの持ち回り・401 / 429 (1 分ごとの割り当ての形は、長めの間隔と案内の文言) / 5xx・書き込みを送り直さないこと・リダイレクト。既定の送信が応答を gzip で求めて展開すること・展開できない gzip の応答を通信の失敗として扱うこと (ループバックのサーバー)
   - `DefinitionTest`: 型の推定・見出しの誤り (見出しのセルがエラーのときは、そのセルを示す。見出しの最後のセルがエラーのときも)・メタ情報のファイル (書き出し・KeepType・読めないファイル)
@@ -148,7 +148,7 @@ dotnet build-server shutdown
      応答の要素の順は決まっていない (実測) ので、応答に写るフィルター (`dataFilters`) で見分ける。見出しのセルが数式の列は、数式の文字が返るので見比べない。
      `FORMULA` の読み方では、文字として入っている `=` で始まる値 (`RAW` で書いた `=1+1`・`=====`) も数式と同じ文字で返る (実測) ので、タブを読んだときの値 (`effectiveValue`) と同じ文字なら、文字として通す
      (数式の結果が、その数式と同じ文字になるセルは、文字と見分けられない)
-  3. `values:batchUpdateByDataFilter` (`RAW`・A 列からの 1 行・書かない列は null) で目印の行に書く。書いたセルが 0 (目印の行が消された) なら IsUpdated=false
+  3. `values:batchUpdateByDataFilter` (`RAW`・A 列からの 1 行・書かない列は null) で目印の行に書く。応答が `spreadsheetId` だけ (目印の行が消された。実測) か、書いたセルが 0 なら IsUpdated=false。応答から分からなければ `WriteResultUnknown`
   4. `deleteDeveloperMetadata` で目印を外す (失敗は無視。目印が残るだけ)
 - 削除: 目印を付ける → 確かめる (目印の今の行番号を読む) → 1 つの `batchUpdate` に 3 つの要求を入れて消す (`GoogleSheetsConnection.DeleteAnchoredRowAsync`):
   1. その行にある目印を外す (`deleteDeveloperMetadata`。ID と位置 (`metadataLocation` + `EXACT_LOCATION`) の両方で指す。その行に無ければ何もしない)
@@ -156,7 +156,8 @@ dotnet build-server shutdown
   3. その行を消す (`deleteDimension`。付け直した目印は行と一緒に消える)
   - 400 で断られたら、目印の今の位置を読み直し、読んだ位置と違えば `Conflict` (「moved while deleting」。何も消えていない)。同じなら、Google の理由のまま (保護の `Forbidden` など)
   - 200 で、1 の応答に外した目印が無ければ、目印の行はほかの人に消されていて、詰まって同じ番号に来た行を消したので `WriteResultUnknown` (版の履歴から戻すよう伝える)
-- 同じプロセスの書き込みは `WriteLock` で 1 つずつ
+- 同じプロセスの、同じスプレッドシートへの書き込みは `WriteLock` で 1 つずつ (錠は API の URL とスプレッドシートの ID ごと。接続が別でも同じ錠)
+- キーの重なりは、セルに書いて読み直したときの値 (`SheetsValues.ToStored`。日付の列は時刻を落とす・日時の列はミリ秒まで) で確かめる
 - 値の変換 (`SheetsValues.TryConvert`): 日時の列に文字を渡されたら、`Z`・時差が付いていても、書かれた時刻のまま読む (サーバーの時刻帯に換算しない。日時は壁時計の時刻)
 - **制限**: メタ情報を更新した後で配列数式を足した列は、更新するまで読み取り専用にならない (書くと配列数式が壊れる。更新の前の確かめは、流し込み先を数式と見分けられない)。
   更新で値を消すと `""` を送るので、何も無いセルでなく空の文字のセルになる (読み出しは空。`ISBLANK` は FALSE)

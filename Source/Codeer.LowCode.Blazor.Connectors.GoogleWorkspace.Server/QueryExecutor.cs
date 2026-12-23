@@ -409,15 +409,28 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 case AggregateFunction.CountDistinct:
                     return (long)values.Select(e => SheetsValues.KeyText(SheetsValues.ToComparable(e)!)).Distinct(StringComparer.Ordinal).Count();
                 case AggregateFunction.Sum:
-                    return values.Count == 0 ? null : values.Sum(SheetsValues.ToDecimal);
+                    return values.Count == 0 ? null : Sum(measure.Column, values);
                 case AggregateFunction.Avg:
-                    return values.Count == 0 ? null : values.Sum(SheetsValues.ToDecimal) / values.Count;
+                    return values.Count == 0 ? null : Sum(measure.Column, values) / values.Count;
                 case AggregateFunction.Min:
                     return values.Count == 0 ? null : values.Aggregate((a, b) => SheetsValues.Compare(a, b) <= 0 ? a : b);
                 case AggregateFunction.Max:
                     return values.Count == 0 ? null : values.Aggregate((a, b) => SheetsValues.Compare(a, b) >= 0 ? a : b);
                 default:
                     throw QueryPlanner.NotSupported($"The aggregate function '{measure.Function}'");
+            }
+        }
+
+        static decimal Sum(AggregateColumn column, List<object> values)
+        {
+            try
+            {
+                return values.Sum(SheetsValues.ToDecimal);
+            }
+            catch (OverflowException e)
+            {
+                throw new GoogleWorkspaceException($"Google Sheets: the total of column '{column.Column}' is too large to be calculated (the connector handles numbers up to about 7.9e+28).",
+                    GoogleWorkspaceErrorKind.InvalidRequest, e);
             }
         }
 

@@ -11,7 +11,6 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// <summary>スプレッドシートの日付のシリアル値の起点 (0 = 1899-12-30)。</summary>
         internal static readonly DateTime SerialEpoch = new(1899, 12, 30, 0, 0, 0, DateTimeKind.Unspecified);
 
-        /// <summary>セルのエラー値 (値の読み出しでは、この文字が値として返る)。</summary>
         //グリッドのセルのエラー (effectiveValue.errorValue.type) → 画面に出るエラーの文字
         static string ErrorText(string? type) => type switch
         {
@@ -148,6 +147,20 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                     };
                     return true;
             }
+        }
+
+        /// <summary>
+        /// 比較用の値 (<see cref="TryConvert"/>) → セルに書いて読み直したときの値。日付の列は時刻を落とし、日時の列はミリ秒までにする。ほかの型はそのまま。
+        /// </summary>
+        internal static object ToStored(SheetsColumnType type, object converted)
+        {
+            if (converted is not DateTime dateTime) return converted;
+            return type switch
+            {
+                SheetsColumnType.Date => dateTime.Date,
+                SheetsColumnType.DateTime => new DateTime(dateTime.Ticks - dateTime.Ticks % TimeSpan.TicksPerMillisecond, DateTimeKind.Unspecified),
+                _ => converted,
+            };
         }
 
         /// <summary>
@@ -293,14 +306,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 case SheetsColumnType.Number:
                     return JsonValue.Create(ToStorableNumber(table, column, (decimal)converted))!;
                 case SheetsColumnType.Date:
-                    return JsonValue.Create(ToSerial(((DateTime)converted).Date))!;
                 case SheetsColumnType.DateTime:
-                    {
-                        var dateTime = (DateTime)converted;
-                        //ミリ秒まで (読むときと同じ)
-                        dateTime = new DateTime(dateTime.Ticks - dateTime.Ticks % TimeSpan.TicksPerMillisecond, DateTimeKind.Unspecified);
-                        return JsonValue.Create(ToSerial(dateTime))!;
-                    }
+                    return JsonValue.Create(ToSerial((DateTime)ToStored(column.Type, converted)))!;
                 case SheetsColumnType.Bool:
                     return JsonValue.Create((bool)converted)!;
                 default:
@@ -311,11 +318,23 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         //スプレッドシートの数値は倍精度。往復して変わる値 (有効桁が 15 桁を超えるなど) は書かない (黙って丸めない)
         static decimal ToStorableNumber(string table, SheetsColumnDefinition column, decimal value)
         {
-            var roundTrip = (decimal)(double)value;
-            if (roundTrip != value)
+            if (!IsStorable(value))
                 throw new GoogleWorkspaceException($"The number '{FormatNumber(value)}' cannot be stored exactly in column '{column.Name}' of table '{table}' (a spreadsheet keeps about 15 significant digits).",
                     GoogleWorkspaceErrorKind.InvalidRequest);
             return value;
+        }
+
+        static bool IsStorable(decimal value)
+        {
+            try
+            {
+                return (decimal)(double)value == value;
+            }
+            catch (OverflowException)
+            {
+                //decimal の上限の近くは、倍精度に丸めると decimal に入らない値になる
+                return false;
+            }
         }
 
         static string Row(int rowNumber) => rowNumber.ToString(CultureInfo.InvariantCulture);
