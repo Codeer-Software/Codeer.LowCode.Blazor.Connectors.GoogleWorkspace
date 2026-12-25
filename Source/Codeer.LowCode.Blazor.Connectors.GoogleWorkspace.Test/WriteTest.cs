@@ -756,6 +756,42 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(_h.Rows(MockHarness.ProjectsSheet), Has.Count.EqualTo(5));
         }
 
+        //案件のモジュールを、論理削除 (LogicalDelete の項目 → タブの Deleted の列) にした形。withCheckboxes なら、データの行にオフのチェックボックスを入れておく
+        static Task<MockHarness> StartWithLogicalDeleteAsync(bool withCheckboxes)
+            => MockHarness.StartAsync(
+                editMock: m => m.EditSheet(MockHarness.SpreadsheetId, MockHarness.ProjectsSheet, s =>
+                {
+                    s.SetCell(1, 6, MockHarness.Cell("Deleted"));
+                    if (withCheckboxes) for (var row = 2; row <= 4; row++) s.SetCell(row, 6, MockHarness.Cell(false));
+                }),
+                editDesign: d => d.Modules.Find("Project")!.Fields.Add(new Codeer.LowCode.Blazor.Repository.Design.BooleanFieldDesign { Name = "LogicalDelete", DbColumn = "Deleted" }));
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task 論理削除のモジュールは削除が更新になり行はタブに残る(bool withCheckboxes)
+        {
+            //本体は、論理削除の項目のあるモジュールの削除を、更新 (LogicalDelete = true) として呼ぶ。コネクターの削除 (行番号で消す要求) は呼ばれない。
+            //更新は目印の行に書くので、消す要求の「同じ瞬間にほかの人が同じ行を消すと、別の行を消す」形が起きない
+            await using var h = await StartWithLogicalDeleteAsync(withCheckboxes);
+
+            AssertSucceeded(await h.DeleteAsync("Project", "000032"));
+
+            var rows = h.Rows(MockHarness.ProjectsSheet);
+            Assert.That(rows.Skip(1).Select(e => e[0]), Is.EqualTo(new object?[] { "000031", "000032", "000033" }));
+            //列にチェックボックスがあれば、真偽の列になり、TRUE が入る。空の列のまま定義を作ると、文字の列になり、文字の True が入る (一覧からは外れるが、チェックボックスにならない)
+            Assert.That((await h.Connection.GetTableDefinitionAsync("Projects")).FindColumn("Deleted")!.Type, Is.EqualTo(withCheckboxes ? SheetsColumnType.Bool : SheetsColumnType.String));
+            Assert.That(rows[2][6], Is.EqualTo(withCheckboxes ? true : "True"));
+            Assert.That(h.WriteRequests.Select(e => e.Path.Split(':').Last()), Is.EqualTo(new[] { "batchUpdateByDataFilter" }));
+            Assert.That(h.Mock.Requests.Any(e => e.Body.Contains("deleteDimension", StringComparison.Ordinal)), Is.False);
+            Assert.That(h.MarkerCount, Is.EqualTo(0));
+            //消した行は一覧から外れる (Deleted が空のセルの行は残る)
+            Assert.That((await h.ListAsync("Project", null)).Select(Id), Is.EquivalentTo(new[] { "000031", "000033" }));
+
+            //行はタブに残っているので、同じキーの行は足せない
+            var added = await h.AddAsync("Project", "000032", FillProject);
+            Assert.That(added.ExceptionMessage, Does.Contain("already has a row with the same key"));
+        }
+
         //書き込みの要求が 429 で断られて、コネクターが待っている間に、ほかの人がタブを変えた形 (待つ時間は進めない)。skip は、先に通す要求の数
         void EditDuringQuotaWait(string pathContains, Action edit, int skip = 0)
         {
