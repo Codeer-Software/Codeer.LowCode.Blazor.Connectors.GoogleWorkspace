@@ -756,6 +756,160 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(_h.Rows(MockHarness.ProjectsSheet), Has.Count.EqualTo(5));
         }
 
+        //書き込みの要求が 429 で断られて、コネクターが待っている間に、ほかの人がタブを変えた形 (待つ時間は進めない)。skip は、先に通す要求の数
+        void EditDuringQuotaWait(string pathContains, Action edit, int skip = 0)
+        {
+            _h.Mock.AddFault(new MockFault { Method = "POST", PathContains = pathContains, Status = 429, Skip = skip });
+            var done = false;
+            _h.Connection.Delay = (delay, _) =>
+            {
+                lock (_h.Delays) _h.Delays.Add(delay);
+                if (!done)
+                {
+                    done = true;
+                    edit();
+                }
+                return Task.CompletedTask;
+            };
+        }
+
+        [Test]
+        public async Task 削除が429で待っている間にほかの人が同じ行を消しても別の行を消さない()
+        {
+            //消す要求は行番号で消す。待った後に同じ要求を送ると、詰まって同じ番号に来た 000033 を消す (目印が行ごと消えているので、目印の付け直しも通る)
+            EditDuringQuotaWait(":batchUpdate", () => _h.EditSheet(MockHarness.ProjectsSheet, s => s.Rows.RemoveAt(2)), skip: 1);
+
+            AssertSucceeded(await _h.DeleteAsync("Project", "000032"));
+
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet).Skip(1).Select(e => e[0]), Is.EqualTo(new object?[] { "000031", "000033" }));
+            Assert.That(_h.Delays.Select(e => (int)e.TotalSeconds), Is.EqualTo(new[] { 4 }));
+            //消す要求は 1 回だけ (待った後は、タブを読み直して、行が無いので送らない)
+            Assert.That(_h.WriteRequests.Count(e => e.Body.Contains("deleteDimension", StringComparison.Ordinal)), Is.EqualTo(1));
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+        }
+
+        [Test]
+        public async Task 削除が429で待っている間に行が動いたら今の位置で頼んだ行を消す()
+        {
+            //頼んだ行 (3 行目) が一番下へ動かされ、3 行目には 000033 が詰まってくる
+            EditDuringQuotaWait(":batchUpdate", () => _h.EditSheet(MockHarness.ProjectsSheet, s =>
+            {
+                var row = s.Rows[2];
+                s.Rows.RemoveAt(2);
+                s.Rows.Add(row);
+            }), skip: 1);
+
+            AssertSucceeded(await _h.DeleteAsync("Project", "000032"));
+
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet).Skip(1).Select(e => e[0]), Is.EqualTo(new object?[] { "000031", "000033" }));
+            var deletes = _h.WriteRequests.Where(e => e.Body.Contains("deleteDimension", StringComparison.Ordinal)).Select(e => e.Body).ToList();
+            Assert.That(deletes, Has.Count.EqualTo(2));
+            Assert.That(deletes[1], Is.Not.EqualTo(deletes[0]));
+            //目印は付けたまま使い回す (付け直さない)
+            Assert.That(_h.MarkerRequests.Count(e => e.Body.Contains("createDeveloperMetadata", StringComparison.Ordinal) && !e.Body.Contains("deleteDimension", StringComparison.Ordinal)), Is.EqualTo(1));
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+        }
+
+        [Test]
+        public async Task 更新が429で待っている間に列が挿し込まれたら書かない()
+        {
+            //書く要求は A 列からの位置で書く。待った後に同じ要求を送ると、Status の値が、1 つ左の Owner の列に入る
+            EditDuringQuotaWait(":batchUpdateByDataFilter", () => _h.EditSheet(MockHarness.ProjectsSheet, s =>
+            {
+                foreach (var row in s.Rows) row.Insert(1, null);
+                s.SetCell(1, 1, MockHarness.Cell("NewColumn"));
+            }));
+
+            var result = await _h.UpdateAsync("Project", "000032", d => d.Fields["Status"] = new TextFieldData { Value = "完了" });
+
+            Assert.That(result.ExceptionMessage, Does.Contain("different from the columns"));
+            var rows = _h.Rows(MockHarness.ProjectsSheet);
+            Assert.That(rows[0], Is.EqualTo(new object?[] { "ProjectId", "NewColumn", "Name", "Owner", "Status", "Amount", "DueDate" }));
+            Assert.That(rows[2][3], Is.EqualTo("U01"));
+            Assert.That(rows[2][4], Is.EqualTo("進行中"));
+            Assert.That(_h.WriteRequests.Count(e => e.Path.EndsWith(":batchUpdateByDataFilter", StringComparison.Ordinal)), Is.EqualTo(1));
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+        }
+
+        [Test]
+        public async Task 更新が429で待っている間に行が動いたら確かめ直して頼んだ行に書く()
+        {
+            EditDuringQuotaWait(":batchUpdateByDataFilter", () => _h.EditSheet(MockHarness.ProjectsSheet, s =>
+            {
+                var row = s.Rows[2];
+                s.Rows.RemoveAt(2);
+                s.Rows.Add(row);
+            }));
+
+            AssertSucceeded(await _h.UpdateAsync("Project", "000032", d => d.Fields["Status"] = new TextFieldData { Value = "完了" }));
+
+            var rows = _h.Rows(MockHarness.ProjectsSheet);
+            Assert.That(rows.Skip(1).Select(e => e[0]), Is.EqualTo(new object?[] { "000031", "000033", "000032" }));
+            Assert.That(rows.Skip(1).Select(e => e[3]), Is.EqualTo(new object?[] { "進行中", "完了", "完了" }));
+            Assert.That(_h.Delays.Select(e => (int)e.TotalSeconds), Is.EqualTo(new[] { 4 }));
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+        }
+
+        [Test]
+        public async Task 更新が429で待っている間にほかの人が同じ行を消したら書かない()
+        {
+            EditDuringQuotaWait(":batchUpdateByDataFilter", () => _h.EditSheet(MockHarness.ProjectsSheet, s => s.Rows.RemoveAt(2)));
+
+            var result = await _h.UpdateAsync("Project", "000032", d => d.Fields["Status"] = new TextFieldData { Value = "完了" });
+
+            Assert.That(result.ExceptionMessage, Is.Not.Null);
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet).Skip(1).Select(e => e[3]), Is.EqualTo(new object?[] { "進行中", "完了" }));
+            Assert.That(_h.WriteRequests.Count(e => e.Path.EndsWith(":batchUpdateByDataFilter", StringComparison.Ordinal)), Is.EqualTo(1));
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+        }
+
+        [Test]
+        public async Task 追加が429で待っている間にタブの名前が入れ替わっても別のタブに足さない()
+        {
+            //足す要求は、タブを名前で指す。待った後に同じ要求を送ると、元の名前を付けられた別のタブ (102) に行が入る
+            EditDuringQuotaWait(":append", () =>
+            {
+                _h.EditSheet(MockHarness.ProjectsSheet, s => s.Title = "Projects_Old");
+                _h.EditSheet(MockHarness.RequestsSheet, s => s.Title = "Projects");
+            });
+            var requests = _h.Rows(MockHarness.RequestsSheet).Count;
+
+            AssertSucceeded(await _h.AddAsync("Project", "000034", FillProject));
+
+            Assert.That(_h.Rows(MockHarness.RequestsSheet), Has.Count.EqualTo(requests));
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet).Skip(1).Select(e => e[0]), Is.EqualTo(new object?[] { "000031", "000032", "000033", "000034" }));
+            var appends = _h.WriteRequests.Where(e => e.Path.EndsWith(":append", StringComparison.Ordinal)).Select(e => Uri.UnescapeDataString(e.Path)).ToList();
+            Assert.That(appends, Has.Count.EqualTo(2));
+            Assert.That(appends[0], Does.Contain("'Projects'!"));
+            Assert.That(appends[1], Does.Contain("'Projects_Old'!"));
+        }
+
+        [Test]
+        public async Task 追加が429で待っている間に同じキーの行が足されたら重なりで断る()
+        {
+            EditDuringQuotaWait(":append", () => _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(5, 0, MockHarness.Cell("000034"))));
+
+            var result = await _h.AddAsync("Project", "000034", FillProject);
+
+            Assert.That(result.ExceptionMessage, Does.Contain("already has a row with the same key"));
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet), Has.Count.EqualTo(5));
+            Assert.That(_h.WriteRequests.Count(e => e.Path.EndsWith(":append", StringComparison.Ordinal)), Is.EqualTo(1));
+        }
+
+        [Test]
+        public async Task 位置で書く要求が一分ごとの割り当てに当たり続けたら何も書かずに案内つきで伝える()
+        {
+            _h.Mock.AddFault(new MockFault { Method = "POST", PathContains = ":append", Status = 429, Count = 4 });
+
+            var result = await _h.AddAsync("Project", "000034", FillProject);
+
+            Assert.That(result.ExceptionMessage, Does.Contain("A per-minute quota of the Google API was exceeded")
+                .And.Contain("This request was not processed.").And.Contain("Wait about a minute and try again"));
+            Assert.That(_h.Delays.Select(e => (int)e.TotalSeconds), Is.EqualTo(new[] { 4, 8, 16 }));
+            Assert.That(_h.WriteRequests.Count(e => e.Path.EndsWith(":append", StringComparison.Ordinal)), Is.EqualTo(4));
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet), Has.Count.EqualTo(4));
+        }
+
         [Test]
         public async Task 読み出しが一分ごとの割り当てに当たったら長めに待って読む()
         {

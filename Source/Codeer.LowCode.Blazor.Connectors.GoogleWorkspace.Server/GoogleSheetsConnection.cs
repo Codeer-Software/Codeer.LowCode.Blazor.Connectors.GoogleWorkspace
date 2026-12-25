@@ -594,18 +594,23 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// <summary>
         /// 行を 1 つ足す (values:append・RAW・INSERT_ROWS)。値は見出しの全部の列 (左から順)。
         /// 応答の updatedRows が 1 でなければ結果不明 (WriteResultUnknown)。送り直さない。
+        /// 戻り値が false なら、429 で断られて待った (何も書かれていない)。書く先はタブの名前と列の位置で決まるので、同じ要求を送り直さない:
+        /// 呼ぶ側が、タブを読み直して (名前・見出し・キーの重なり・行数)、attempt を 1 つ増やして呼び直す。
         /// </summary>
-        internal async Task AppendAsync(string table, string title, JsonArray row)
+        internal async Task<bool> AppendAsync(string table, string title, JsonArray row, int attempt = 1)
         {
             var range = CellsRange(title, Settings.HeaderRow, 0, row.Count - 1);
             var url = SpreadsheetUrl + "/values/" + Uri.EscapeDataString(range) + ":append?valueInputOption=RAW&insertDataOption=INSERT_ROWS";
             var body = new JsonObject { ["range"] = range, ["majorDimension"] = "ROWS", ["values"] = new JsonArray(row) };
-            using var json = await _client.SendAsync(HttpMethod.Post, url, body, false);
+            var (isThrottled, json) = await _client.SendPositionalWriteAsync(HttpMethod.Post, url, body, attempt);
+            if (isThrottled) return false;
+            using var disposing = json;
             var updatedRows = json != null && json.RootElement.TryGetProperty("updates", out var updates) && updates.ValueKind == JsonValueKind.Object &&
                 updates.TryGetProperty("updatedRows", out var u) && u.ValueKind == JsonValueKind.Number && u.TryGetInt32(out var n) ? n : -1;
             if (updatedRows != 1)
                 throw new GoogleWorkspaceException($"{Owner}: Google accepted the append to table '{table}' but did not report one appended row. " +
                     "The row may have been written. Check the tab before retrying.", GoogleWorkspaceErrorKind.WriteResultUnknown);
+            return true;
         }
 
         //行の目印 (Developer Metadata) のキー。目印は書き込み 1 回の間だけ付けて、終わったら消す
@@ -758,8 +763,10 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// 目印の付いた行に値を書く (values:batchUpdateByDataFilter・RAW)。row は A 列からの値で、null のセルは書かない (Sheets API は null を飛ばす)。
         /// 行の位置を指すのは目印なので、確かめてから書くまでの間に行が並べ替え・挿入・削除されても、別の行には書かない。書いたセルの数を返す (目印の行が無くなっていれば 0)。
         /// 応答から書けたかが分からなければ WriteResultUnknown (「行が無かった」にすると、書けているのに失敗と伝えることになる)。
+        /// 戻り値が null なら、429 で断られて待った (何も書かれていない)。値は A 列からの位置で書くので、同じ要求を送り直さない:
+        /// 呼ぶ側が、見出し・キー・書くセルを確かめ直して、attempt を 1 つ増やして呼び直す。
         /// </summary>
-        internal async Task<int> UpdateAnchoredRowAsync(string table, long metadataId, JsonArray row)
+        internal async Task<int?> UpdateAnchoredRowAsync(string table, long metadataId, JsonArray row, int attempt = 1)
         {
             var body = new JsonObject
             {
@@ -771,7 +778,9 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                     ["values"] = new JsonArray(row),
                 }),
             };
-            using var json = await _client.SendAsync(HttpMethod.Post, SpreadsheetUrl + "/values:batchUpdateByDataFilter", body, false);
+            var (isThrottled, json) = await _client.SendPositionalWriteAsync(HttpMethod.Post, SpreadsheetUrl + "/values:batchUpdateByDataFilter", body, attempt);
+            if (isThrottled) return null;
+            using var disposing = json;
             if (json != null)
             {
                 if (json.RootElement.TryGetProperty("totalUpdatedCells", out var cells))
@@ -804,8 +813,10 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// appendRow なら、3 の前に、タブの下に空の行を 1 つ足す (固定していない行が 1 つも残らない削除は、Google が 400 で断る。実測)。
         /// 戻り値は、1 が目印を外したか (= 消した行が、目印の行だったか)。false は、目印がもう無かった (ほかの人が、同じ時に目印の行を消した) ので、
         /// 詰まってその番号に来た別の行を消したこと (目印が無いと 2 が通るので、これは防げない。気づけるだけ)。
+        /// 戻り値が null なら、429 で断られて待った (何も消えていない)。行は番号で消すので、同じ要求を送り直さない
+        /// (待っている間に目印の行が消されると、2 が通って、詰まってその番号に来た行を消す): 呼ぶ側が、目印の今の位置を読み直して、attempt を 1 つ増やして呼び直す。
         /// </summary>
-        internal async Task<bool> DeleteAnchoredRowAsync(int sheetId, long metadataId, int rowNumber, bool appendRow = false)
+        internal async Task<bool?> DeleteAnchoredRowAsync(int sheetId, long metadataId, int rowNumber, bool appendRow = false, int attempt = 1)
         {
             var filter = AnchorFilter(metadataId);
             var lookup = (JsonObject)filter["developerMetadataLookup"]!;
@@ -835,7 +846,9 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                     ["range"] = new JsonObject { ["sheetId"] = sheetId, ["dimension"] = "ROWS", ["startIndex"] = rowNumber - 1, ["endIndex"] = rowNumber },
                 },
             });
-            using var json = await _client.SendAsync(HttpMethod.Post, SpreadsheetUrl + ":batchUpdate", new JsonObject { ["requests"] = requests }, false);
+            var (isThrottled, json) = await _client.SendPositionalWriteAsync(HttpMethod.Post, SpreadsheetUrl + ":batchUpdate", new JsonObject { ["requests"] = requests }, attempt);
+            if (isThrottled) return null;
+            using var disposing = json;
             if (json != null && json.RootElement.TryGetProperty("replies", out var replies) && replies.ValueKind == JsonValueKind.Array && 0 < replies.GetArrayLength() &&
                 replies[0].ValueKind == JsonValueKind.Object && replies[0].TryGetProperty("deleteDeveloperMetadata", out var removed) && removed.ValueKind == JsonValueKind.Object)
             {

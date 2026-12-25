@@ -188,10 +188,35 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         {
             var fake = Fake((_, _) => FakeHandler.Json((HttpStatusCode)429, QuotaJson(kind: "Write")));
 
-            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(fake, true).DeleteAnchoredRowAsync(101, 1, 2))!;
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(fake, true).DeleteRowAnchorAsync(1))!;
 
             Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.ServiceUnavailable));
             Assert.That(fake.Requests.Count(r => !IsToken(r)), Is.EqualTo(4));
+            Assert.That(e.Message, Does.Contain("A per-minute quota of the Google API was exceeded").And.Contain("This request was not processed."));
+        }
+
+        [Test]
+        public async Task 位置で書く要求の429は待つだけで同じ要求を送り直さない()
+        {
+            //行を消す・行に書く・行を足す要求は、書く先が、先に読んだ位置で決まる。待っている間にタブが変わると、同じ要求は別の所に書くので、
+            //待った後は、呼ぶ側 (コネクター) が確かめ直してから送り直す
+            var fake = Fake((_, _) => FakeHandler.Json((HttpStatusCode)429, QuotaJson(kind: "Write")));
+            var connection = Create(fake, true);
+
+            Assert.That(await connection.DeleteAnchoredRowAsync(101, 1, 2), Is.Null);
+            Assert.That(await connection.UpdateAnchoredRowAsync("Projects", 1, new JsonArray("x")), Is.Null);
+            Assert.That(await connection.AppendAsync("Projects", "Projects", new JsonArray("x")), Is.False);
+
+            Assert.That(fake.Requests.Count(r => !IsToken(r)), Is.EqualTo(3));
+            Assert.That(_delays.Select(d => (int)d.TotalSeconds), Is.EqualTo(new[] { 4, 4, 4 }));
+
+            //やり直しの回数は、呼ぶ側が数える。2 回目・3 回目は長く待ち、4 回目に断られたら、待たずに、ふつうの書き込みと同じ文言で終わる
+            _delays.Clear();
+            Assert.That(await connection.DeleteAnchoredRowAsync(101, 1, 2, attempt: 2), Is.Null);
+            Assert.That(await connection.DeleteAnchoredRowAsync(101, 1, 2, attempt: 3), Is.Null);
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => connection.DeleteAnchoredRowAsync(101, 1, 2, attempt: 4))!;
+            Assert.That(_delays.Select(d => (int)d.TotalSeconds), Is.EqualTo(new[] { 8, 16 }));
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.ServiceUnavailable));
             Assert.That(e.Message, Does.Contain("A per-minute quota of the Google API was exceeded").And.Contain("This request was not processed."));
         }
 
@@ -355,9 +380,10 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         [Test]
         public async Task 書き込みの429は送り直す()
         {
-            var fake = Fake((_, i) => i == 0 ? FakeHandler.Error((HttpStatusCode)429, "quota", "RESOURCE_EXHAUSTED") : FakeHandler.Json(HttpStatusCode.OK, DeletedAnchoredRowJson));
+            //書く先が位置で決まらない書き込み (目印を外す要求)。位置で書く要求は、送り直さない (位置で書く要求の429は待つだけで同じ要求を送り直さない)
+            var fake = Fake((_, i) => i == 0 ? FakeHandler.Error((HttpStatusCode)429, "quota", "RESOURCE_EXHAUSTED") : FakeHandler.Json(HttpStatusCode.OK, "{\"replies\":[{}]}"));
 
-            Assert.That(await Create(fake, true).DeleteAnchoredRowAsync(101, 1, 2), Is.True);
+            await Create(fake, true).DeleteRowAnchorAsync(1);
 
             var writes = fake.Requests.Where(r => !IsToken(r)).ToList();
             Assert.That(writes, Has.Count.EqualTo(2));

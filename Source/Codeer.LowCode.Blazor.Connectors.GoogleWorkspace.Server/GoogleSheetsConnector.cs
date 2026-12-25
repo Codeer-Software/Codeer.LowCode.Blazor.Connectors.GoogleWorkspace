@@ -127,15 +127,20 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             await _connection.WriteLock.WaitAsync();
             try
             {
-                var sheet = await _connection.ReadTableAsync(definition);
-                if (FindRow(definition, sheet, keyConverted) >= 0)
-                    throw new GoogleWorkspaceException($"Table '{definition.Name}' already has a row with the same key.", GoogleWorkspaceErrorKind.Conflict);
-                //上限ちょうどの表に足すと、その後は読み出しが上限の例外になり、読んでから書く更新・削除もできなくなる (行を減らすか、上限を上げるまで)。
-                //数えるのは、読み出しと同じ、値のある行 (見出し・空の行・まだ使っていない行は数えない)
-                if (_connection.Settings.MaxRows <= sheet.Rows.Count)
-                    throw new GoogleWorkspaceException($"Table '{definition.Name}' already has {_connection.Settings.MaxRows.ToString(CultureInfo.InvariantCulture)} rows (MaxRows of the connection string), " +
-                        "so a row cannot be added (the table could not be read with one more row). Nothing was written. Raise MaxRows, or move old rows to another tab.", GoogleWorkspaceErrorKind.InvalidRequest);
-                await _connection.AppendAsync(definition.Name, sheet.Title, row);
+                //足す要求が 429 で断られたら (何も書かれていない)、待った後に、タブの読み直しからやり直す。
+                //足す要求は、タブの名前と列の位置で書く先が決まるので、待っている間にタブの名前・見出し・行が変わっていると、同じ要求は別の所に書く
+                for (var attempt = 1; ; attempt++)
+                {
+                    var sheet = await _connection.ReadTableAsync(definition);
+                    if (FindRow(definition, sheet, keyConverted) >= 0)
+                        throw new GoogleWorkspaceException($"Table '{definition.Name}' already has a row with the same key.", GoogleWorkspaceErrorKind.Conflict);
+                    //上限ちょうどの表に足すと、その後は読み出しが上限の例外になり、読んでから書く更新・削除もできなくなる (行を減らすか、上限を上げるまで)。
+                    //数えるのは、読み出しと同じ、値のある行 (見出し・空の行・まだ使っていない行は数えない)
+                    if (_connection.Settings.MaxRows <= sheet.Rows.Count)
+                        throw new GoogleWorkspaceException($"Table '{definition.Name}' already has {_connection.Settings.MaxRows.ToString(CultureInfo.InvariantCulture)} rows (MaxRows of the connection string), " +
+                            "so a row cannot be added (the table could not be read with one more row). Nothing was written. Raise MaxRows, or move old rows to another tab.", GoogleWorkspaceErrorKind.InvalidRequest);
+                    if (await _connection.AppendAsync(definition.Name, sheet.Title, (JsonArray)row.DeepClone(), attempt)) break;
+                }
             }
             finally
             {
@@ -163,50 +168,56 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             await _connection.WriteLock.WaitAsync();
             try
             {
-                var session = new ReadSession(_connection);
-                var sheet = await session.ReadAsync(definition);
-                var index = FindRow(definition, sheet, key);
-                if (index < 0) return new ConnectorUpdateResult { IsUpdated = false };
-                var row = sheet.Rows[index];
-                if (command.ExpectedVersion is { } expectedVersion)
-                {
-                    if (definition.FindColumn(expectedVersion.ColumnName) == null) throw new GoogleWorkspaceException($"Table '{definition.Name}' has no column '{expectedVersion.ColumnName}'.");
-                    FilterNode version = expectedVersion.Value == null
-                        ? new PredicateNode(expectedVersion.ColumnName, PredicateOperator.IsNull, null)
-                        : new PredicateNode(expectedVersion.ColumnName, PredicateOperator.Equal, expectedVersion.Value);
-                    if (SheetsFilter.Evaluate(version, definition, row) != true) return new ConnectorUpdateResult { IsUpdated = false };
-                }
-                if (command.Where != null &&
-                    !await QueryExecutor.IsMatchAsync(session, definition, await QueryPlanner.FilterAsync(definition, command.Where, GetDefinitionAsync), row))
-                    return new ConnectorUpdateResult { IsUpdated = false };
-                if (values.Count == 0) return new ConnectorUpdateResult { IsUpdated = true };
-
-                //キーを変える更新は、ほかの行と重ならないこと
-                if (values.TryGetValue(definition.KeyColumn, out var newKey))
-                {
-                    if (newKey == null || newKey is string { Length: 0 } || !SheetsValues.TryConvert(definition.Key.Type, newKey, out var newKeyConverted))
-                        throw new GoogleWorkspaceException($"The key column '{definition.KeyColumn}' of table '{definition.Name}' cannot be made empty.", GoogleWorkspaceErrorKind.InvalidRequest);
-                    var other = FindRow(definition, sheet, SheetsValues.ToStored(definition.Key.Type, newKeyConverted));
-                    if (0 <= other && other != index)
-                        throw new GoogleWorkspaceException($"Table '{definition.Name}' already has a row with the same key.", GoogleWorkspaceErrorKind.Conflict);
-                }
-
-                //A 列からの 1 行。書かない列は null (Sheets API は null のセルを書かない)。値を変換できなければ、目印を付ける前に断る
-                var cells = new JsonArray();
-                foreach (var column in definition.SheetColumns)
-                    cells.Add(values.TryGetValue(column.Name, out var value) ? SheetsValues.ToCell(definition.Name, column, value) : null);
-
-                var anchor = await _connection.CreateRowAnchorAsync(definition.Name, definition.SheetId, sheet.RowNumbers[index]);
+                long? anchor = null;
                 try
                 {
-                    if (await CheckAnchoredRowAsync(definition, anchor, key, values.Keys, row) == null) return new ConnectorUpdateResult { IsUpdated = false };
-                    //書く前に行が消されていれば、どのセルも書かれない
-                    var updated = await _connection.UpdateAnchoredRowAsync(definition.Name, anchor, cells);
-                    return new ConnectorUpdateResult { IsUpdated = 0 < updated };
+                    //書く要求が 429 で断られたら (何も書かれていない)、待った後に、タブの読み直しからやり直す (目印は付けたまま。行と一緒に動く)。
+                    //書く要求は A 列からの位置で書くので、待っている間に列が挿し込まれると、同じ要求は別の列に書く。行の値 (版・条件) も、待っている間に変わる
+                    for (var attempt = 1; ; attempt++)
+                    {
+                        var session = new ReadSession(_connection);
+                        var sheet = await session.ReadAsync(definition);
+                        var index = FindRow(definition, sheet, key);
+                        if (index < 0) return new ConnectorUpdateResult { IsUpdated = false };
+                        var row = sheet.Rows[index];
+                        if (command.ExpectedVersion is { } expectedVersion)
+                        {
+                            if (definition.FindColumn(expectedVersion.ColumnName) == null) throw new GoogleWorkspaceException($"Table '{definition.Name}' has no column '{expectedVersion.ColumnName}'.");
+                            FilterNode version = expectedVersion.Value == null
+                                ? new PredicateNode(expectedVersion.ColumnName, PredicateOperator.IsNull, null)
+                                : new PredicateNode(expectedVersion.ColumnName, PredicateOperator.Equal, expectedVersion.Value);
+                            if (SheetsFilter.Evaluate(version, definition, row) != true) return new ConnectorUpdateResult { IsUpdated = false };
+                        }
+                        if (command.Where != null &&
+                            !await QueryExecutor.IsMatchAsync(session, definition, await QueryPlanner.FilterAsync(definition, command.Where, GetDefinitionAsync), row))
+                            return new ConnectorUpdateResult { IsUpdated = false };
+                        if (values.Count == 0) return new ConnectorUpdateResult { IsUpdated = true };
+
+                        //キーを変える更新は、ほかの行と重ならないこと
+                        if (values.TryGetValue(definition.KeyColumn, out var newKey))
+                        {
+                            if (newKey == null || newKey is string { Length: 0 } || !SheetsValues.TryConvert(definition.Key.Type, newKey, out var newKeyConverted))
+                                throw new GoogleWorkspaceException($"The key column '{definition.KeyColumn}' of table '{definition.Name}' cannot be made empty.", GoogleWorkspaceErrorKind.InvalidRequest);
+                            var other = FindRow(definition, sheet, SheetsValues.ToStored(definition.Key.Type, newKeyConverted));
+                            if (0 <= other && other != index)
+                                throw new GoogleWorkspaceException($"Table '{definition.Name}' already has a row with the same key.", GoogleWorkspaceErrorKind.Conflict);
+                        }
+
+                        //A 列からの 1 行。書かない列は null (Sheets API は null のセルを書かない)。値を変換できなければ、目印を付ける前に断る
+                        var cells = new JsonArray();
+                        foreach (var column in definition.SheetColumns)
+                            cells.Add(values.TryGetValue(column.Name, out var value) ? SheetsValues.ToCell(definition.Name, column, value) : null);
+
+                        anchor ??= await _connection.CreateRowAnchorAsync(definition.Name, definition.SheetId, sheet.RowNumbers[index]);
+                        if (await CheckAnchoredRowAsync(definition, anchor.Value, key, values.Keys, row) == null) return new ConnectorUpdateResult { IsUpdated = false };
+                        //書く前に行が消されていれば、どのセルも書かれない
+                        if (await _connection.UpdateAnchoredRowAsync(definition.Name, anchor.Value, cells, attempt) is { } updated)
+                            return new ConnectorUpdateResult { IsUpdated = 0 < updated };
+                    }
                 }
                 finally
                 {
-                    await DeleteAnchorAsync(anchor);
+                    if (anchor is { } id) await DeleteAnchorAsync(id);
                 }
             }
             finally
@@ -228,44 +239,52 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             await _connection.WriteLock.WaitAsync();
             try
             {
-                var sheet = await _connection.ReadTableAsync(definition);
-                var index = FindRow(definition, sheet, key);
-                if (index < 0) return new ConnectorDeleteResult();
-                var anchor = await _connection.CreateRowAnchorAsync(definition.Name, definition.SheetId, sheet.RowNumbers[index]);
+                long? anchor = null;
                 var deleted = false;
                 try
                 {
-                    var rowNumber = await CheckAnchoredRowAsync(definition, anchor, key, Array.Empty<string>(), null);
-                    if (rowNumber == null) return new ConnectorDeleteResult();
-                    //消す行のほかに、固定していない行が無い (見出しを固定して、下の余った行を消してあるタブの、最後の 1 件)
-                    var isLastUnfrozenRow = sheet.FrozenRowCount < rowNumber.Value && sheet.RowCount - sheet.FrozenRowCount <= 1;
-                    bool wasAnchoredRow;
-                    try
+                    //消す要求が 429 で断られたら (何も消えていない)、待った後に、タブの読み直しからやり直す (目印は付けたまま)。
+                    //消す要求は行番号で消すので、待っている間に目印の行が消されると、同じ要求は、詰まってその番号に来た別の行を消す
+                    for (var attempt = 1; ; attempt++)
                     {
-                        wasAnchoredRow = await _connection.DeleteAnchoredRowAsync(definition.SheetId, anchor, rowNumber.Value, isLastUnfrozenRow);
+                        var sheet = await _connection.ReadTableAsync(definition);
+                        var index = FindRow(definition, sheet, key);
+                        if (index < 0) return new ConnectorDeleteResult();
+                        anchor ??= await _connection.CreateRowAnchorAsync(definition.Name, definition.SheetId, sheet.RowNumbers[index]);
+                        var rowNumber = await CheckAnchoredRowAsync(definition, anchor.Value, key, Array.Empty<string>(), null);
+                        if (rowNumber == null) return new ConnectorDeleteResult();
+                        //消す行のほかに、固定していない行が無い (見出しを固定して、下の余った行を消してあるタブの、最後の 1 件)
+                        var isLastUnfrozenRow = sheet.FrozenRowCount < rowNumber.Value && sheet.RowCount - sheet.FrozenRowCount <= 1;
+                        bool? wasAnchoredRow;
+                        try
+                        {
+                            wasAnchoredRow = await _connection.DeleteAnchoredRowAsync(definition.SheetId, anchor.Value, rowNumber.Value, isLastUnfrozenRow, attempt);
+                        }
+                        catch (GoogleWorkspaceException e) when (e.Kind == GoogleWorkspaceErrorKind.InvalidRequest)
+                        {
+                            //行が動いていると、消す要求は断られて何も消えない。ほかの理由の 400 と見分けるのに、Google の文言でなく、目印の今の位置を見る
+                            var now = await _connection.ReadAnchoredRowAsync(definition.Name, anchor.Value);
+                            if (now is { } current && current.RowNumber == rowNumber.Value) throw;
+                            throw new GoogleWorkspaceException($"The rows of table '{definition.Name}' were moved while deleting. Nothing was deleted. Try again.",
+                                GoogleWorkspaceErrorKind.Conflict, e.StatusCode, e.ErrorStatus, e);
+                        }
+                        //429 で断られて待った (何も消えていない)
+                        if (wasAnchoredRow == null) continue;
+                        //行を消した (付け直した目印は、行と一緒に消えている)
+                        deleted = true;
+                        if (!wasAnchoredRow.Value)
+                        {
+                            throw new GoogleWorkspaceException($"Table '{definition.Name}' of {Owner}: the row asked for was deleted by someone else at the same moment, " +
+                                $"so another row (the row that moved up to row {rowNumber.Value.ToString(CultureInfo.InvariantCulture)}) was deleted. " +
+                                "Check the tab (File > Version history of the spreadsheet) and restore the row.", GoogleWorkspaceErrorKind.WriteResultUnknown);
+                        }
+                        return new ConnectorDeleteResult();
                     }
-                    catch (GoogleWorkspaceException e) when (e.Kind == GoogleWorkspaceErrorKind.InvalidRequest)
-                    {
-                        //行が動いていると、消す要求は断られて何も消えない。ほかの理由の 400 と見分けるのに、Google の文言でなく、目印の今の位置を見る
-                        var now = await _connection.ReadAnchoredRowAsync(definition.Name, anchor);
-                        if (now is { } current && current.RowNumber == rowNumber.Value) throw;
-                        throw new GoogleWorkspaceException($"The rows of table '{definition.Name}' were moved while deleting. Nothing was deleted. Try again.",
-                            GoogleWorkspaceErrorKind.Conflict, e.StatusCode, e.ErrorStatus, e);
-                    }
-                    //行を消した (付け直した目印は、行と一緒に消えている)
-                    deleted = true;
-                    if (!wasAnchoredRow)
-                    {
-                        throw new GoogleWorkspaceException($"Table '{definition.Name}' of {Owner}: the row asked for was deleted by someone else at the same moment, " +
-                            $"so another row (the row that moved up to row {rowNumber.Value.ToString(CultureInfo.InvariantCulture)}) was deleted. " +
-                            "Check the tab (File > Version history of the spreadsheet) and restore the row.", GoogleWorkspaceErrorKind.WriteResultUnknown);
-                    }
-                    return new ConnectorDeleteResult();
                 }
                 finally
                 {
                     //行を消せたら、目印は行と一緒に消えている
-                    if (!deleted) await DeleteAnchorAsync(anchor);
+                    if (!deleted && anchor is { } id) await DeleteAnchorAsync(id);
                 }
             }
             finally

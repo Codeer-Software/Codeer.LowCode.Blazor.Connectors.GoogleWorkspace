@@ -51,6 +51,8 @@ NuGet パッケージ:
 
 ほかに決めていないこと:
 
+- 行の削除を、追加・更新と別の設定で許可する形にするか ([Reviews/GoogleWorkspace-Review-02.md](Reviews/GoogleWorkspace-Review-02.md) の 1 の修正案。いまは、書き込みの可否は `AllowWrite` 1 つ)。
+  同じ修正案の「共同編集する台帳では、論理削除を勧める」は、文書に書いていない (本体の論理削除が、このコネクターのモジュールで動くかを確かめていない)
 - 利用者の一覧の道具 (`Tools/ListChatUsers`) は、リポジトリを取ってきて動かす形。導入する人に渡しやすい形 (単体の実行ファイルなど) が要るか
 - 読み出しの失敗をログに出す Example の直し (`ExceptionHandlerUtils`) は、Starter のホストの写しに足したもの。ほかのコネクターの Example には入っていない
 

@@ -168,13 +168,26 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// 401 はトークンを取り直して 1 回だけ送り直す。本文の無い POST は作らない (空の JSON を付ける。.NET が切断の後に黙って送り直すのを止める)。
         /// </summary>
         internal async Task<JsonDocument?> SendAsync(HttpMethod method, string url, JsonNode? body, bool isRead, CancellationToken cancellationToken = default)
+            => (await SendAsync(method, url, body, isRead, 1, true, cancellationToken)).Json;
+
+        /// <summary>
+        /// 書く先が、先に読んだ位置 (行番号・列の並び・タブの名前) で決まる書き込みを、1 回送る。
+        /// 429 (絞られた = 処理されていない) のとき、同じ要求を送り直さない: 待っている間にほかの人がタブを編集すると、同じ要求が別の所に書くため。
+        /// ふつうの送信と同じ時間を待ってから IsThrottled = true で戻るので、呼ぶ側は、書く先を確かめ直して、attempt を 1 つ増やして呼び直す。
+        /// 回数 (attempt) を使い切ったら、ふつうの送信と同じ 429 の例外。ほかの失敗の扱いは、ふつうの書き込みと同じ。
+        /// </summary>
+        /// <param name="attempt">何回目か (1 始まり)。待つ時間と、やり直しの上限を決める。</param>
+        internal Task<(bool IsThrottled, JsonDocument? Json)> SendPositionalWriteAsync(HttpMethod method, string url, JsonNode body, int attempt, CancellationToken cancellationToken = default)
+            => SendAsync(method, url, body, false, attempt, false, cancellationToken);
+
+        async Task<(bool IsThrottled, JsonDocument? Json)> SendAsync(HttpMethod method, string url, JsonNode? body, bool isRead, int firstAttempt, bool resendThrottled, CancellationToken cancellationToken)
         {
             if (url.Contains("://", StringComparison.Ordinal)) throw new InvalidOperationException("The URL must be relative to the API URL.");
             var absolute = _apiBase + url;
             if (body == null && method != HttpMethod.Get && method != HttpMethod.Delete) body = new JsonObject();
             var bytes = body == null ? null : Encoding.UTF8.GetBytes(body.ToJsonString());
             var tokenRefreshed = false;
-            for (var attempt = 1; ; attempt++)
+            for (var attempt = firstAttempt; ; attempt++)
             {
                 var token = await GetTokenAsync(cancellationToken);
                 HttpResponseMessage response;
@@ -236,6 +249,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                         if (wait <= MaxRetryAfter)
                         {
                             await Delay(wait, cancellationToken);
+                            //位置で書く要求は、待った後に同じ要求を送らない (呼ぶ側が、確かめ直してから送り直す)
+                            if (isThrottled && !resendThrottled) return (true, null);
                             continue;
                         }
                     }
@@ -248,7 +263,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                             GoogleWorkspaceErrorKind.WriteResultUnknown, response.StatusCode, null);
                     }
                     var json = TryParseObject(text);
-                    if (response.IsSuccessStatusCode) return json;
+                    if (response.IsSuccessStatusCode) return (false, json);
 
                     using (json)
                     {
