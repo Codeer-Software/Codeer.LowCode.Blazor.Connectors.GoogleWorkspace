@@ -947,6 +947,67 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         [Test]
+        public async Task 更新が一分ごとの割り当てに当たり続けたら書かずに目印を外す()
+        {
+            _h.Mock.AddFault(new MockFault { Method = "POST", PathContains = ":batchUpdateByDataFilter", Status = 429, Count = 4 });
+
+            var result = await _h.UpdateAsync("Project", "000032", d => d.Fields["Status"] = new TextFieldData { Value = "完了" });
+
+            Assert.That(result.ExceptionMessage, Does.Contain("A per-minute quota of the Google API was exceeded").And.Contain("This request was not processed."));
+            Assert.That(_h.Delays.Select(e => (int)e.TotalSeconds), Is.EqualTo(new[] { 4, 8, 16 }));
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet)[2][3], Is.EqualTo("進行中"));
+            Assert.That(_h.WriteRequests.Count(e => e.Path.EndsWith(":batchUpdateByDataFilter", StringComparison.Ordinal)), Is.EqualTo(4));
+            //目印は 1 回だけ付けて使い回し、最後に外す
+            Assert.That(_h.MarkerRequests.Count(e => e.Body.Contains("createDeveloperMetadata", StringComparison.Ordinal)), Is.EqualTo(1));
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+        }
+
+        [Test]
+        public async Task 削除が一分ごとの割り当てに当たり続けたら消さずに目印を外す()
+        {
+            //最初の batchUpdate は目印を付ける要求。消す要求の 4 回を断り、最後の、目印を外す要求は通す
+            _h.Mock.AddFault(new MockFault { Method = "POST", PathContains = ":batchUpdate", Status = 429, Skip = 1, Count = 4 });
+
+            var result = await _h.DeleteAsync("Project", "000032");
+
+            Assert.That(result.ExceptionMessage, Does.Contain("A per-minute quota of the Google API was exceeded").And.Contain("This request was not processed."));
+            Assert.That(_h.Delays.Select(e => (int)e.TotalSeconds), Is.EqualTo(new[] { 4, 8, 16 }));
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet).Skip(1).Select(e => e[0]), Is.EqualTo(new object?[] { "000031", "000032", "000033" }));
+            Assert.That(_h.WriteRequests.Count(e => e.Body.Contains("deleteDimension", StringComparison.Ordinal)), Is.EqualTo(4));
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+        }
+
+        [Test]
+        public async Task 削除の目印を付ける要求が429で待っている間に行が消されても別の行を消さない()
+        {
+            //目印を付ける要求も行番号で指すが、位置で書く 3 つの要求と違って、待った後に同じ要求を送り直す。
+            //待っている間に頼んだ行が消されると、目印は、詰まって同じ番号に来た 000033 に付く。次の確かめ (目印の行のキーの見比べ) が止める
+            EditDuringQuotaWait(":batchUpdate", () => _h.EditSheet(MockHarness.ProjectsSheet, s => s.Rows.RemoveAt(2)));
+
+            var result = await _h.DeleteAsync("Project", "000032");
+
+            Assert.That(FindException(result.Exception)!.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.Conflict));
+            Assert.That(result.ExceptionMessage, Does.Contain("were moved while writing").And.Contain("Nothing was written"));
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet).Skip(1).Select(e => e[0]), Is.EqualTo(new object?[] { "000031", "000033" }));
+            Assert.That(_h.WriteRequests.Any(e => e.Body.Contains("deleteDimension", StringComparison.Ordinal)), Is.False);
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+        }
+
+        [Test]
+        public async Task 更新の目印を付ける要求が429で待っている間に行が消されても別の行に書かない()
+        {
+            EditDuringQuotaWait(":batchUpdate", () => _h.EditSheet(MockHarness.ProjectsSheet, s => s.Rows.RemoveAt(2)));
+
+            var result = await _h.UpdateAsync("Project", "000032", d => d.Fields["Status"] = new TextFieldData { Value = "保留" });
+
+            Assert.That(FindException(result.Exception)!.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.Conflict));
+            Assert.That(result.ExceptionMessage, Does.Contain("were moved while writing").And.Contain("Nothing was written"));
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet).Skip(1).Select(e => e[3]), Is.EqualTo(new object?[] { "進行中", "完了" }));
+            Assert.That(_h.WriteRequests, Is.Empty);
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+        }
+
+        [Test]
         public async Task 読み出しが一分ごとの割り当てに当たったら長めに待って読む()
         {
             //モックの 429 (文言も Retry-After も仕込まない) は、実物の Sheets API の割り当ての形

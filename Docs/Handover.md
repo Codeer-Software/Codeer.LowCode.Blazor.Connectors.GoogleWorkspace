@@ -20,7 +20,7 @@ Elaphos (Codeer.LowCode.Blazor) を Google Workspace につなぐコネクター
 | Designer (メニュー・デザインチェック・AI 用の仕様) | 実装済み |
 | モック (`GoogleWorkspace.Mock`) | 実装済み。単独でも動く |
 | Example (`Source/Example`) | Web アプリ + デザイナ + サンプルのデザイン + 道具 2 つ |
-| テスト (`.Test`) | 320 件、全部通る (3 秒ほど)。ほかに、実物を相手にする `Live/` が 6 件 (環境変数が無ければ Ignore) |
+| テスト (`.Test`) | 324 件、全部通る (3 秒ほど)。ほかに、実物を相手にする `Live/` が 6 件 (環境変数が無ければ Ignore) |
 | SeleniumTest・DesignerTest | 20 件 (1 分半ほど)・7 件 (40 秒ほど)。全部通る |
 | 実物の Google | 読み書き・Chat の投稿・メンションの通知・Example の画面を、会社の Google Workspace の組織で確かめた ([VerifiedBehavior.md](VerifiedBehavior.md))。残りは [TODO.md](TODO.md) の 1 |
 | 検証の環境 | 使える状態で残してある。片付けるのも、検証のためにもらった特権管理者の権限を返すのも、リリースの後 ([TODO.md](TODO.md) の 1 の終わり) |
