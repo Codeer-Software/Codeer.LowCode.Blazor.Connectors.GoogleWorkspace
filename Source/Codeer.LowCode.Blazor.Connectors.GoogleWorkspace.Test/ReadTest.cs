@@ -360,14 +360,67 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         [Test]
-        public void 見出しの変更はエラーでメタ情報の更新を案内する()
+        public async Task 表の右に列を足されても読めて追加と更新は元の列に入る()
         {
-            //スプレッドシートから定義を作ったあとで列を足す
+            //スプレッドシートから定義を作ったあとで、利用者が表の右の端に列を足した形 (見出しと値。データの行より下にも値がある)
             Assert.DoesNotThrowAsync(() => _h.ListAsync("Project", null));
-            _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(1, 6, MockHarness.Cell("Memo")));
+            _h.EditSheet(MockHarness.ProjectsSheet, s =>
+            {
+                s.SetCell(1, 6, MockHarness.Cell("Memo"));
+                s.SetCell(3, 6, MockHarness.Cell("確認中"));
+            });
 
+            var items = await _h.ListAsync("Project", null, Sort("Id.Value"));
+            Assert.That(items.Select(Id), Is.EqualTo(new[] { "000031", "000032", "000033" }));
+            Assert.That(items.Select(e => Text(e, "Status")), Is.EqualTo(new[] { "進行中", "進行中", "完了" }));
+
+            var added = await _h.AddAsync("Project", "000034", d =>
+            {
+                d.Fields["Name"] = new TextFieldData { Value = "研修室改修" };
+                d.Fields["Amount"] = new NumberFieldData { Value = 12000m };
+            });
+            var updated = await _h.UpdateAsync("Project", "000032", d => d.Fields["Status"] = new TextFieldData { Value = "完了" });
+
+            Assert.That((added.ExceptionMessage, updated.ExceptionMessage), Is.EqualTo((string.Empty, string.Empty)));
+            var rows = _h.Rows(MockHarness.ProjectsSheet);
+            //足した列には書かない (追加した行は空・更新した行は元のまま)
+            Assert.That(rows.Single(r => (string?)r[0] == "000034").Take(5), Is.EqualTo(new object?[] { "000034", "研修室改修", null, null, 12000m }));
+            Assert.That(rows.Single(r => (string?)r[0] == "000034").ElementAtOrDefault(6), Is.Null);
+            Assert.That(rows.Single(r => (string?)r[0] == "000032")[3], Is.EqualTo("完了"));
+            Assert.That(rows.Single(r => (string?)r[0] == "000032")[6], Is.EqualTo("確認中"));
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void 表の右に足された見出しのセルがエラーでも読める()
+        {
+            //定義より右のセルは表の外 (許可の前の IMPORTRANGE を右に置いた形)
+            Assert.DoesNotThrowAsync(() => _h.ListAsync("Project", null));
+            _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(1, 6, MockHarness.Cell(new JsonObject { ["error"] = "#REF!", ["formula"] = "=IMPORTRANGE(\"x\",\"A1\")" })));
+
+            Assert.DoesNotThrowAsync(() => _h.ListAsync("Project", null));
+        }
+
+        [Test]
+        public async Task スプレッドシートから作った定義は見出しが変わったら次の読み出しで作り直す()
+        {
+            //スプレッドシートから定義を作ったあとで、表の中 (Name の前) に列を挿し込む
+            Assert.DoesNotThrowAsync(() => _h.ListAsync("Project", null));
+            _h.EditSheet(MockHarness.ProjectsSheet, s =>
+            {
+                foreach (var row in s.Rows) row.Insert(1, null);
+                s.SetCell(1, 1, MockHarness.Cell("Memo"));
+            });
+
+            //1 回目は例外 (同じ要求の中で定義を替えない)。メタ情報のファイルが無い構成なので、メタ情報の更新は案内しない
             var e = FindException(Assert.CatchAsync(() => _h.ListAsync("Project", null)))!;
-            Assert.That(e.Message, Does.Contain("header row").And.Contain("Update the Google Sheets metadata"));
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.InvalidRequest));
+            Assert.That(e.Message, Does.Contain("header row").And.Contain("reads the columns again on the next read").And.Not.Contain("Update the Google Sheets metadata"));
+
+            //2 回目は、新しい見出しで読める (起動し直さなくてよい)
+            var items = await _h.ListAsync("Project", null, Sort("Id.Value"));
+            Assert.That(items.Select(e => Text(e, "Name")), Is.EqualTo(new[] { "本社ビル空調点検", "倉庫照明交換", "支店防火設備点検" }));
+            Assert.That((await _h.Connection.GetTableDefinitionAsync("Projects")).SheetColumns.Select(e => e.Name), Is.EqualTo(new[] { "ProjectId", "Memo", "Name", "Owner", "Status", "Amount", "DueDate" }));
         }
 
         [Test]

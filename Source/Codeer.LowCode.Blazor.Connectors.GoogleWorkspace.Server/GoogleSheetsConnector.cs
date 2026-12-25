@@ -24,7 +24,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// <param name="metadataFile">
         /// 表の定義の出所。指定すると表の定義をこのファイルから読み、スプレッドシートの見出しとセルから作らない (ファイルに無い表は無い)。
         /// デザイナは <see cref="GoogleSheetsMetadataFile.FromProject"/>、Web アプリは <see cref="GoogleSheetsMetadataFile.FromDeployedDesign"/>。
-        /// null なら表ごとに最初の 1 回、スプレッドシートから作る。
+        /// null なら表ごとに最初の 1 回、スプレッドシートから作る。作った定義は接続が持ち、読み出しで見出しの行が定義と違うと分かったときに捨てる
+        /// (その読み出しは例外で終わり、次の読み出しで作り直す。定義より右に列が足されただけのときは、定義と違うことにならないので、作り直さない)。
         /// </param>
         public GoogleSheetsConnector(GoogleSheetsConnection connection, GoogleSheetsMetadataFile? metadataFile = null)
         {

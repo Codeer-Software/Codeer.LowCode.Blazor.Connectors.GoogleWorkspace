@@ -549,6 +549,21 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         [Test]
+        public async Task イコールで始まるキーの行も更新と削除ができる()
+        {
+            //画面でアポストロフィつきで打ったキー ('=abc・'001) は、実物では、グリッドでも、数式のまま読む要求でも、アポストロフィの無い文字で返る (2026-12-25 に実測)。
+            //書く前のキーの確かめは、数式のまま読んだ文字と見比べるので、同じ文字で返れば通る (先頭ゼロのキーは、ほかのテストの 000031)
+            _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(2, 0, MockHarness.Cell("=abc")));
+
+            AssertSucceeded(await _h.UpdateAsync("Project", "=abc", d => d.Fields["Status"] = new TextFieldData { Value = "完了" }));
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet).Single(e => (string?)e[0] == "=abc")[3], Is.EqualTo("完了"));
+
+            AssertSucceeded(await _h.DeleteAsync("Project", "=abc"));
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet).Skip(1).Select(e => (string?)e[0]), Is.EqualTo(new[] { "000032", "000033" }));
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+        }
+
+        [Test]
         public async Task イコールで始まる文字を保存した項目も更新できる()
         {
             //実物は、RAW で書いた「=」で始まる文字を文字のまま持ち、数式のまま読む要求には、数式と同じ形 (=1+1) で返す (実測)。数式と取り違えて断らない

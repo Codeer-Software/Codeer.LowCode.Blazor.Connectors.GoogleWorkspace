@@ -778,6 +778,18 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         [Test]
+        public void 先頭ゼロの文字は数式のまま読んでも同じ文字で返る()
+        {
+            //2026-12-25 に実測。画面で「'001」「'=abc」と打ったセルは、グリッドでも、数式のまま読む要求 (FORMULA) でも、アポストロフィの無い文字 (001・=abc) で返る
+            //(書式なしテキストのセルに 001 と打ったもの・USER_ENTERED で '001 を書いたもの・RAW で 001 を書いたものも同じ)。モックでは、文字のセルがその形
+            Append("Add", "[\"001\",\"=abc\"]");
+
+            Assert.That(Text(ReadMarked(Mark(9, 4).Id)!["valueRanges"]![0]!["valueRange"]!["values"]), Is.EqualTo("[[\"001\",\"=abc\"]]"));
+            var row = Grid("'Add'!1:10", "values(effectiveValue)")["data"]![0]!["rowData"]![3]!["values"]!;
+            Assert.That(Text(row), Is.EqualTo("[{\"effectiveValue\":{\"stringValue\":\"001\"}},{\"effectiveValue\":{\"stringValue\":\"=abc\"}}]"));
+        }
+
+        [Test]
         public void 目印の行と見出しの行は1つの要求で読めてフィルターが写る()
         {
             //2026-12-23 に実測。目印のフィルターと範囲のフィルター (gridRange) を一緒に送ると、要素ごとに、合ったフィルターが dataFilters に写る。

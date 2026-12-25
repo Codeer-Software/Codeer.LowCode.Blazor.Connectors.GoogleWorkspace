@@ -20,7 +20,7 @@ Elaphos (Codeer.LowCode.Blazor) を Google Workspace につなぐコネクター
 | Designer (メニュー・デザインチェック・AI 用の仕様) | 実装済み |
 | モック (`GoogleWorkspace.Mock`) | 実装済み。単独でも動く |
 | Example (`Source/Example`) | Web アプリ + デザイナ + サンプルのデザイン + 道具 2 つ |
-| テスト (`.Test`) | 285 件、全部通る (3 秒ほど)。ほかに、実物を相手にする `Live/` が 6 件 (環境変数が無ければ Ignore) |
+| テスト (`.Test`) | 291 件、全部通る (3 秒ほど)。ほかに、実物を相手にする `Live/` が 6 件 (環境変数が無ければ Ignore) |
 | SeleniumTest・DesignerTest | 20 件 (1 分半ほど)・5 件 (30 秒ほど)。全部通る |
 | 実物の Google | 読み書き・Chat の投稿・メンションの通知・Example の画面を、会社の Google Workspace の組織で確かめた ([VerifiedBehavior.md](VerifiedBehavior.md))。残りは [TODO.md](TODO.md) の 1 |
 | 検証の環境 | 使える状態で残してある。片付けるのも、検証のためにもらった特権管理者の権限を返すのも、リリースの後 ([TODO.md](TODO.md) の 1 の終わり) |
@@ -41,6 +41,7 @@ Elaphos (Codeer.LowCode.Blazor) を Google Workspace につなぐコネクター
 | 検証の環境の作り方・接続情報の置き方・実物のテストの流し方・片付け | [TestEnvironment.md](TestEnvironment.md) |
 | REQ-01 の項目ごとの扱い | [Details/Req01Status.md](Details/Req01Status.md) |
 | M365 のコネクターとの違いと使い分け | [ComparisonWithM365.md](ComparisonWithM365.md) |
+| リリース前のレビューの結果 (指摘の文書と、再現テスト。対応の経過は Details/WorkLog.md の 14) | [Reviews/](Reviews/)。Details/WorkLog.md の「2 回目のレビュー」は、これより前の、作業の中で行ったレビューで、別のもの |
 | デザイナの AI に渡す仕様 (スプレッドシートのモジュールの設計のしかた) | `Source/Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Designer/SpecDocs/GoogleSheets.md` |
 
 **呼び方**: 利用者向けの文書 (README・GoogleSheets.md・Example.md・デザイナの AI に渡す仕様) と CLAUDE.md では、Google の画面と同じ「スプレッドシート」と書きます。

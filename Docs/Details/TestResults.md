@@ -920,3 +920,82 @@ REQ-01 用のブックに、使い捨てのタブを API で作って見た (終
 - 流し終えてすぐ (1 分たたないうち) に、Live 用のブックへ読み出しを 1 つ (`values:batchGet`) 送ると、429 で断られた。65 秒空けて送り直すと 200。上の「4 回とも断られた 429」と同じく、`Live/` の 1 回の実行が、読み出しの割り当ての近くまで使っている
 - やり直しを待つ間の取り消しの直し (WorkLog.md の 11) は、Chat の送信の経路にも入っている。その後のソースでは、実物の Chat に送っていない
 - 同じソースで、実物を使わない `.Test` の 285 件・SeleniumTest の 20 件・DesignerTest の 5 件も成功
+
+## アポストロフィつきの値と、数式のまま読む読み方 (2026-12-25)
+
+リリース前のレビュー ([Reviews/GoogleWorkspace-Review-01-Instruction.md](../Reviews/GoogleWorkspace-Review-01-Instruction.md) の 1) の心配: 先頭の 0 を残すために `'001` と打ったセルが、`FORMULA` の読み方でアポストロフィつきで返るなら、更新・削除の前のキーの確かめが、毎回 `Conflict` になる。
+
+REQ-01 用のブックに、使い捨てのタブを 2 つ作って見た (終わってから消した)。1 つ目は、API で作れる形。2 つ目は、担当者が画面で打ったセル。
+
+API で作れる形:
+
+| セルの入れ方 | グリッドの `effectiveValue`・`userEnteredValue` | `FORMULA` | `UNFORMATTED_VALUE` |
+|---|---|---|---|
+| `USER_ENTERED` で `'001` | どちらも `stringValue: "001"` | `001` | `001` |
+| `USER_ENTERED` で `'=abc` | どちらも `stringValue: "=abc"` | `=abc` | `=abc` |
+| `USER_ENTERED` で `'abc` | どちらも `stringValue: "abc"` | `abc` | `abc` |
+| `RAW` で `001` | どちらも `stringValue: "001"` | `001` | `001` |
+| `RAW` で `'001` | どちらも `stringValue: "'001"` (アポストロフィも値) | `'001` | `'001` |
+| 書式なしテキスト (`TEXT`) のセルに `USER_ENTERED` で `001` | どちらも `stringValue: "001"` | `001` | `001` |
+| `RAW` で `abc`・`2026-12-25` | どちらも文字のまま | 同じ文字 | 同じ文字 |
+
+- `FORMULA` の列は、`values.get` と、コネクターが使う `values:batchGetByDataFilter` (`gridRange` のフィルター) の両方で見て、同じだった
+- どの形でも、`FORMULA` で返る文字は、`effectiveValue` の文字と同じ (値に無いアポストロフィが付いて返る形は無い)
+
+担当者が画面で打ったセル (見出しは `Key`・`Name`。書式は、`002` のセルだけ書式なしテキスト、ほかは自動):
+
+| 画面で打ったもの | グリッドの `effectiveValue`・`userEnteredValue` | `FORMULA` | `UNFORMATTED_VALUE` |
+|---|---|---|---|
+| キーの列に `'001` | どちらも `stringValue: "001"` | `001` | `001` |
+| キーの列に `'=abc` | どちらも `stringValue: "=abc"` | `=abc` | `=abc` |
+| キーの列に `'abc` | どちらも `stringValue: "abc"` | `abc` | `abc` |
+| キーの列の、書式なしテキストのセルに `002` | どちらも `stringValue: "002"` (`numberFormat.type` は `TEXT`) | `002` | `002` |
+| `Name` の列に `'=abc` | どちらも `stringValue: "=abc"` | `=abc` | `=abc` |
+
+- `FORMULA` の列は、ここでも `values.get` と `values:batchGetByDataFilter` の両方で同じ。`formattedValue` も、アポストロフィの無い文字
+- 画面で打ったセルは、`USER_ENTERED` で同じ文字を書いたセルと、同じ形だった
+
+そのタブに、コネクター (スプレッドシートから定義を作る構成・書き込みを許した接続) をつないだ:
+
+| したこと | 結果 |
+|---|---|
+| キー `001` (画面で `'001`) の行の `Name` の更新 | 更新できた |
+| キー `=abc` (画面で `'=abc`) の行の `Name` の更新 | 更新できた |
+| キー `002` (書式なしテキストのセル) の行の `Name` の更新 | 更新できた |
+| `Name` が `=abc` (画面で `'=abc`) の行の、`Name` の更新 | 更新できた (書くセルを数式と取り違えない) |
+| キー `001` の行・キー `=abc` の行の削除 | どちらも、その行だけが消えた |
+| 終わった後 | 残りの 3 行はそのまま。目印は 0 個 |
+
+- コードは直していない (レビューの指示: 返り方が `001` だけなら、実測を書き、モックがその形かを確かめる)。モックは、文字のセルを `FORMULA` でも同じ文字で返す (`MockShapeTest` に足した)
+
+## `spreadsheets.getByDataFilter` (2026-12-25)
+
+同じレビューの 3 (タブ 1 つの読み出しを、タブの情報とグリッドの 2 つの要求から、1 つの要求にできるか) の実測。上と同じ使い捨てのタブ (見出しを固定・行数 10) に、
+`POST v4/spreadsheets/{id}:getByDataFilter?fields=sheets(properties(sheetId,title,sheetType,gridProperties(rowCount,frozenRowCount)),data(startRow,startColumn,rowData(values(effectiveValue))))` を、本文 `{"dataFilters":[{"gridRange":{"sheetId":…,"startRowIndex":0}}]}` で送った。
+
+| 送り方 | 応答 |
+|---|---|
+| 読み書きのスコープ | 200。`sheets[0].properties` (`sheetId`・`title`・`sheetType: GRID`・`gridProperties` の `rowCount`・`frozenRowCount`) と、`data[0].rowData` (値のある行まで) が、1 つの応答で返る。`startRow`・`startColumn` は 0 なので無い |
+| 読み書きのスコープ・`startRowIndex: 1` | 200。`data[0].startRow: 1` が入り、2 行目からのセルが返る |
+| 読み書きのスコープ・無い `sheetId` | 400 `INVALID_ARGUMENT` (`No sheet with id: …`) |
+| **読むだけのスコープ (`spreadsheets.readonly`)** | **403 `PERMISSION_DENIED`** (`Request had insufficient authentication scopes.`。`error.details` の `reason` は `ACCESS_TOKEN_SCOPE_INSUFFICIENT`、`metadata.method` は `google.apps.sheets.v4.SpreadsheetsService.GetSpreadsheetByDataFilter`) |
+
+- 読むだけのスコープで通らないので、コネクターの読み出しは切り替えていない (`AllowWrite=false` の接続は、読むだけのスコープでトークンを取る)。レビューの指示も、ここで止める、というもの
+- 見ていないこと: 応答の gzip の大きさ・グラフのタブを指したとき・割り当てを何回ぶん使うか (切り替えないので、見ていない)
+
+## 表の右に列を足したタブ (2026-12-25)
+
+同じレビューの 2 (表の右に列を足されても、読み出しを止めない) の直しの後のコネクターを、REQ-01 用のブックの使い捨てのタブにつないだ (終わってから消した。メタ情報のファイルから読む構成で、書き込みを許した接続)。
+
+1. タブは、見出し `Key`・`Name`・`Amount` と、データの行が 2 つ (2・3 行目)。行数 20。この状態でメタ情報のファイルを作った (列は 3 つ)
+2. API で、D 列に `Memo` の見出しと、2・3 行目の値、5 行目の値 (データの行より下。4 行目は空) を足した
+3. メタ情報を更新せずに、コネクターで、読み出し → 行の追加 (`k3`) → `k1` の行の `Name` の更新 → 読み出し
+
+| したこと | 結果 |
+|---|---|
+| 読み出し (列を足した後) | 読める。列は 3 つのまま、行は 2 つ |
+| 追加 | 4 行目 (表のすぐ下) に `k3`・`n3`・`300` が入る。D 列のセルは空。D 列の 5 行目にあった値は、6 行目にずれた (行ごと挿し込まれる) |
+| 更新 | 2 行目の `Name` だけが変わる。D 列の値はそのまま |
+| 終わった後 | 目印は 0 個 |
+
+- 直す前のコネクターは、2 の後の読み出しが「見出しがメタ情報と違う」の例外で止まる形 (モック相手のテストで見た。実物では流していない)

@@ -336,6 +336,44 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         [Test]
+        public async Task メタ情報の後で表の右に足された列は更新するまで見えないだけ()
+        {
+            await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project);
+            var (connector, io) = _h.CreateIO(MockHarness.ConnectionString(), GoogleSheetsMetadataFile.FromProject(_project));
+            _h.EditSheet(MockHarness.ProjectsSheet, s =>
+            {
+                s.SetCell(1, 6, MockHarness.Cell("Memo"));
+                s.SetCell(2, 6, MockHarness.Cell("確認中"));
+            });
+
+            Assert.That(await MockHarness.ListAsync(io, "Project", null), Has.Count.EqualTo(3));
+            Assert.That((await connector.GetTableDefinitionAsync("Projects"))!.Columns.Select(e => e.Name), Has.None.EqualTo("Memo"));
+
+            //メタ情報を更新すると、足した列が入る
+            await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project);
+            Assert.That((await connector.GetTableDefinitionAsync("Projects"))!.Columns.Select(e => e.Name), Has.Some.EqualTo("Memo"));
+        }
+
+        [Test]
+        public async Task メタ情報の後で表の中に列を挿し込まれたらメタ情報の更新を案内する()
+        {
+            await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project);
+            var (_, io) = _h.CreateIO(MockHarness.ConnectionString(), GoogleSheetsMetadataFile.FromProject(_project));
+            _h.EditSheet(MockHarness.ProjectsSheet, s =>
+            {
+                foreach (var row in s.Rows) row.Insert(1, null);
+                s.SetCell(1, 1, MockHarness.Cell("Memo"));
+            });
+
+            //何度読んでも同じ例外 (メタ情報のファイルから作った定義は、ファイルを更新するまで変わらない)
+            for (var i = 0; i < 2; i++)
+            {
+                var e = FindException(Assert.CatchAsync(() => MockHarness.ListAsync(io, "Project", null)))!;
+                Assert.That(e.Message, Does.Contain("header row").And.Contain("Update the Google Sheets metadata"));
+            }
+        }
+
+        [Test]
         public async Task 読み出しで見出しのセルがエラーならメタ情報の更新でなくセルを示す()
         {
             await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project);
@@ -347,16 +385,19 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         [Test]
-        public async Task 読み出しでメタ情報の列のすぐ右のセルがエラーならセルを示す()
+        public async Task メタ情報の列のすぐ右のセルがエラーでも読めてメタ情報の更新はセルを示す()
         {
-            //メタ情報を作った後で、見出しの右に足した列の見出しがエラー (見ないと、その列が無いまま読める)
+            //メタ情報を作った後で、見出しの右に足した列の見出しがエラー。定義より右は表の外なので、読み出しは止めない。
+            //その列を表に入れる (メタ情報を更新する) ときは、エラーのセルを示して断る (見ないと、その列が無いままの定義ができる)
             await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project);
             var definition = (await _h.Connector.GetTableDefinitionAsync("Projects"))!;
             var (_, io) = _h.CreateIO(MockHarness.ConnectionString(), GoogleSheetsMetadataFile.FromProject(_project));
             _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(1, definition.Columns.Count, MockHarness.Cell(new JsonObject { ["error"] = "#REF!", ["formula"] = "=A1:A2" })));
 
-            var e = FindException(Assert.CatchAsync(() => MockHarness.ListAsync(io, "Project", null)))!;
-            Assert.That(e.Message, Does.Contain("header cell of column G (row 1)").And.Contain("#REF!").And.Not.Contain("Update the Google Sheets metadata"));
+            Assert.That(await MockHarness.ListAsync(io, "Project", null), Has.Count.EqualTo(3));
+
+            var e = FindException(Assert.CatchAsync(() => GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project)))!;
+            Assert.That(e.Message, Does.Contain("header cell of column G (row 1)").And.Contain("#REF!"));
         }
     }
 }

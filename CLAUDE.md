@@ -77,7 +77,7 @@ dotnet build-server shutdown
   (`"C:/Program Files/Microsoft Visual Studio/<版>/<エディション>/MSBuild/Current/Bin/MSBuild.exe" <csproj> -restore -m:1 -v:m -p:UseSharedCompilation=false -nodeReuse:false`)
 - dotnet CLI は `MSBUILDDISABLENODEREUSE=1` と `-m:1`。終わったら `dotnet build-server shutdown`
 - ソース (`.cs`・`.csproj`・`.md`・`.json`) は CRLF・UTF-8
-- `.Test` は 285 件・3 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
+- `.Test` は 291 件・3 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
   - `SettingsTest`: 接続文字列の読み取りと誤り・鍵が文言に出ないこと
   - `ConnectionTest`: 偽物の HTTP (`FakeHandler`) で、JWT の形と署名・トークンの持ち回り・401 / 429 (1 分ごとの割り当ての形は、長めの間隔と案内の文言) / 5xx・書き込みを送り直さないこと・リダイレクト。既定の送信が応答を gzip で求めて展開すること・展開できない gzip の応答を通信の失敗として扱うこと (ループバックのサーバー)
   - `DefinitionTest`: 型の推定・見出しの誤り (見出しのセルがエラーのときは、そのセルを示す。見出しの最後のセルがエラーのときも)・メタ情報のファイル (書き出し・接続の情報を書かないこと・KeepType・読めないファイル)
@@ -113,7 +113,7 @@ dotnet build-server shutdown
 ### 表と列
 
 - タブは sheetId で選び、読むたびに今のタイトルを引いて A1 記法にする (`'` は重ねて引用符で囲む)
-- 列は見出しの行。見出しの検査は `SheetsTableDefinition.GetHeaderProblem`。見出しのセルがエラー (許可の前の `IMPORTRANGE` など) なら、そのセルの列とエラーの文字を示して例外 (型の推定と読み出しの両方。見るのは、見出しの列と、そのすぐ右に続くエラーのセル = 見出しの最後の列がエラーになったもの。空のセルを挟んだ右のセルは見ない)
+- 列は見出しの行。見出しの検査は `SheetsTableDefinition.GetHeaderProblem`。見出しのセルがエラー (許可の前の `IMPORTRANGE` など) なら、そのセルの列とエラーの文字を示して例外 (型の推定と読み出しの両方。型の推定が見るのは、見出しの列と、そのすぐ右に続くエラーのセル = 見出しの最後の列がエラーになったもの。空のセルを挟んだ右のセルは見ない。読み出しが見るのは、定義の列の範囲だけで、定義より右のセルは、エラーでも表の外)
 - 型はメタ情報の更新のときに推定する (`GoogleSheetsConnection.InferColumnsAsync`。グリッド (`ReadGridAsync`) の `effectiveValue`・`numberFormat.type`・`userEnteredValue`)。DATE → Date、DATE_TIME → DateTime、ほかの数値 → Number、真偽 → Bool、混在・空 → String。
   日付の書式でも時刻のある値 (小数のあるシリアル値) は DateTime。Date と DateTime の混ざった列は DateTime (日付の書式の列に画面で日時を打つと、そのセルだけ書式が DATE_TIME になる。実測)。
   数式の列は ReadOnly。配列数式が値を流し込んでいる列 (値があるのに `userEnteredValue` が無いセルのある列) と、見出しのセルが数式の列も ReadOnly (流し込み先には `formulaValue` が無い。書くと配列数式が壊れる)
@@ -124,7 +124,11 @@ dotnet build-server shutdown
 
 - `spreadsheets.get` (タイトル・行数・固定した行の数) → グリッド (`spreadsheets.get?ranges='タイトル'!見出しの行:行数&fields=sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(effectiveValue))))`)。
   応答の sheetId・startRow (見出しの行 - 1)・startColumn (0) を確かめる (`GridRows`)
-- 見出しがメタ情報と違えば例外 (メタ情報の更新を案内)。末尾の省略された空のセルは補う。全部空の行は飛ばす (打ち切らない)。空と `""` は null
+- 定義の列が、見出しの行の A 列から同じ並びで無ければ例外 (メタ情報の更新を案内。定義の範囲の中の列の追加・削除・名前の変更・入れ替え)。
+  定義より右に足された列は通す (読まない・書かない。メタ情報を更新するまで、アプリからは見えない。列は位置で読み、追加と更新は定義の列の数だけを A 列から書くので、どの処理にも影響しない)。
+  メタ情報のファイルを使わない構成 (`GoogleSheetsConnector` の `metadataFile` が null) では、スプレッドシートから作った定義 (`GoogleSheetsConnection._definitions`) を捨てて、次の読み出しで作り直す
+  (その読み出しは例外で終える: 同じ要求の中で、読んだ後に定義を替えない。文言は、読み直しの案内。右に列を足されただけのときは、定義と違うことにならないので、作り直さない)
+- 末尾の省略された空のセルは補う。全部空の行は飛ばす (打ち切らない)。空と `""` は null
 - キーのある表では、まだ使っていない行 (`IsUnusedRow`: キーが空で、ほかの書ける列の値が無いか `FALSE` だけ。`IsReadOnly` の列の値は、エラーも見ない) も飛ばす (下の方まで先にチェックボックスや数式を入れてある台帳を読むため)。
   手で入れた値があってキーが空の行は例外 (キーの付け忘れ)。キーの無い表は飛ばさない (数式の結果だけのタブもある)。
   型の推定も同じ見分け方で、そういう行は MaxRows に数えず、型は、データの行に値の無い列にだけ使う

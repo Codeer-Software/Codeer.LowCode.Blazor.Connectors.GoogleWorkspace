@@ -164,6 +164,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
 
         /// <summary>
         /// 表の定義をスプレッドシートから作る (メタ情報のファイルを使わないとき)。表ごとに最初の 1 回だけ作って、接続が生きている間持つ。
+        /// 読み出しで、見出しの行がこの定義と違うと分かったら捨てて、次に呼ばれたときに作り直す (<see cref="HeaderChanged"/>)。
         /// </summary>
         internal async Task<SheetsTableDefinition> GetTableDefinitionAsync(string table)
         {
@@ -234,7 +235,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             var headerCells = rows.Count == 0 ? new List<JsonElement>() : Cells(rows[0]);
             var headers = headerCells.Select(cell => Effective(cell) is { } e ? HeaderText(e) : string.Empty).ToList();
             while (headers.Count != 0 && headers[^1].Length == 0) headers.RemoveAt(headers.Count - 1);
-            ThrowIfHeaderError(table, headerCells, headers.Count == 0 ? headerCells.Count : headers.Count);
+            ThrowIfHeaderError(table, headerCells, headers.Count == 0 ? headerCells.Count : headers.Count, true);
             if (headers.Count == 0) throw HeaderMissing(table);
             var seen = new HashSet<string>(StringComparer.Ordinal);
             for (var c = 0; c < headers.Count; c++)
@@ -357,12 +358,12 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         }
 
         //見出しのセルがエラー (許可の前の IMPORTRANGE・壊れた配列数式など) なら、「見出しが無い」「メタ情報と違う」でなく、そのセルを示して断る。
-        //見るのは、見出しとして使う列 (count 個) と、そのすぐ右に続くエラーのセル。右に続くエラーのセルは、見出しの最後の列がエラーになったもので、
+        //見るのは、見出しとして使う列 (count 個)。型の推定 (withTrailingErrors) では、そのすぐ右に続くエラーのセルも見る。右に続くエラーのセルは、見出しの最後の列がエラーになったもので、
         //見ないと、その列が黙って表から落ちる (エラーのセルの見出しの文字は空なので、末尾の空のセルと一緒に切り落とされる)。
-        //空のセルを挟んだ右のセルは、表の外なので見ない (読み出しでも見ない)
-        void ThrowIfHeaderError(string table, List<JsonElement> headerCells, int count)
+        //空のセルを挟んだ右のセルは、表の外なので見ない。読み出しでは、定義の列より右のセルは、エラーでも表の外 (利用者が右に足した列)
+        void ThrowIfHeaderError(string table, List<JsonElement> headerCells, int count, bool withTrailingErrors)
         {
-            for (var c = 0; c < headerCells.Count; c++)
+            for (var c = 0; c < headerCells.Count && (withTrailingErrors || c < count); c++)
             {
                 var errorText = SheetsValues.ErrorTextOf(headerCells[c]);
                 if (errorText == null)
@@ -373,6 +374,24 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 throw new GoogleWorkspaceException($"{Owner}: the header cell of column {SheetsTableDefinition.ColumnLetter(c)} (row {Settings.HeaderRow.ToString(CultureInfo.InvariantCulture)}) of table '{table}' is an error ({errorText}). " +
                     "Fix the cell in the spreadsheet.", GoogleWorkspaceErrorKind.InvalidRequest);
             }
+        }
+
+        //読み出しで、見出しの行が定義と違ったとき。
+        //スプレッドシートから作った定義 (メタ情報のファイルを使わない構成) は、ここで捨てて、次の読み出しで作り直す (アプリを起動し直さなくてよい)。
+        //この読み出しは例外で終える (同じ要求の中で、読んだ後に定義を替えない)
+        GoogleWorkspaceException HeaderChanged(SheetsTableDefinition definition)
+        {
+            bool isInferred;
+            lock (_definitions)
+            {
+                isInferred = _definitions.TryGetValue(definition.Name, out var cached) && ReferenceEquals(cached, definition);
+                if (isInferred) _definitions.Remove(definition.Name);
+            }
+            return isInferred
+                ? new($"{Owner}: the header row of the tab of table '{definition.Name}' is different from the columns the connector read from the spreadsheet before " +
+                    "(a column was added, removed, renamed or moved). The connector reads the columns again on the next read. Try again.", GoogleWorkspaceErrorKind.InvalidRequest)
+                : new($"{Owner}: the header row of the tab of table '{definition.Name}' is different from the Google Sheets metadata " +
+                    "(a column was added, removed, renamed or moved). Update the Google Sheets metadata in the designer (and deploy the design again).", GoogleWorkspaceErrorKind.InvalidRequest);
         }
 
         GoogleWorkspaceException HeaderMissing(string table)
@@ -451,7 +470,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             => row.ValueKind == JsonValueKind.Object && row.TryGetProperty("values", out var v) && v.ValueKind == JsonValueKind.Array ? v.EnumerateArray().ToList() : new();
 
         /// <summary>
-        /// 表のタブを全部読む (グリッドの effectiveValue。エラーのセルは errorValue で分かる)。見出しがメタ情報の列と違えばエラー (列の追加・削除・順序の変更)。
+        /// 表のタブを全部読む (グリッドの effectiveValue。エラーのセルは errorValue で分かる)。定義の列が、見出しの行の A 列から同じ並びで無ければエラー (定義の範囲の中の列の追加・削除・名前の変更・入れ替え)。定義より右に足された列は読まない。
         /// 全部が空の行と、キーの列のある表のまだ使っていない行 (<see cref="IsUnusedRow"/>) は飛ばす (途中の空の行で打ち切らない)。ほかの行が MaxRows を超えたらエラー (切り捨てない)。
         /// キーの列のある表は、キーの空・重複をエラーにする。
         /// </summary>
@@ -461,15 +480,13 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             using var grid = await ReadGridAsync(definition.Name, sheet, "values(effectiveValue)");
             var rows = grid.Rows;
 
-            //見出しがメタ情報のとおりか
+            //見出しが定義のとおりか: 定義の列が、A 列から同じ並びであること。
+            //定義より右に足された列は、表の外 (読まない・書かない。列は位置で読み、追加と更新は定義の列の数だけを A 列から書くので、どの処理にも影響しない)
             var columns = definition.SheetColumns.ToList();
             var headerCells = rows.Count == 0 ? new List<JsonElement>() : Cells(rows[0]);
-            ThrowIfHeaderError(definition.Name, headerCells, columns.Count);
-            var header = headerCells.Select(cell => cell.ValueKind == JsonValueKind.Object && cell.TryGetProperty("effectiveValue", out var e) && e.ValueKind == JsonValueKind.Object ? HeaderText(e) : string.Empty).ToList();
-            while (header.Count != 0 && header[^1].Length == 0) header.RemoveAt(header.Count - 1);
-            if (!header.SequenceEqual(columns.Select(e => e.Name), StringComparer.Ordinal))
-                throw new GoogleWorkspaceException($"{Owner}: the header row of the tab of table '{definition.Name}' is different from the Google Sheets metadata " +
-                    "(a column was added, removed, renamed or moved). Update the Google Sheets metadata in the designer (and deploy the design again).", GoogleWorkspaceErrorKind.InvalidRequest);
+            ThrowIfHeaderError(definition.Name, headerCells, columns.Count, false);
+            var header = headerCells.Take(columns.Count).Select(cell => cell.ValueKind == JsonValueKind.Object && cell.TryGetProperty("effectiveValue", out var e) && e.ValueKind == JsonValueKind.Object ? HeaderText(e) : string.Empty);
+            if (!header.SequenceEqual(columns.Select(e => e.Name), StringComparer.Ordinal)) throw HeaderChanged(definition);
 
             var result = new SheetData { Title = sheet.Title, RowCount = sheet.RowCount, FrozenRowCount = sheet.FrozenRowCount };
             var keyIndex = new Dictionary<string, int>(StringComparer.Ordinal);
