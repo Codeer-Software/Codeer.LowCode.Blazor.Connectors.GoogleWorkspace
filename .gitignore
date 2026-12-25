@@ -428,3 +428,6 @@ FodyWeavers.xsd
 # Example: the designer settings (connection strings) and the designer state on this machine
 Source/Example/Design/designer.settings.Development.json
 Source/Example/Design/.ide/
+
+# Claude Code: the settings on this machine
+**/.claude/settings.local.json
