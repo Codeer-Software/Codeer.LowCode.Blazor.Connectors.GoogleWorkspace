@@ -85,7 +85,13 @@ NuGet パッケージ:
 
 ## 2. NuGet の公開
 
-**揃うもの**: 1 が済んだこと (少なくとも Sheets の読み出しと書き込み) と、公開の判断。
+**揃うもの**: 1 が済んだこと (少なくとも Sheets の読み出しと書き込み)・同時編集と 429 の割り込みの総点検 (まだ。依頼は [Reviews/GoogleWorkspace-Inspection-Request.md](Reviews/GoogleWorkspace-Inspection-Request.md)。別のセッションで行う)・CLAUDE.md の簡素化 (下) と、公開の判断。
+
+**CLAUDE.md の簡素化** (総点検の後に行う、と担当者が決めた。総点検で設計の細部を使い、結果で記述も変わる見込みのため):
+
+- 設計の細部・制限・決めた理由は、新しい `Docs/Design.md` へ。Example の細部は [Example.md](Example.md) へ。テストごとの説明は短くして、細部は `Docs/Design.md` へ
+- CLAUDE.md に残すもの: 概要・ビルドの要点・守ること・文書の地図と、設計の要 (目印で行を指す・位置で書く要求は 429 の後に送り直さない、など) を 10 行ほど
+- 移した文書は自動では読まれないので、「`.Server` を変える前に `Docs/Design.md` を読む」と CLAUDE.md に書く。CLAUDE.md の設計を指しているほかの文書 (Handover.md など) も直す
 
 **手順**:
 
