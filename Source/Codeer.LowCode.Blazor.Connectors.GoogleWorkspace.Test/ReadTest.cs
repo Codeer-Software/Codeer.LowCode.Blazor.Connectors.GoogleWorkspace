@@ -404,6 +404,69 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         [Test]
+        public async Task 数式の列に手で入れた値があるのにキーが空の行はエラー()
+        {
+            //数式の列 (Tax) の 6 行目に、数式の代わりに値を打ち、キーを入れ忘れた形。数式のある列は、列ごと読み取り専用だが、
+            //手で入れた値は、数式の結果と違って、データ。黙って飛ばすと、打った金額が一覧と集計から落ちる
+            await using var h = await MockHarness.StartAsync(editMock: m => m.EditSheet(MockHarness.SpreadsheetId, MockHarness.RequestsSheet, s =>
+            {
+                Prefill(s);
+                s.SetCell(6, 7, MockHarness.Cell(50000m));
+                //使っている行の数式のエラーは、キーの空より先にエラーになるので、消しておく
+                s.SetCell(6, 8, null);
+            }));
+
+            var e = FindException(Assert.CatchAsync(() => h.ListAsync("Request", null)))!;
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.InvalidRequest));
+            Assert.That(e.Message, Does.Contain("row 6").And.Contain("is empty"));
+        }
+
+        [Test]
+        public async Task 数式が1つだけの列でも手で入れた値とキーの空に気づく()
+        {
+            //金額の列の 2 行目だけが数式で、5 行目は金額だけを打った行 (キーも、ほかの列も空)
+            await using var h = await MockHarness.StartAsync(editMock: m => m.EditSheet(MockHarness.SpreadsheetId, MockHarness.ProjectsSheet, s =>
+            {
+                s.SetCell(2, 4, MockHarness.Cell(new JsonObject { ["formula"] = "=15000", ["value"] = 15000m }));
+                s.SetCell(5, 4, MockHarness.Cell(50000m));
+            }));
+
+            Assert.That((await h.Connection.GetTableDefinitionAsync("Projects")).FindColumn("Amount")!.IsReadOnly, Is.True);
+            var e = FindException(Assert.CatchAsync(() => h.ListAsync("Project", null)))!;
+            Assert.That(e.Message, Does.Contain("row 5").And.Contain("is empty"));
+        }
+
+        [Test]
+        public async Task 読み取り専用の列がある表だけセルが数式かどうかも読む()
+        {
+            await using var h = await MockHarness.StartAsync(editMock: m => m.EditSheet(MockHarness.SpreadsheetId, MockHarness.RequestsSheet, Prefill));
+
+            await h.ListAsync("Request", null);
+            await h.ListAsync("Project", null);
+
+            //表の行の読み出し (型の推定の読み出しは、書式も読む)
+            string Fields(string tab) => h.Mock.Requests.Last(e => e.Method == "GET" && e.Query.GetValueOrDefault("ranges")?.StartsWith("'" + tab + "'!", StringComparison.Ordinal) == true &&
+                e.Query.GetValueOrDefault("fields")?.Contains("effectiveFormat", StringComparison.Ordinal) == false).Query["fields"];
+            Assert.That(Fields("Requests"), Does.Contain("rowData(values(effectiveValue,userEnteredValue/formulaValue))"));
+            Assert.That(Fields("Projects"), Does.Contain("rowData(values(effectiveValue))").And.Not.Contain("userEnteredValue"));
+        }
+
+        [Test]
+        public async Task 型の推定も数式の列に手で入れた値のある行をデータの行として見る()
+        {
+            //読み出しと同じ見分け: 数式の列 (Tax) に文字を打った、キーの空の行は、まだ使っていない行ではない (列の型は、数値と文字が混ざって、文字)
+            await using var h = await MockHarness.StartAsync(editMock: m => m.EditSheet(MockHarness.SpreadsheetId, MockHarness.RequestsSheet, s =>
+            {
+                Prefill(s);
+                s.SetCell(6, 7, MockHarness.Cell("別途"));
+                s.SetCell(6, 8, null);
+            }));
+
+            var tax = (await h.Connection.GetTableDefinitionAsync("Requests")).FindColumn("Tax")!;
+            Assert.That((tax.Type, tax.IsReadOnly), Is.EqualTo((SheetsColumnType.String, true)));
+        }
+
+        [Test]
         public async Task キーの無い表は数式の結果だけの行も読む()
         {
             //IMPORTRANGE やピボット テーブルのタブは、数式の結果がデータ

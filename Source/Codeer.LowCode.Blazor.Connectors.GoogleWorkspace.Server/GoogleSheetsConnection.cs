@@ -400,17 +400,39 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// <summary>
         /// キーの列のある表の、まだ使っていない行か: キーが空で、ほかの書ける列の値が、無いか FALSE (オフのチェックボックス) だけの行。
         /// 台帳の下の方まで先にチェックボックスや数式を入れてあるタブでは、データの無い行にも FALSE や数式の結果がある (FALSE と 0 を実測。割り算なら #DIV/0!)。
-        /// 読み取り専用の列 (数式・配列数式の流し込み先) の値は見ない。手で入れた値があるのにキーが空の行は、まだ使っていない行にしない (キーの付け忘れなので、エラーで伝える)。
+        /// 読み取り専用の列の値は、数式の結果と、配列数式が流し込んだ値だけを、データと見なさない。
+        /// 読み取り専用の列でも、手で入れた値 (数式の混ざる列に、数式の代わりに打った値) は、書ける列の値と同じに見る。
+        /// 手で入れた値があるのにキーが空の行は、まだ使っていない行にしない (キーの付け忘れなので、エラーで伝える)。
         /// </summary>
+        /// <remarks>
+        /// セルは、入力 (userEnteredValue の全体か、userEnteredValue/formulaValue) も読んだ応答のもの (<see cref="IsEntered"/>)。
+        /// 読み取り専用の列が無ければ、入力は見ないので、effectiveValue だけの応答でよい (<see cref="TableCellFields"/>)。
+        /// </remarks>
         static bool IsUnusedRow(List<JsonElement> cells, int columnCount, int keyIndex, Func<int, bool> isReadOnly)
         {
             for (var c = 0; c < columnCount && c < cells.Count; c++)
             {
                 if (!SheetsValues.HasValue(cells[c])) continue;
-                if (c == keyIndex || (!isReadOnly(c) && !SheetsValues.IsFalse(cells[c]))) return false;
+                if (c == keyIndex) return false;
+                if (SheetsValues.IsFalse(cells[c])) continue;
+                if (!isReadOnly(c) || IsEntered(cells[c])) return false;
             }
             return true;
         }
+
+        /// <summary>
+        /// 手で入れたセルか (数式でも、配列数式の流し込み先でもない)。実測: 手で入れたセルは userEnteredValue がある
+        /// (fields が userEnteredValue/formulaValue なら、中身の無いオブジェクト)。数式のセルは formulaValue があり、流し込み先は userEnteredValue が無い。
+        /// </summary>
+        static bool IsEntered(JsonElement cell)
+            => cell.ValueKind == JsonValueKind.Object && cell.TryGetProperty("userEnteredValue", out var entered) && entered.ValueKind == JsonValueKind.Object && !entered.TryGetProperty("formulaValue", out _);
+
+        /// <summary>
+        /// 表の行を読むときの、セルの読む項目。キーの列のある表で、読み取り専用の列があれば、セルが数式かどうかも読む
+        /// (まだ使っていない行の見分けで、読み取り専用の列の、手で入れた値と数式の結果を分けるため。応答は 3 割ほど大きくなる。実測)。
+        /// </summary>
+        static string TableCellFields(SheetsTableDefinition definition)
+            => !definition.IsReadOnlyTable && definition.SheetColumns.Any(e => e.IsReadOnly) ? "values(effectiveValue,userEnteredValue/formulaValue)" : "values(effectiveValue)";
 
         //見出しのセルの文字 (数値・真偽の見出しも文字にする)
         static string HeaderText(JsonElement value)
@@ -577,7 +599,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         internal async Task<SheetData> ReadTableAsync(SheetsTableDefinition definition)
         {
             var sheet = await GetSheetAsync(definition.Name, definition.SheetId);
-            using var grid = await ReadGridAsync(definition.Name, sheet, "values(effectiveValue)");
+            using var grid = await ReadGridAsync(definition.Name, sheet, TableCellFields(definition));
             var rows = grid.Rows;
 
             //見出しが定義のとおりか: 定義の列が、A 列から同じ並びであること。

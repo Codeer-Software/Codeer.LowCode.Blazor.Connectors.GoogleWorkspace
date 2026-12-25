@@ -77,7 +77,7 @@ dotnet build-server shutdown
   (`"C:/Program Files/Microsoft Visual Studio/<版>/<エディション>/MSBuild/Current/Bin/MSBuild.exe" <csproj> -restore -m:1 -v:m -p:UseSharedCompilation=false -nodeReuse:false`)
 - dotnet CLI は `MSBUILDDISABLENODEREUSE=1` と `-m:1`。終わったら `dotnet build-server shutdown`
 - ソース (`.cs`・`.csproj`・`.md`・`.json`) は CRLF・UTF-8
-- `.Test` は 314 件・3 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
+- `.Test` は 318 件・3 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
   - `SettingsTest`: 接続文字列の読み取りと誤り・鍵が文言に出ないこと・同じ設定で呼び直しても鍵のファイルを読み直さないこと・鍵のファイルを差し替えると別の接続になること
   - `ConnectionTest`: 偽物の HTTP (`FakeHandler`) で、JWT の形と署名・トークンの持ち回り・401 / 429 (1 分ごとの割り当ての形は、長めの間隔と案内の文言) / 5xx・書き込みを送り直さないこと・位置で書く要求は 429 で待つだけで同じ要求を送り直さないこと・リダイレクト。既定の送信が応答を gzip で求めて展開すること・展開できない gzip の応答を通信の失敗として扱うこと (ループバックのサーバー)
   - `DefinitionTest`: 型の推定・見出しの誤り (見出しのセルがエラーのときは、そのセルを示す。見出しの最後のセルがエラーのときも)・メタ情報のファイル (書き出し・接続の情報を書かないこと・KeepType・読めないファイル)
@@ -134,7 +134,9 @@ dotnet build-server shutdown
   メタ情報のファイルを使わない構成 (`GoogleSheetsConnector` の `metadataFile` が null) では、スプレッドシートから作った定義 (`GoogleSheetsConnection._definitions`) を捨てて、次の読み出しで作り直す
   (その読み出しは例外で終える: 同じ要求の中で、読んだ後に定義を替えない。文言は、読み直しの案内。右に列を足されただけのときは、定義と違うことにならないので、作り直さない)
 - 末尾の省略された空のセルは補う。全部空の行は飛ばす (打ち切らない)。空と `""` は null
-- キーのある表では、まだ使っていない行 (`IsUnusedRow`: キーが空で、ほかの書ける列の値が無いか `FALSE` だけ。`IsReadOnly` の列の値は、エラーも見ない) も飛ばす (下の方まで先にチェックボックスや数式を入れてある台帳を読むため)。
+- キーのある表では、まだ使っていない行 (`IsUnusedRow`: キーが空で、ほかの列の値が、無い・`FALSE`・`IsReadOnly` の列の数式の結果か配列数式の流し込み (エラーも) だけ) も飛ばす (下の方まで先にチェックボックスや数式を入れてある台帳を読むため)。
+  `IsReadOnly` の列でも、手で入れた値 (数式の混ざる列に、数式の代わりに打った値) は、書ける列の値と同じに見る (`IsEntered`)。見分けるために、キーのある表に `IsReadOnly` の列があれば、
+  グリッドのセルの項目に `userEnteredValue/formulaValue` を足す (`TableCellFields`。手で入れたセルは `userEnteredValue: {}`・数式は `formulaValue`・流し込み先は `userEnteredValue` が無い。実測。応答は 3 割ほど大きくなる)。
   手で入れた値があってキーが空の行は例外 (キーの付け忘れ)。キーの無い表は飛ばさない (数式の結果だけのタブもある)。
   型の推定も同じ見分け方で、そういう行は MaxRows に数えず、型は、データの行に値の無い列にだけ使う
 - MaxRows を超えたら例外 (切り捨てない)。キーの空・重なりは例外

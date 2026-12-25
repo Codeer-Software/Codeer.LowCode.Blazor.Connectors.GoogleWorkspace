@@ -1033,3 +1033,27 @@ REQ-01 用のブックに、一時のタブ (4 行 × 6 列。A1:B4 に、見出
 - コネクターの直し: グリッドの要求の `fields` に `gridProperties(rowCount,frozenRowCount)` を足し、応答の行数が求めた範囲より多ければ、その行数で読み直す。
   モックも、範囲つきの読み出しで、`fields` に `gridProperties` があれば同じ形を返す (`MockShapeTest` の「範囲つきのグリッドの応答にタブの全体の行数が入り大きい範囲は切り詰められる」)
 - 一時のタブは消した (`deleteSheet` が 200)
+
+## セルが数式かどうかだけを読む項目と、応答の大きさ (2026-12-25)
+
+リリース前のレビュー (2 つ目の 5: 数式の混ざる列に手で入れた値があり、キーが空の行を、黙って飛ばす) の直し方を決めるための実測。コピーのブックを、読むだけのスコープで読んだ (書いていない)。
+
+応答の大きさと時間 (5,000 行 × 20 列のタブ。範囲 `1:6000`。`fields` は `sheets(properties(sheetId,title,gridProperties(rowCount,frozenRowCount)),data(startRow,startColumn,rowData(<セルの項目>)))`。2 回ずつ):
+
+| セルの項目 | 応答の文字数 | 時間 |
+|---|---|---|
+| `values(effectiveValue)` | 14,087,595 | 1.23 秒・1.24 秒 |
+| `values(effectiveValue,userEnteredValue/formulaValue)` | 18,287,595 | 1.49 秒・1.33 秒 |
+| `values(effectiveValue,userEnteredValue)` | 24,424,930 | 1.62 秒・1.57 秒 |
+
+セルの形 (配列数式のあるタブの 1〜8 行目。`values(effectiveValue,userEnteredValue/formulaValue)`):
+
+| セル | 応答 |
+|---|---|
+| 手で入れたセル (見出しも) | `userEnteredValue` が、中身の無いオブジェクト (`{}`) |
+| 数式のセル (配列数式の起点。見出しの行に起点を置いた列も) | `userEnteredValue.formulaValue` がある |
+| 配列数式の流し込み先 | `effectiveValue` だけ (`userEnteredValue` が無い) |
+
+- コネクターの直し: キーの列のある表に、読み取り専用の列があれば、読み出しのセルの項目を `values(effectiveValue,userEnteredValue/formulaValue)` にする。
+  まだ使っていない行の見分けで、読み取り専用の列の、手で入れた値 (`userEnteredValue` があり、`formulaValue` が無い) は、書ける列の値と同じに見る
+- 数式が 1 つだけあって、ほかの行は手で入れた列 (レビューの形) そのものは、実物では作っていない (セルの 3 つの形を、配列数式のタブで見た。モックの応答は、前から同じ形)

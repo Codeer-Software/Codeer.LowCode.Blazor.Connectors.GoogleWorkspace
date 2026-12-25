@@ -99,6 +99,8 @@ Google の API (トークン・Sheets・Chat) が実際にどう答えるかを�
 ## 6. 配列数式
 
 - 起点のセルだけに `formulaValue` があり、流し込み先は `effectiveValue` だけで `userEnteredValue` が無い (見出しの行に起点を置いた形も同じ)
+- `fields` を `userEnteredValue/formulaValue` に絞っても、3 つを見分けられる: 手で入れたセルは `userEnteredValue: {}` (中身の無いオブジェクト)・数式のセルは `formulaValue`・流し込み先は `userEnteredValue` が無い。
+  コネクターは、読み取り専用の列がある表の読み出しで、この形を使う (まだ使っていない行の見分けで、手で入れた値と数式の結果を分ける)
 - **流し込み先に値や `""` を書くと (追加・更新とも)、起点が `#REF!` になって列の値が全部消える。** `null` なら壊れず、足した行にも流し込まれる。`""` で上書きしても戻らず、`values:clear` で戻る
 - `ARRAYFORMULA` のほか、`QUERY`・`FILTER`・`SORT`・`UNIQUE`・`SEQUENCE`・`MAP`・`IMPORTRANGE`・配列リテラルも同じ形
 
@@ -178,6 +180,7 @@ Google の API (トークン・Sheets・Chat) が実際にどう答えるかを�
 時間は、担当者の PC からの目安です。
 
 - 5,000 行 × 20 列のグリッドは、1 回で全部返る (14.3 MB・約 0.9 秒。`values.get` は 1.7 MB・約 0.5 秒)。上限には当たらない
+- 同じタブで、セルの項目を足したときの応答 (2026-12-25。2 回ずつ): `effectiveValue` だけ 14.1 MB・約 1.2 秒 / `userEnteredValue/formulaValue` を足すと 18.3 MB・1.3〜1.5 秒 / `userEnteredValue` の全体を足すと 24.4 MB・約 1.6 秒
 - 4,999 行 × 6 列の表: グリッドは 4.6 MB。コネクターを通すと、一覧・1 件・集計のどれも 0.7〜0.8 秒、追加 1.1 秒・更新 2.0 秒・削除 2.1 秒・表の定義 (型の推定) 2.0 秒
 - 値のある行が 5,000 行なら読め、5,001 行で `MaxRows` の例外。`MaxRows=6000` なら読める
 - gzip で約 1/49 (14.3 MB → 0.29 MB)、`prettyPrint=false` で約 1/3 になる。gzip にしても、この回線では時間は変わらない (回線を通る量が減るだけ)
