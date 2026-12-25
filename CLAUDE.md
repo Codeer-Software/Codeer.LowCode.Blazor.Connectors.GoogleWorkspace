@@ -77,7 +77,7 @@ dotnet build-server shutdown
   (`"C:/Program Files/Microsoft Visual Studio/<版>/<エディション>/MSBuild/Current/Bin/MSBuild.exe" <csproj> -restore -m:1 -v:m -p:UseSharedCompilation=false -nodeReuse:false`)
 - dotnet CLI は `MSBUILDDISABLENODEREUSE=1` と `-m:1`。終わったら `dotnet build-server shutdown`
 - ソース (`.cs`・`.csproj`・`.md`・`.json`) は CRLF・UTF-8
-- `.Test` は 293 件・3 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
+- `.Test` は 301 件・3 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
   - `SettingsTest`: 接続文字列の読み取りと誤り・鍵が文言に出ないこと・同じ設定で呼び直しても鍵のファイルを読み直さないこと・鍵のファイルを差し替えると別の接続になること
   - `ConnectionTest`: 偽物の HTTP (`FakeHandler`) で、JWT の形と署名・トークンの持ち回り・401 / 429 (1 分ごとの割り当ての形は、長めの間隔と案内の文言) / 5xx・書き込みを送り直さないこと・リダイレクト。既定の送信が応答を gzip で求めて展開すること・展開できない gzip の応答を通信の失敗として扱うこと (ループバックのサーバー)
   - `DefinitionTest`: 型の推定・見出しの誤り (見出しのセルがエラーのときは、そのセルを示す。見出しの最後のセルがエラーのときも)・メタ情報のファイル (書き出し・接続の情報を書かないこと・KeepType・読めないファイル)
@@ -94,7 +94,7 @@ dotnet build-server shutdown
   - 「The client (Blazor WebAssembly) did not start within 10 seconds after login.」で全体が失敗したら、上の食い違い (`_framework` のファイルが 404)。`dotnet build Example/LowCodeApp.Server -m:1 --no-incremental` で作り直してから流す (`WebDriverManager.WaitClientStarted`)
   - 見ているもの: 一覧・検索・並び・詳細・追加 / 更新 / 削除・書き込みの失敗の文言 (コネクターが種類を言い換えた失敗 = 行が動いて断られた削除・目印を付けられなかった保存も)・メンションの通知の通し (`MentionTest`)・Example のメタ情報のファイルがモックと合っていること (`ExampleMetadataTest`)
   - 環境変数 `GoogleWorkspaceTest__ExampleDirectory` があれば、SeleniumTest と DesignerTest は、そのフォルダのホスト (Example の写しを NuGet パッケージの参照に替えてビルドしたもの) を起動する。公開の前の確かめ用 (`Docs/TODO.md` の 2)。ふだんは入れない
-- DesignerTest (6 件・40 秒ほど): VS の MSBuild で `Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.DesignerTest` をビルド (Example のデザイナも一緒にビルドされる) → `dotnet test ... --no-build`。デザイナが画面に出る。
+- DesignerTest (7 件・40 秒ほど): VS の MSBuild で `Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.DesignerTest` をビルド (Example のデザイナも一緒にビルドされる) → `dotnet test ... --no-build`。デザイナが画面に出る。
   1 回の起動に上限 (120 秒) があり、超えたら起動したプロセスだけを止める
 - モックは TestServer で立てる (ポートを開かない)。`ConnectionTest` の gzip のテストだけは、既定の送信 (SocketsHttpHandler) を確かめるために、ループバック (`127.0.0.1` の空いたポート) にサーバーを立てる。接続が切れたときの例外は `AbortAsHttpRequestExceptionHandler` で実物と同じ `HttpRequestException` にしている
 - モックの応答の形は、実測した所は実物に合わせてあり、残りは Google の公開資料の読み (`Docs/GoogleWorkspaceMock.md` の「実物との違い」)。モックで通ることは、実物で確かめたことにはならない
@@ -106,7 +106,7 @@ dotnet build-server shutdown
 
 - `Provider=GoogleSheets;SpreadsheetId=...;Sheets=表名:タブの ID[:キーの列の見出し],...;ServiceAccountKeyFile=...` (または `ServiceAccountEmail` + `PrivateKey`)
   `;AllowWrite=false;HeaderRow=1;MaxRows=5000;TimeoutSeconds=100;ApiUrl=...;TokenUrl=...`
-- 知らないキー・値の誤りは例外 (黙って既定値にしない)。`Sheets` の誤りは「何番目か」だけを言う (値を出さない)。鍵の誤りの文言に鍵を出さない (内側の例外も付けない)
+- 知らないキー・値の誤りは例外 (黙って既定値にしない)。`Sheets` の誤りは「何番目か」だけを言う (値を出さない)。表が 1 つも無い `Sheets` (書いていない・`,,`) も例外 (通すと、メタ情報の更新が、前の定義を空の一覧で置き換える。`GoogleSheetsMetadataFile.UpdateAsync` も、表が 0 件の定義は書かない)。鍵の誤りの文言に鍵を出さない (内側の例外も付けない)
 - URL の差し替えは https だけ (http はループバックだけ)。利用者名・クエリ・フラグメントは不可
 - `FromDataSources` は同じ設定 (メール・鍵の SHA-256・URL など) に同じ接続を返す (トークンを持ち回る)。
   ホストはリクエストごとに呼ぶので、前に検証して通ったデータソース (名前と接続文字列が同じで、鍵のファイルの更新日時と大きさも同じ) には、検証も鍵の読み込みもせずに、前の接続を返す (`_seen`。誤った設定は入らない)。
@@ -144,7 +144,7 @@ dotnet build-server shutdown
 ### 書き込み (`GoogleSheetsConnector`)
 
 - `AllowWrite=true` で、キーのある表だけ。ほかは例外
-- 追加: タブを読んでキーの重なりを確かめ (`Conflict`)、`values:append` (`RAW`・`INSERT_ROWS`・見出しの全部の列。読み取り専用の列と値の無い列は `null` = 書かない。`""` を送ると、見えない空の文字が入り、配列数式の流し込み先では配列数式が `#REF!` になる)。キーが空 (値なし・空の文字) なら文字の列だけ GUID を採番。応答の `updatedRows` が 1 でなければ結果不明。
+- 追加: タブを読んでキーの重なりを確かめ (`Conflict`)、行が MaxRows ちょうどなら断り (`InvalidRequest`。足すと、その後は読み出しが上限の例外になり、読んでから書く更新・削除もできなくなる)、`values:append` (`RAW`・`INSERT_ROWS`・見出しの全部の列。読み取り専用の列と値の無い列は `null` = 書かない。`""` を送ると、見えない空の文字が入り、配列数式の流し込み先では配列数式が `#REF!` になる)。キーが空 (値なし・空の文字) なら文字の列だけ GUID を採番。応答の `updatedRows` が 1 でなければ結果不明。
   行が入る位置は Google が決める: 見出しから続く行のかたまりのすぐ下に挿し込まれ、途中に全部が空の行があるタブでは、その空の行の上に入って下の行がずれる (実測。上書きはしない。読み出しは空の行を飛ばすので、足した行は読める)。
   `FALSE` や数式の結果だけの行もかたまりに入り、新しい行はその下に入る (実測)
 - 更新 (`WriteLock` の中): タブを読んでキーで行を探す (無ければ IsUpdated=false)。ExpectedVersion と Where をメモリで確かめる。値を変換する (目印を付ける前に断る。キーを空・空の文字にする更新も断る)。
@@ -204,7 +204,7 @@ dotnet build-server shutdown
 ## 設計: Google Chat の通知 (`GoogleChatNotifier`)
 
 - 宛先は `ChatDirect` (`users/数字` だけ → `GET v1/spaces:findDirectMessage?name=users/...` で DM を引く。無ければ `Failed`・`DirectMessageNotFound`。共有スペースへ回さない) と `ChatSpace` (`AllowedSpaces` にあるものだけ。メンションは `<users/...>`)
-- 投稿は `POST v1/{space}/messages?requestId=<UUID>&messageId=client-...` に `{text, markupSyntax: MARKUP_SYNTAX_CHAT}`。本文は Topic + 改行 + リンク (`AllowedLinkOrigins` の https だけ)。Topic に制御文字 (改行以外) と `< >` は不可。32,000 バイトを超えたら送らない
+- 投稿は `POST v1/{space}/messages?requestId=<UUID>&messageId=client-...` に `{text, markupSyntax: MARKUP_SYNTAX_CHAT}`。2 つの ID は、呼ぶ側が通知ごとに作る (同じ ID の 2 通目は、送り直しとして扱われ、投稿されない。文書の見本は、通知ごとに Guid を作る形)。本文は Topic + 改行 + リンク (`AllowedLinkOrigins` の https だけ)。Topic に制御文字 (改行以外) と `< >` は不可。32,000 バイトを超えたら送らない
 - `SendAsync` は例外を投げず `Sent` / `Failed` / `Unknown` で返す (作るときの設定の誤りだけ例外)。投稿をやり直すのは 429 だけ (DM を引く要求と、確かめの GET は読み出しなので、5xx・通信の失敗もやり直す)。応答なし・5xx・409 は `GET v1/{space}/messages/client-...` で確かめ、あれば `Sent`、無い / 確かめられなければ `Unknown` (`NotConfirmed`)
   - 400 で断られたときも投稿を読む (実物は、別の `requestId` で同じ `messageId` を送ると 409 でなく 400 を返す)。あれば `Sent`、無ければ `Failed` (`Rejected`)、確かめられなければ `Unknown`。無い投稿の GET は、実物では 404 でなく 403
   - 読む要求も 400 で断られたら (スペースの ID の形が合わない)、投稿は無いので `Failed` (`Rejected`)。無いスペースは、実物では 404 でなく 403 なので `Failed` (`Forbidden`。`SpaceNotFound` は 404 のときだけで、実物では見ていない)

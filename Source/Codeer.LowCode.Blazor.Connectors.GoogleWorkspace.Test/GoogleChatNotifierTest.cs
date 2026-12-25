@@ -246,6 +246,27 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         [Test]
+        public async Task 通知ごとにIDを作れば同じ宛先への2通目も投稿される()
+        {
+            //README と Docs/GoogleChat.md の見本の形 (通知 1 通につき Guid を 1 つ作り、MessageId は client- + その Guid)。
+            //MessageId を固定の文字にすると、2 通目は送り直しとして扱われて、投稿されない (上と下のテスト)
+            var results = new List<GoogleChatNotificationResult>();
+            foreach (var key in new[] { "000031", "000032" })
+            {
+                var id = Guid.NewGuid();
+                results.Add(await _notifier.SendAsync(Notification(new ChatDirect(User1), link: "https://app.example.com/Main/Project/" + key, messageId: $"client-{id:N}", requestId: id)));
+            }
+
+            Assert.That(results.Select(e => e.Status), Is.All.EqualTo(GoogleChatNotificationStatus.Sent));
+            Assert.That(results.Select(e => e.MessageName), Is.Unique);
+            Assert.That(_h.Mock.Messages.Select(e => e.Text), Is.EqualTo(new[]
+            {
+                "点検記録でメンションされました\nhttps://app.example.com/Main/Project/000031",
+                "点検記録でメンションされました\nhttps://app.example.com/Main/Project/000032",
+            }));
+        }
+
+        [Test]
         public async Task 同じmessageIdで別の要求なら投稿を確かめてSent()
         {
             var first = await _notifier.SendAsync(Notification(new ChatDirect(User1)));

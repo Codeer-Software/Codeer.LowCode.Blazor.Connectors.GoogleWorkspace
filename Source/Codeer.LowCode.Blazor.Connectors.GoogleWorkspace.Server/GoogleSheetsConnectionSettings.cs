@@ -199,6 +199,9 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             var owner = Owner(Name);
             if (!SpreadsheetIdPattern.IsMatch(SpreadsheetId ?? string.Empty))
                 throw new GoogleWorkspaceException($"{owner}: {nameof(SpreadsheetId)} is required (the id in the URL of the spreadsheet: letters, digits, - and _).");
+            //表が 1 つも無い設定 (Sheets を書いていない・「,,」) を通すと、メタ情報の更新が、前の定義を空の一覧で置き換える
+            if (Sheets == null || Sheets.Count == 0)
+                throw new GoogleWorkspaceException($"{owner}: {nameof(Sheets)} is required (at least one table: 'TableName:SheetId' or 'TableName:SheetId:KeyColumnHeader', separated by commas).");
             foreach (var (alias, binding) in Sheets)
             {
                 if (!AliasPattern.IsMatch(alias) || binding == null || binding.SheetId < 0 || (binding.KeyColumn != null && SheetsTableDefinition.GetHeaderProblem(binding.KeyColumn) != null))

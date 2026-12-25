@@ -114,9 +114,10 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.DesignerTest
             Assert.That(designer.RunDesignCheck(), Is.Empty, "更新した後は案内も表が無いも出ない");
         }
 
-        //SpreadsheetId なし = 検証 (接続を作るとき) で落ちる / Sheets の書き方の誤り = 読み取りで落ちる
+        //SpreadsheetId なし = 検証 (接続を作るとき) で落ちる / Sheets の書き方の誤り = 読み取りで落ちる / Sheets に表が無い = 検証で落ちる (メタ情報の更新が、表の無い定義を書かない)
         [TestCase("SpreadsheetId=mock-spreadsheet-0001;", "", "SpreadsheetId")]
         [TestCase("Sheets=Projects:101:ProjectId", "Sheets=Projects", "Sheets")]
+        [TestCase("Sheets=Projects:101:ProjectId", "Sheets=", "Sheets")]
         public void 接続文字列が誤りでも開けてデザインチェックに接続文字列の誤りが1件出て更新はエラーの表示になる(string from, string to, string item)
         {
             Assert.That(_project.ConnectionString, Does.Contain(from));

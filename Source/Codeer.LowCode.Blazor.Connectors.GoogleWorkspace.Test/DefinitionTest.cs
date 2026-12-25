@@ -267,6 +267,25 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         [Test]
+        public async Task 表が1つも無い設定ではメタ情報のファイルを置き換えない()
+        {
+            await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project);
+            var original = File.ReadAllBytes(MetadataPath);
+            Assert.That(JsonNode.Parse(original)!["Tables"]!.AsArray(), Is.Not.Empty);
+
+            //Sheets に表が無い接続文字列は、接続を作るときに断る (メタ情報の更新まで進まない)
+            var e = Assert.Throws<GoogleWorkspaceException>(() => _h.CreateConnection(MockHarness.ConnectionString(sheets: ",,")))!;
+            Assert.That(e.Message, Does.Contain("Sheets is required"));
+
+            //作った後の接続の設定から表を全部外しても、更新は、前のファイルを空の一覧で置き換えない
+            var connection = _h.CreateConnection(MockHarness.ConnectionString());
+            connection.Settings.Sheets.Clear();
+            var update = Assert.ThrowsAsync<GoogleWorkspaceException>(() => GoogleSheetsMetadataFile.UpdateAsync(connection, _project))!;
+            Assert.That(update.Message, Does.Contain("was not updated").And.Contain("no table"));
+            Assert.That(File.ReadAllBytes(MetadataPath), Is.EqualTo(original));
+        }
+
+        [Test]
         public async Task 手で直した型はKeepTypeで残る()
         {
             await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project);

@@ -61,7 +61,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Designer
                 if (!used.Contains(dataSource.Name)) continue;
                 var settings = ReadSettings(dataSource, out var error);
                 if (error != null) { result.Add(CreateSettingsError(dataSource.Name, error)); continue; }
-                if (settings == null || settings.Sheets.Count == 0) continue;
+                if (settings == null) continue;
                 if (0 < environment.GetDbInfo(dataSource.Name).Count) continue;
                 result.Add(new AppSettingsDesignCheckInfo
                 {

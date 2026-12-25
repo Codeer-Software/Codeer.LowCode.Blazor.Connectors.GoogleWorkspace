@@ -187,6 +187,18 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(connections[0].Settings.GetIdentityKey(), Does.Not.Contain(TestKeys.KeyFragment));
         }
 
+        [TestCase(null)]
+        [TestCase("")]
+        [TestCase(",,")]
+        [TestCase(" , ")]
+        public void 表が1つも無いSheetsは誤り(string? sheets)
+        {
+            //通すと、メタ情報の更新が、前の定義を空の一覧で置き換える
+            var e = Invalid(Base(("Sheets", sheets)));
+            Assert.That(e.Message, Does.Contain("Sheets is required").And.Contain("at least one table"));
+            Assert.Throws<GoogleWorkspaceException>(() => GoogleSheetsConnection.FromDataSources([new DataSource { Name = "GS", ConnectionString = TestKeys.ConnectionString(Base(("Sheets", sheets))) }]));
+        }
+
         static string KeyFileJson(string privateKeyPem)
             => new JsonObject { ["type"] = "service_account", ["client_email"] = TestKeys.Email, ["private_key"] = privateKeyPem }.ToJsonString();
 

@@ -549,6 +549,49 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         [Test]
+        public async Task 上限ちょうどの表への追加は送らずに断り表は読み書きできるまま()
+        {
+            //MaxRows=3 で、行が 3 つ。足すと、その後は読み出しが上限の例外になり、更新も削除もできなくなる
+            await using var h = await MockHarness.StartAsync(extra: [("MaxRows", "3")]);
+
+            var result = await h.AddAsync("Project", "000034", FillProject);
+
+            var e = FindException(result.Exception)!;
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.InvalidRequest));
+            Assert.That(e.Message, Does.Contain("already has 3 rows").And.Contain("MaxRows").And.Contain("Nothing was written"));
+            Assert.That(h.WriteRequests, Is.Empty);
+            Assert.That((await h.ListAsync("Project", null)).Select(Id), Is.EquivalentTo(new[] { "000031", "000032", "000033" }));
+
+            //同じキーの追加は、上限より先に、キーの重なりで断る
+            Assert.That(FindException((await h.AddAsync("Project", "000031", FillProject)).Exception)!.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.Conflict));
+
+            //断った後も、更新と削除はできて、1 件減れば足せる
+            AssertSucceeded(await h.UpdateAsync("Project", "000032", d => d.Fields["Status"] = new TextFieldData { Value = "完了" }));
+            AssertSucceeded(await h.DeleteAsync("Project", "000031"));
+            AssertSucceeded(await h.AddAsync("Project", "000034", FillProject));
+            Assert.That((await h.ListAsync("Project", null)).Select(Id), Is.EquivalentTo(new[] { "000032", "000033", "000034" }));
+        }
+
+        [Test]
+        public async Task 上限の1件手前の表には追加できて数えるのは値のある行だけ()
+        {
+            //MaxRows=4 で、行が 3 つ。下に、チェックボックスだけの行 (まだ使っていない行) と空の行があっても、数えない
+            await using var h = await MockHarness.StartAsync(extra: [("MaxRows", "4")]);
+            h.EditSheet(MockHarness.ProjectsSheet, s =>
+            {
+                s.SetCell(6, 3, MockHarness.Cell(false));
+                s.SetCell(7, 3, MockHarness.Cell(false));
+            });
+
+            AssertSucceeded(await h.AddAsync("Project", "000034", FillProject));
+            Assert.That(await h.ListAsync("Project", null), Has.Count.EqualTo(4));
+
+            var e = FindException((await h.AddAsync("Project", "000035", FillProject)).Exception)!;
+            Assert.That(e.Message, Does.Contain("already has 4 rows"));
+            Assert.That(await h.ListAsync("Project", null), Has.Count.EqualTo(4));
+        }
+
+        [Test]
         public async Task イコールで始まるキーの行も更新と削除ができる()
         {
             //画面でアポストロフィつきで打ったキー ('=abc・'001) は、実物では、グリッドでも、数式のまま読む要求でも、アポストロフィの無い文字で返る (2026-12-25 に実測)。
@@ -755,7 +798,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         static ConnectorColumnValue ColumnValue(string name, object? value) => new() { ColumnName = name, Value = value };
 
         [Test]
-        public async Task 日付のキーは時刻を落として重なりを確かめる()
+        public void 日付のキーは時刻を落として重なりを確かめる()
         {
             //2 行目の DueDate は 2026-12-20 (46376)
             var (connector, _) = _h.CreateIO(MockHarness.ConnectionString("Projects:101:DueDate"));

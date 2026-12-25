@@ -89,13 +89,18 @@ users/100000000000000000003	利用者 C	なし	案件の連絡
 ## 送る (`SendAsync`)
 
 ```csharp
+//通知 1 通につき 1 回だけ作り、送り直しに備えて保存しておく
+var id = Guid.NewGuid();
 var result = await notifier.SendAsync(new GoogleChatNotification(
     new ChatDirect("users/123456789012345678901"),   //宛先
     "点検記録でメンションされました",                   //本文 (定型文)
     new Uri("https://app.example.com/Main/Project/000031"),   //リンク
-    requestId,                                        //Guid。送り直しても同じ値
-    "client-mention-0001"));                          //client- で始まる ID。送り直しても同じ値
+    id,                                               //RequestId (Guid)。同じ通知を送り直すときは同じ値
+    $"client-{id:N}"));                               //MessageId (client- で始まる ID)。同じ通知を送り直すときは同じ値
 ```
+
+**2 つの ID は、通知ごとに変えます。** 同じ ID は「同じ通知の送り直し」の印で、Google は 2 通目を投稿しません (結果は、前の投稿が見つかるので `Sent` になります)。
+固定の文字 (`"client-mention-0001"` など) を書くと、同じスペースへの 2 通目からが届きません。別の通知には新しい ID を作り、結果が `Unknown` の通知を送り直すときだけ、保存しておいた ID を使います。
 
 宛先は 2 種類です。
 

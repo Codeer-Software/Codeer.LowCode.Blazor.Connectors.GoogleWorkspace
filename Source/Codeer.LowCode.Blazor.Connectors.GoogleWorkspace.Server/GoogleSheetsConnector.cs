@@ -130,6 +130,11 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 var sheet = await _connection.ReadTableAsync(definition);
                 if (FindRow(definition, sheet, keyConverted) >= 0)
                     throw new GoogleWorkspaceException($"Table '{definition.Name}' already has a row with the same key.", GoogleWorkspaceErrorKind.Conflict);
+                //上限ちょうどの表に足すと、その後は読み出しが上限の例外になり、読んでから書く更新・削除もできなくなる (行を減らすか、上限を上げるまで)。
+                //数えるのは、読み出しと同じ、値のある行 (見出し・空の行・まだ使っていない行は数えない)
+                if (_connection.Settings.MaxRows <= sheet.Rows.Count)
+                    throw new GoogleWorkspaceException($"Table '{definition.Name}' already has {_connection.Settings.MaxRows.ToString(CultureInfo.InvariantCulture)} rows (MaxRows of the connection string), " +
+                        "so a row cannot be added (the table could not be read with one more row). Nothing was written. Raise MaxRows, or move old rows to another tab.", GoogleWorkspaceErrorKind.InvalidRequest);
                 await _connection.AppendAsync(definition.Name, sheet.Title, row);
             }
             finally

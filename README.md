@@ -100,9 +100,11 @@ var notifier = new GoogleChatNotifier(new GoogleChatSettings
     ServiceAccountKeyFile = @"C:\secrets\chat-sa.json",
     AllowedLinkOrigins = ["https://app.example.com"],
 });
+//通知 1 通につき 1 回だけ作る ID (送り直すときは、保存しておいた同じ ID を使います。同じ ID の 2 通目は、送り直しとして扱われ、投稿されません)
+var id = Guid.NewGuid();
 var result = await notifier.SendAsync(new GoogleChatNotification(
     new ChatDirect("users/123456789012345678901"), "点検記録でメンションされました",
-    new Uri("https://app.example.com/Main/Project/000031"), Guid.NewGuid(), "client-mention-0001"));
+    new Uri("https://app.example.com/Main/Project/000031"), id, $"client-{id:N}"));
 //result.Status は Sent / Failed / Unknown (例外は投げません)
 ```
 

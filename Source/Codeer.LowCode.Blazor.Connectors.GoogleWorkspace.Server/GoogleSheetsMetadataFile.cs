@@ -100,6 +100,9 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 //読めない前のファイルを、黙って捨てない (直した型の KeepType が消える)。Parse の文言が、直すか消すかを案内する
                 var previous = bytes == null ? new() : Parse(bytes, fileName);
                 var tables = await connection.InferTableDefinitionsAsync(null, name => previous.GetValueOrDefault(name));
+                //表が 1 つも無い定義で、前のファイル (直した型の KeepType も) を置き換えない。設定の検証が先に断るので、ふつうはここに来ない
+                if (tables.Count == 0)
+                    throw new GoogleWorkspaceException($"The Google Sheets metadata file '{fileName}' was not updated: the data source '{connection.Settings.Name}' has no table in Sheets of the connection string.");
                 var titles = (await connection.GetSheetsAsync()).ToDictionary(e => e.SheetId, e => e.Title);
                 var content = Serialize(tables, titles);
                 //書く内容を読み直して、同じ定義になることを確かめてから書く
