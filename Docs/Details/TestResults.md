@@ -1012,3 +1012,24 @@ API で作れる形:
 
 - 流した後、Live 用のブックとコピーのブックに、テストが足した行 (キーが `clb-live-` + 8 桁の 16 進) と目印は、残っていない
 - 同じソースで、`.Test` 293 件・SeleniumTest 20 件・DesignerTest 6 件が成功
+
+## 範囲つきのグリッドの読み出しと、タブの行数 (2026-12-25)
+
+リリース前のレビュー (2 つ目の 6: 行数を引いた直後に行を挿し込まれると、最後の行が欠ける) の直し方を決めるための実測。
+REQ-01 用のブックに、一時のタブ (4 行 × 6 列。A1:B4 に、見出しと `k1`〜`k3`) を作って読み、終わってから消した。
+
+要求は、どれも `GET spreadsheets/{id}?ranges=<範囲>&fields=sheets(properties(sheetId,title,gridProperties(rowCount,frozenRowCount)),data(startRow,startColumn,rowData(values(effectiveValue))))`。
+
+| 順 | したこと | 応答 |
+|---|---|---|
+| 1 | 範囲 `1:4` (タブは 4 行) | 200。`properties.gridProperties` は `{"rowCount":4}`。`rowData` は 4 行 (見出し・`k1`・`k2`・`k3`)。`startRow` は無い |
+| 2 | 2 行目に行を挿し込んでから (`insertDimension`)、同じ範囲 `1:4` | 200。`gridProperties` は `{"rowCount":5}`。`rowData` は 4 行 (見出し・空・`k1`・`k2`)。**`k3` が欠ける** |
+| 3 | 範囲 `1:5` | 200。`rowCount` は 5。`rowData` は 5 行 (`k3` まで) |
+| 4 | タブより大きい範囲 `1:9` | 200 (400 にならない)。`rowCount` は 5。`rowData` は 5 行 |
+| 5 | 見出しの行を固定してから (`frozenRowCount: 1`)、範囲 `1:5` | 200。`gridProperties` は `{"rowCount":5,"frozenRowCount":1}` |
+
+- 範囲つきの読み出しでも、`gridProperties.rowCount` は、タブの全体の行数 (範囲の行数ではない)
+- 2 は、レビューの指摘の形 (行数を引いた後に行が挿し込まれた) を、要求の順で作ったもの。2 つの要求の間に、ほかの人が挿し込む形そのものは、起こしていない
+- コネクターの直し: グリッドの要求の `fields` に `gridProperties(rowCount,frozenRowCount)` を足し、応答の行数が求めた範囲より多ければ、その行数で読み直す。
+  モックも、範囲つきの読み出しで、`fields` に `gridProperties` があれば同じ形を返す (`MockShapeTest` の「範囲つきのグリッドの応答にタブの全体の行数が入り大きい範囲は切り詰められる」)
+- 一時のタブは消した (`deleteSheet` が 200)

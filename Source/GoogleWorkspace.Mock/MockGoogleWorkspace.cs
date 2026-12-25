@@ -549,9 +549,17 @@ namespace GoogleWorkspace.Mock
                 if (firstRow != 1) data["startRow"] = firstRow - 1;
                 if (firstColumn != 1) data["startColumn"] = firstColumn - 1;
                 data["rowData"] = rowData;
+                var properties = new JsonObject { ["sheetId"] = sheet.SheetId, ["title"] = sheet.Title };
+                //実測: 範囲つきの読み出しでも、gridProperties はタブの全体の行数 (範囲の行数ではない)。固定した行が無ければ、項目ごと無い
+                if (fields.Contains("gridProperties", StringComparison.Ordinal))
+                {
+                    var grid = new JsonObject { ["rowCount"] = sheet.RowCount };
+                    if (sheet.FrozenRowCount != 0) grid["frozenRowCount"] = sheet.FrozenRowCount;
+                    properties["gridProperties"] = grid;
+                }
                 sheets.Add(new JsonObject
                 {
-                    ["properties"] = new JsonObject { ["sheetId"] = sheet.SheetId, ["title"] = sheet.Title },
+                    ["properties"] = properties,
                     ["data"] = new JsonArray(data),
                 });
             }

@@ -778,6 +778,40 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         [Test]
+        public void 範囲つきのグリッドの応答にタブの全体の行数が入り大きい範囲は切り詰められる()
+        {
+            //2026-12-25 に実測。行が 5 つのタブ (見出し・空の行・3 件) を、範囲 1:4・1:5・1:9 で読んだ:
+            //properties.gridProperties.rowCount は、どれもタブの全体の行数 (5)。1:4 は最後の行が欠け、1:9 は 5 行に切り詰めて返る (エラーにならない)。
+            //固定した行が無ければ frozenRowCount は項目ごと無く、見出しを固定すると入る
+            _mock.EditSheet(Book, 9, s =>
+            {
+                s.Rows.Insert(1, new());
+                s.Rows.Add(new() { MockCell.FromJson("a3") });
+                s.RowCount = 5;
+            });
+            JsonNode Read(string range)
+                => Send("GET", Root, null, ("ranges", range), ("fields", "sheets(properties(sheetId,title,gridProperties(rowCount,frozenRowCount)),data(startRow,startColumn,rowData(values(effectiveValue))))"))!["sheets"]![0]!;
+            static string[] Keys(JsonNode sheet)
+                => sheet["data"]![0]!["rowData"]!.AsArray().Select(e => e!["values"]?[0]?["effectiveValue"]?["stringValue"]?.GetValue<string>() ?? "(空)").ToArray();
+
+            var cut = Read("'Add'!1:4");
+            Assert.That(Text(cut["properties"]), Is.EqualTo("{\"sheetId\":9,\"title\":\"Add\",\"gridProperties\":{\"rowCount\":5}}"));
+            Assert.That(Keys(cut), Is.EqualTo(new[] { "Key", "(空)", "a1", "a2" }));
+            Assert.That(Keys(Read("'Add'!1:5")), Is.EqualTo(new[] { "Key", "(空)", "a1", "a2", "a3" }));
+
+            var wide = Read("'Add'!1:9");
+            Assert.That(_status, Is.EqualTo(200));
+            Assert.That(Text(wide["properties"]!["gridProperties"]), Is.EqualTo("{\"rowCount\":5}"));
+            Assert.That(Keys(wide), Is.EqualTo(new[] { "Key", "(空)", "a1", "a2", "a3" }));
+
+            _mock.EditSheet(Book, 9, s => s.FrozenRowCount = 1);
+            Assert.That(Text(Read("'Add'!1:5")["properties"]!["gridProperties"]), Is.EqualTo("{\"rowCount\":5,\"frozenRowCount\":1}"));
+
+            //fields に無ければ返さない (前からの形)
+            Assert.That(Text(Grid("'Add'!1:5", "values(effectiveValue)")["properties"]), Is.EqualTo("{\"sheetId\":9,\"title\":\"Add\"}"));
+        }
+
+        [Test]
         public void 先頭ゼロの文字は数式のまま読んでも同じ文字で返る()
         {
             //2026-12-25 に実測。画面で「'001」「'=abc」と打ったセルは、グリッドでも、数式のまま読む要求 (FORMULA) でも、アポストロフィの無い文字 (001・=abc) で返る

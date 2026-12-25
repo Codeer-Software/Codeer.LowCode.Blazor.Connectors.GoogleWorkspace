@@ -47,6 +47,73 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             var get = _h.Mock.Requests.Single(IsTableRead);
             Assert.That(get.Query["ranges"], Is.EqualTo("'Projects'!1:1000"));
             Assert.That(get.Query["fields"], Does.Contain("rowData(values(effectiveValue))"));
+            //行を読む応答に、タブの今の行数も入れさせる (行数を引いた後に行が足されたことに気づくため)
+            Assert.That(get.Query["fields"], Does.Contain("gridProperties(rowCount,frozenRowCount)"));
+        }
+
+        //行数を引いた後・行を読む前に、ほかの人がタブを変えた形 (余りの行の無いタブ: 見出しと 3 件で 4 行)。always なら、行を読む要求のたびに変える
+        void EditBeforeTableRead(Action<global::GoogleWorkspace.Mock.MockSheet> edit, bool always = false)
+        {
+            _h.EditSheet(MockHarness.ProjectsSheet, s => s.RowCount = s.Rows.Count);
+            var done = false;
+            _h.Mock.BeforeHandle = (request, mock) =>
+            {
+                if ((done && !always) || !IsTableRead(request)) return;
+                done = true;
+                mock.EditSheet(MockHarness.SpreadsheetId, MockHarness.ProjectsSheet, edit);
+            };
+        }
+
+        [Test]
+        public async Task 行数を引いた後に行を挿し込まれても最後の行を落とさない()
+        {
+            //2026-12-25 に実測: 4 行のタブの 2 行目に行を挿し込んだ後に 1:4 を読むと、最後の行が応答から欠け、応答のタブの行数は 5。
+            //読み直さないと、前からあって今もある 000033 が、一覧・集計・キーの重なりの確かめから黙って落ちる
+            EditBeforeTableRead(s =>
+            {
+                s.Rows.Insert(1, new());
+                s.RowCount++;
+            });
+
+            var items = await _h.ListAsync("Project", null, Sort("Id.Value"));
+
+            Assert.That(items.Select(Id), Is.EqualTo(new[] { "000031", "000032", "000033" }));
+            Assert.That(_h.Mock.Requests.Where(IsTableRead).Select(e => e.Query["ranges"]), Is.EqualTo(new[] { "'Projects'!1:4", "'Projects'!1:5" }));
+        }
+
+        [Test]
+        public async Task 行数を引いた後に行が消されていたら読み直さずに今の行を読む()
+        {
+            //2026-12-25 に実測: タブより大きい範囲は、タブの大きさに切り詰めて返る (エラーにならない)
+            EditBeforeTableRead(s =>
+            {
+                s.Rows.RemoveAt(3);
+                s.RowCount--;
+            });
+
+            var sheet = await _h.Connection.ReadTableAsync(await _h.Connection.GetTableDefinitionAsync("Projects"));
+
+            Assert.That(sheet.Rows.Select(e => e["ProjectId"]), Is.EqualTo(new object?[] { "000031", "000032" }));
+            //行数は、行を読んだ応答のもの (削除が、最後の 1 件かを見分けるのに使う)
+            Assert.That(sheet.RowCount, Is.EqualTo(3));
+            Assert.That(_h.Mock.Requests.Count(IsTableRead), Is.EqualTo(1));
+        }
+
+        [Test]
+        public async Task 読んでいる間に行が足され続けたら欠けたまま返さずに止める()
+        {
+            EditBeforeTableRead(s =>
+            {
+                s.Rows.Insert(1, new());
+                s.RowCount++;
+            }, always: true);
+            var definition = await _h.Connection.GetTableDefinitionAsync("Projects");
+
+            var e = Assert.ThrowsAsync<Server.GoogleWorkspaceException>(() => _h.Connection.ReadTableAsync(definition))!;
+
+            Assert.That(e.Kind, Is.EqualTo(Server.GoogleWorkspaceErrorKind.Conflict));
+            Assert.That(e.Message, Does.Contain("rows were being added").And.Contain("Try again"));
+            Assert.That(_h.Mock.Requests.Count(IsTableRead), Is.EqualTo(3));
         }
 
         [Test]

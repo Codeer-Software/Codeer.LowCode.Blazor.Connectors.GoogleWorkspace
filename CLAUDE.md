@@ -77,7 +77,7 @@ dotnet build-server shutdown
   (`"C:/Program Files/Microsoft Visual Studio/<版>/<エディション>/MSBuild/Current/Bin/MSBuild.exe" <csproj> -restore -m:1 -v:m -p:UseSharedCompilation=false -nodeReuse:false`)
 - dotnet CLI は `MSBUILDDISABLENODEREUSE=1` と `-m:1`。終わったら `dotnet build-server shutdown`
 - ソース (`.cs`・`.csproj`・`.md`・`.json`) は CRLF・UTF-8
-- `.Test` は 310 件・3 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
+- `.Test` は 314 件・3 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
   - `SettingsTest`: 接続文字列の読み取りと誤り・鍵が文言に出ないこと・同じ設定で呼び直しても鍵のファイルを読み直さないこと・鍵のファイルを差し替えると別の接続になること
   - `ConnectionTest`: 偽物の HTTP (`FakeHandler`) で、JWT の形と署名・トークンの持ち回り・401 / 429 (1 分ごとの割り当ての形は、長めの間隔と案内の文言) / 5xx・書き込みを送り直さないこと・位置で書く要求は 429 で待つだけで同じ要求を送り直さないこと・リダイレクト。既定の送信が応答を gzip で求めて展開すること・展開できない gzip の応答を通信の失敗として扱うこと (ループバックのサーバー)
   - `DefinitionTest`: 型の推定・見出しの誤り (見出しのセルがエラーのときは、そのセルを示す。見出しの最後のセルがエラーのときも)・メタ情報のファイル (書き出し・接続の情報を書かないこと・KeepType・読めないファイル)
@@ -124,8 +124,11 @@ dotnet build-server shutdown
 
 ### 読み出し
 
-- `spreadsheets.get` (タイトル・行数・固定した行の数) → グリッド (`spreadsheets.get?ranges='タイトル'!見出しの行:行数&fields=sheets(properties(sheetId,title),data(startRow,startColumn,rowData(values(effectiveValue))))`)。
+- `spreadsheets.get` (タイトル・行数・固定した行の数) → グリッド (`spreadsheets.get?ranges='タイトル'!見出しの行:行数&fields=sheets(properties(sheetId,title,gridProperties(rowCount,frozenRowCount)),data(startRow,startColumn,rowData(values(effectiveValue))))`)。
   応答の sheetId・startRow (見出しの行 - 1)・startColumn (0) を確かめる (`GridRows`)
+- グリッドの応答のタブの行数 (範囲でなく、タブの全体の今の行数。実測) が、求めた範囲の行数より多ければ、その行数で読み直す (`ReadGridAsync`。型の推定も同じ)。
+  行数を引いてからグリッドを読むまでの間に行を挿し込まれると、最後の行が範囲の外に出て、応答から欠けるため (実測)。3 回読んでも増え続けていたら `Conflict`。
+  行が減っていたときは、Google が範囲をタブの大きさに切り詰めて返す (実測) ので、読み直さない。タイトル・行数・固定した行の数は、グリッドの応答のものを使う
 - 定義の列が、見出しの行の A 列から同じ並びで無ければ例外 (メタ情報の更新を案内。定義の範囲の中の列の追加・削除・名前の変更・入れ替え)。
   定義より右に足された列は通す (読まない・書かない。メタ情報を更新するまで、アプリからは見えない。列は位置で読み、追加と更新は定義の列の数だけを A 列から書くので、どの処理にも影響しない)。
   メタ情報のファイルを使わない構成 (`GoogleSheetsConnector` の `metadataFile` が null) では、スプレッドシートから作った定義 (`GoogleSheetsConnection._definitions`) を捨てて、次の読み出しで作り直す

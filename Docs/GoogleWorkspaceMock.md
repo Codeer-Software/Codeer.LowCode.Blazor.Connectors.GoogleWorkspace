@@ -83,6 +83,7 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
 |---|---|
 | タブの一覧・グリッドの `properties.sheetId` | タブの ID が 0 でも入る。一覧の `index` も 0 で入る |
 | グリッドの `data[].startRow`・`startColumn` | 0 のとき無い。1 以上のとき入る |
+| グリッドの `properties.gridProperties` (`fields` に書いたとき) | `rowCount` は、範囲でなく、タブの全体の行数。`frozenRowCount` は、固定した行が無ければ項目ごと無い。タブより大きい範囲は、タブの大きさに切り詰めて返る |
 | グリッドのセル | `numberValue: 0`・`boolValue: false` は入る。計算の結果が空の数式 (`=""`) は `effectiveValue` が無い。エラーの `N_A` は `message` が無い |
 | グリッドの `fields` | セルの項目は `fields` で求めたものだけ返す。書式 (`effectiveFormat`) を求めると、値が無く書式だけのセル (とその行) も返る。`userEnteredValue/formulaValue` を求めると、数式でないセルは `userEnteredValue: {}` |
 | 配列数式 (2026-12-18) | 起点のセルだけに `userEnteredValue.formulaValue` があり、流し込んだセルは `effectiveValue` だけ (`userEnteredValue` が無い。`fields` が `userEnteredValue` でも `userEnteredValue/formulaValue` でも)。流し込み先のセルに値か `""` が書かれると (`values:append`・`values:batchUpdate`・`values:batchUpdateByDataFilter`)、起点が `errorValue` の `REF` になり、流し込んだ値が消える。`null` (書かない) なら壊れない。`""` を書いたセルは、読んでも見えない |

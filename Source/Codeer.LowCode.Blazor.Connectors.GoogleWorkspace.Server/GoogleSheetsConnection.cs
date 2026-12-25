@@ -469,11 +469,14 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         {
             readonly JsonDocument _document;
             public List<JsonElement> Rows { get; }
+            /// <summary>行を読んだ応答に入っていた、タブのタイトル・行数・固定した行の数 (行と同じ時のもの。先に引いた行数より新しい)。</summary>
+            public SheetProperties Sheet { get; }
 
-            public GridRows(JsonDocument document, List<JsonElement> rows)
+            public GridRows(JsonDocument document, List<JsonElement> rows, SheetProperties sheet)
             {
                 _document = document;
                 Rows = rows;
+                Sheet = sheet;
             }
 
             public void Dispose() => _document.Dispose();
@@ -483,15 +486,38 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// タブの見出しの行から最後の行までを、グリッド (spreadsheets.get の rowData) で読む。cellFields はセル (CellData) の読む項目。
         /// 応答のタブの ID・読んだ範囲の始まり (見出しの行・A 列) を確かめる。省かれた末尾の行は無いものとして扱う。
         /// </summary>
+        /// <remarks>
+        /// 範囲の終わりは、先に引いたタブの行数 (sheet)。行数を引いてから読むまでの間に、ほかの人が行を挿し込むと、最後の行が範囲の外に出て、応答から欠ける (実測)。
+        /// 応答にタブの今の行数を入れさせて (範囲つきの spreadsheets.get も、タブの全体の行数を返す。実測)、求めた範囲より多ければ、その行数で読み直す。
+        /// 行が減っていたときは、Google が範囲をタブの大きさに切り詰めて返す (実測) ので、読み直さない。
+        /// </remarks>
         internal async Task<GridRows> ReadGridAsync(string table, SheetProperties sheet, string cellFields)
         {
             if (sheet.RowCount < Settings.HeaderRow) throw HeaderMissing(table);
-            var fields = "sheets(properties(sheetId,title),data(startRow,startColumn,rowData(" + cellFields + ")))";
+            for (var attempt = 1; ; attempt++)
+            {
+                var grid = await ReadGridOnceAsync(table, sheet, cellFields);
+                if (grid.Sheet.RowCount <= sheet.RowCount) return grid;
+                grid.Dispose();
+                if (MaxGridReads <= attempt)
+                    throw new GoogleWorkspaceException($"{Owner}: rows were being added to the tab of table '{table}' while it was read, so the read was stopped (the last rows could be missing). Try again.",
+                        GoogleWorkspaceErrorKind.Conflict);
+                sheet = grid.Sheet;
+            }
+        }
+
+        //読んでいる間に行が足され続けたときに、読む回数の上限 (これを超えたら Conflict)
+        const int MaxGridReads = 3;
+
+        async Task<GridRows> ReadGridOnceAsync(string table, SheetProperties sheet, string cellFields)
+        {
+            var fields = "sheets(properties(sheetId,title,gridProperties(rowCount,frozenRowCount)),data(startRow,startColumn,rowData(" + cellFields + ")))";
             var url = SpreadsheetUrl + "?ranges=" + Uri.EscapeDataString(RowsRange(sheet.Title, Settings.HeaderRow, sheet.RowCount)) + "&fields=" + Uri.EscapeDataString(fields);
             var json = await _client.SendAsync(HttpMethod.Get, url, null, true) ?? throw Unexpected($"the cells of table '{table}'");
             try
             {
                 JsonElement? data = null;
+                SheetProperties? now = null;
                 if (json.RootElement.TryGetProperty("sheets", out var sheets) && sheets.ValueKind == JsonValueKind.Array)
                 {
                     foreach (var s in sheets.EnumerateArray())
@@ -499,6 +525,14 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                         //既定値 (0) の項目は応答の JSON に入らないことがある
                         var id = s.TryGetProperty("properties", out var p) && p.TryGetProperty("sheetId", out var i) && i.ValueKind == JsonValueKind.Number && i.TryGetInt32(out var n) ? n : 0;
                         if (id != sheet.SheetId) continue;
+                        //タブの今の行数 (範囲でなく、タブの全体。実測)。固定した行が無ければ、項目ごと無い (実測)
+                        if (p.ValueKind == JsonValueKind.Object && p.TryGetProperty("gridProperties", out var g) && g.ValueKind == JsonValueKind.Object &&
+                            g.TryGetProperty("rowCount", out var rc) && rc.ValueKind == JsonValueKind.Number && rc.TryGetInt32(out var rowCount))
+                        {
+                            var title = p.TryGetProperty("title", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() ?? sheet.Title : sheet.Title;
+                            var frozen = g.TryGetProperty("frozenRowCount", out var f) && f.ValueKind == JsonValueKind.Number && f.TryGetInt32(out var fr) ? fr : 0;
+                            now = new SheetProperties(sheet.SheetId, title, rowCount, frozen);
+                        }
                         if (s.TryGetProperty("data", out var d) && d.ValueKind == JsonValueKind.Array)
                         {
                             foreach (var item in d.EnumerateArray())
@@ -512,6 +546,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                     }
                 }
                 if (data == null) throw Unexpected($"the cells of table '{table}'");
+                if (now == null) throw Unexpected($"the cells of table '{table}' (the response has no row count of the tab)");
                 var range = data.Value;
                 if (range.ValueKind == JsonValueKind.Object)
                 {
@@ -522,7 +557,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 }
                 var rows = range.ValueKind == JsonValueKind.Object && range.TryGetProperty("rowData", out var r) && r.ValueKind == JsonValueKind.Array
                     ? r.EnumerateArray().ToList() : new List<JsonElement>();
-                return new GridRows(json, rows);
+                return new GridRows(json, rows, now);
             }
             catch
             {
@@ -553,7 +588,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             var header = headerCells.Take(columns.Count).Select(cell => cell.ValueKind == JsonValueKind.Object && cell.TryGetProperty("effectiveValue", out var e) && e.ValueKind == JsonValueKind.Object ? HeaderText(e) : string.Empty);
             if (!header.SequenceEqual(columns.Select(e => e.Name), StringComparer.Ordinal)) throw HeaderChanged(definition);
 
-            var result = new SheetData { Title = sheet.Title, RowCount = sheet.RowCount, FrozenRowCount = sheet.FrozenRowCount };
+            //タイトル・行数・固定した行の数は、行を読んだ応答のもの (行と同じ時のもの)
+            var result = new SheetData { Title = grid.Sheet.Title, RowCount = grid.Sheet.RowCount, FrozenRowCount = grid.Sheet.FrozenRowCount };
             var keyIndex = new Dictionary<string, int>(StringComparer.Ordinal);
             for (var r = 1; r < rows.Count; r++)
             {
