@@ -186,7 +186,15 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
 
         internal string Scope => AllowWrite ? ReadWriteScope : ReadOnlyScope;
 
+        /// <summary>設定の全部を検証する (鍵も読んで確かめる。読んだ鍵は破棄する)。</summary>
         internal void Validate()
+        {
+            ValidateWithoutKey();
+            CreateServiceAccount().Dispose();
+        }
+
+        /// <summary>鍵のほかを検証する (鍵のファイルを読まない)。鍵は、<see cref="CreateServiceAccount"/> が作るときに確かめる。</summary>
+        internal void ValidateWithoutKey()
         {
             var owner = Owner(Name);
             if (!SpreadsheetIdPattern.IsMatch(SpreadsheetId ?? string.Empty))
@@ -204,12 +212,18 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 throw new GoogleWorkspaceException($"{owner}: {nameof(HeaderRow)} or {nameof(MaxRows)} is too large.");
             GoogleEndpoints.Validate(owner, nameof(ApiUrl), ApiUrl ?? string.Empty, true);
             GoogleEndpoints.Validate(owner, nameof(TokenUrl), TokenUrl ?? string.Empty, false);
-            CreateServiceAccount();
         }
 
         //同じ接続先・同じ資格情報・同じ表なら同じ接続 (トークン・定義のキャッシュ) を使う。鍵は変えたら別の接続になるように、鍵の SHA-256 を含める
         internal string GetIdentityKey()
-            => string.Join("\n", Name, SpreadsheetId, CreateServiceAccount().IdentityKey,
+        {
+            using var account = CreateServiceAccount();
+            return GetIdentityKey(account);
+        }
+
+        /// <param name="account">この設定から作ったサービス アカウント (<see cref="CreateServiceAccount"/>)。</param>
+        internal string GetIdentityKey(GoogleServiceAccount account)
+            => string.Join("\n", Name, SpreadsheetId, account.IdentityKey,
                 string.Join(",", Sheets.OrderBy(e => e.Key, StringComparer.Ordinal).Select(e => e.Key + ":" + e.Value.SheetId.ToString(CultureInfo.InvariantCulture) + ":" + e.Value.KeyColumn)),
                 AllowWrite, HeaderRow, MaxRows, TimeoutSeconds, GoogleEndpoints.Validate(Name, nameof(ApiUrl), ApiUrl, true), TokenUrl);
     }

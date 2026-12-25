@@ -186,5 +186,83 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(connections[2], Is.Not.SameAs(connections[0]));
             Assert.That(connections[0].Settings.GetIdentityKey(), Does.Not.Contain(TestKeys.KeyFragment));
         }
+
+        static string KeyFileJson(string privateKeyPem)
+            => new JsonObject { ["type"] = "service_account", ["client_email"] = TestKeys.Email, ["private_key"] = privateKeyPem }.ToJsonString();
+
+        //鍵のファイルを使うデータソース (名前は、ほかのテストの持ち回りと重ならないように、テストごとに変える)
+        static DataSource KeyFileDataSource(string name, string path, params (string Key, string? Value)[] overrides)
+            => new() { Name = name, ConnectionString = TestKeys.ConnectionString(Base([("ServiceAccountEmail", null), ("PrivateKey", null), ("ServiceAccountKeyFile", path), .. overrides])) };
+
+        [Test]
+        public void 同じ設定で2回呼んでも鍵のファイルを読み直さない()
+        {
+            //ホストはリクエストごとに FromDataSources を呼ぶ。そのたびに鍵のファイルを読んで RSA に取り込まないこと
+            var path = Path.Combine(Path.GetTempPath(), "clb-gs-key-" + Guid.NewGuid().ToString("N") + ".json");
+            var name = "GS-" + Guid.NewGuid().ToString("N");
+            try
+            {
+                File.WriteAllText(path, KeyFileJson(TestKeys.PrivateKeyPem));
+                var first = GoogleSheetsConnection.FromDataSources([KeyFileDataSource(name, path)]).Single();
+
+                //ほかから開けないようにファイルを開いておく (読もうとすれば、読めないという例外になる。更新日時と大きさは見られる)
+                using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None))
+                {
+                    Assert.That(GoogleSheetsConnection.FromDataSources([KeyFileDataSource(name, path)]).Single(), Is.SameAs(first));
+
+                    //接続文字列が違えば、検証からやり直す (前の接続に相乗りしない)。鍵も読み直すので、ここでは読めない
+                    var e = Assert.Throws<GoogleWorkspaceException>(() => GoogleSheetsConnection.FromDataSources([KeyFileDataSource(name, path, ("MaxRows", "10"))]))!;
+                    Assert.That(e.Message, Does.Contain("could not be read"));
+                    Assert.That(Assert.Throws<GoogleWorkspaceException>(() => GoogleSheetsConnection.FromDataSources([KeyFileDataSource(name, path, ("HeaderRow", "0"))]))!.Message, Does.Contain("HeaderRow must be a positive integer"));
+                }
+                Assert.That(GoogleSheetsConnection.FromDataSources([KeyFileDataSource(name, path, ("MaxRows", "10"))]).Single(), Is.Not.SameAs(first));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        [Test]
+        public void 鍵のファイルを差し替えると別の接続になる()
+        {
+            var path = Path.Combine(Path.GetTempPath(), "clb-gs-key-" + Guid.NewGuid().ToString("N") + ".json");
+            var name = "GS-" + Guid.NewGuid().ToString("N");
+            var time = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+            GoogleSheetsConnection Connect() => GoogleSheetsConnection.FromDataSources([KeyFileDataSource(name, path)]).Single();
+            try
+            {
+                File.WriteAllText(path, KeyFileJson(TestKeys.PrivateKeyPem));
+                File.SetLastWriteTimeUtc(path, time);
+                var first = Connect();
+
+                //中身が同じで日時だけが変わったファイルは、読み直して、同じ鍵なので同じ接続 (トークンを持ち回る)
+                File.SetLastWriteTimeUtc(path, time.AddMinutes(1));
+                Assert.That(Connect(), Is.SameAs(first));
+
+                //別の鍵に差し替える
+                using (var other = System.Security.Cryptography.RSA.Create(2048)) File.WriteAllText(path, KeyFileJson(other.ExportPkcs8PrivateKeyPem()));
+                File.SetLastWriteTimeUtc(path, time.AddMinutes(2));
+                var second = Connect();
+                Assert.That(second, Is.Not.SameAs(first));
+                Assert.That(Connect(), Is.SameAs(second));
+
+                //読めない中身に差し替えたら、前の接続を返さずに例外
+                File.WriteAllText(path, "{}");
+                File.SetLastWriteTimeUtc(path, time.AddMinutes(3));
+                Assert.That(Assert.Throws<GoogleWorkspaceException>(() => Connect())!.Message, Does.Contain("not a JSON key"));
+
+                //元の鍵に戻すと、元の接続
+                File.WriteAllText(path, KeyFileJson(TestKeys.PrivateKeyPem));
+                File.SetLastWriteTimeUtc(path, time.AddMinutes(4));
+                Assert.That(Connect(), Is.SameAs(first));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+            //ファイルを消したら、前の接続を返さずに例外
+            Assert.That(Assert.Throws<GoogleWorkspaceException>(() => Connect())!.Message, Does.Contain("could not be read"));
+        }
     }
 }

@@ -29,6 +29,10 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
     public sealed class GoogleSheetsConnection
     {
         static readonly ConcurrentDictionary<string, Lazy<GoogleSheetsConnection>> _shared = new();
+        //データソースの名前と接続文字列 → 前に検証して返した接続と、そのときの鍵のファイルの日時と大きさ (FromDataSources)
+        static readonly ConcurrentDictionary<(string Name, string ConnectionString), SeenDataSource> _seen = new();
+        //_seen の上限。デザイナで接続文字列を何度も書き直すと、書き直すたびに増えるので、超えたら全部捨てる (捨てても、次に検証からやり直すだけ)
+        const int MaxSeen = 256;
         //API の URL とスプレッドシートの ID → 書き込みの錠 (WriteLock)
         static readonly ConcurrentDictionary<string, SemaphoreSlim> _writeLocks = new(StringComparer.Ordinal);
 
@@ -68,12 +72,22 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
 
         /// <param name="handler">HTTP の送信を差し替えるとき (テスト)。null なら既定。</param>
         internal GoogleSheetsConnection(GoogleSheetsConnectionSettings settings, HttpMessageHandler? handler)
+            : this(settings, handler, null)
         {
-            settings.Validate();
+        }
+
+        /// <param name="account">検証を済ませた設定から作ったサービス アカウント (<see cref="FromDataSources"/>。鍵を読み直さない)。null なら、ここで検証して作る。接続が持ち続ける。</param>
+        GoogleSheetsConnection(GoogleSheetsConnectionSettings settings, HttpMessageHandler? handler, GoogleServiceAccount? account)
+        {
+            if (account == null)
+            {
+                settings.ValidateWithoutKey();
+                account = settings.CreateServiceAccount();
+            }
             Settings = settings;
             var apiUrl = GoogleEndpoints.Validate(settings.Name, nameof(settings.ApiUrl), settings.ApiUrl, true);
             WriteLock = _writeLocks.GetOrAdd(apiUrl + "\n" + settings.SpreadsheetId, _ => new SemaphoreSlim(1, 1));
-            _client = new GoogleClient(settings.CreateServiceAccount(), settings.Scope,
+            _client = new GoogleClient(account, settings.Scope,
                 apiUrl,
                 GoogleEndpoints.Validate(settings.Name, nameof(settings.TokenUrl), settings.TokenUrl, false),
                 settings.TimeoutSeconds, "Google Sheets", handler);
@@ -82,19 +96,70 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// <summary>
         /// データソースの中から Google スプレッドシート用 (ConnectionString が Provider=GoogleSheets) のものを接続にする。同じ設定には同じ接続を返す。
         /// 書き方の誤りは GoogleWorkspaceException。
+        /// リクエストごとに呼んでよい: 名前と接続文字列が前に呼ばれたときと同じで、鍵のファイル (ServiceAccountKeyFile) の更新日時と大きさも同じなら、
+        /// 検証も鍵の読み込みもせずに、前の接続を返す。鍵のファイルを差し替えると、読み直して、鍵が違えば別の接続を返す。
         /// </summary>
         public static List<GoogleSheetsConnection> FromDataSources(IEnumerable<DataSource> dataSources)
         {
             var list = new List<GoogleSheetsConnection>();
             foreach (var dataSource in dataSources)
             {
+                //前に検証して通った、同じ名前・同じ接続文字列のデータソース (誤った設定は入らないので、正しい設定で作った接続に相乗りしない)
+                var seenKey = (dataSource.Name ?? string.Empty, dataSource.ConnectionString ?? string.Empty);
+                if (_seen.TryGetValue(seenKey, out var seen) && seen.KeyFile == KeyFileStamp.Of(seen.KeyFile.Path))
+                {
+                    list.Add(seen.Connection);
+                    continue;
+                }
+
                 var settings = GoogleSheetsConnectionSettings.FromDataSource(dataSource);
                 if (settings == null) continue;
-                //誤った設定を、正しい設定で作った既存の接続に相乗りさせない
-                settings.Validate();
-                list.Add(_shared.GetOrAdd(settings.GetIdentityKey(), _ => new Lazy<GoogleSheetsConnection>(() => new GoogleSheetsConnection(settings))).Value);
+                settings.ValidateWithoutKey();
+                //鍵を読む前の日時と大きさを覚える (読んだ後に差し替えられたら、次に呼ばれたときに違いに気づく)
+                var keyFile = KeyFileStamp.Of(settings.ServiceAccountKeyFile);
+                var account = settings.CreateServiceAccount();
+                var isAccountUsed = false;
+                GoogleSheetsConnection connection;
+                try
+                {
+                    connection = _shared.GetOrAdd(settings.GetIdentityKey(account), _ => new Lazy<GoogleSheetsConnection>(() =>
+                    {
+                        isAccountUsed = true;
+                        return new GoogleSheetsConnection(settings, null, account);
+                    })).Value;
+                }
+                finally
+                {
+                    //同じ設定の接続が前からあれば、見分けるために読んだ鍵は使わない
+                    if (!isAccountUsed) account.Dispose();
+                }
+                if (MaxSeen <= _seen.Count) _seen.Clear();
+                _seen[seenKey] = new SeenDataSource(keyFile, connection);
+                list.Add(connection);
             }
             return list;
+        }
+
+        sealed record SeenDataSource(KeyFileStamp KeyFile, GoogleSheetsConnection Connection);
+
+        /// <summary>鍵のファイルの更新日時と大きさ (中身を読まずに、差し替えを知る。メタ情報のファイルが App.zip の差し替えを知るのと同じ考え方)。ファイルを使わない設定では Path が空。</summary>
+        readonly record struct KeyFileStamp(string Path, bool Exists, DateTime LastWriteTimeUtc, long Length)
+        {
+            internal static KeyFileStamp Of(string? path)
+            {
+                path = path?.Trim() ?? string.Empty;
+                if (path.Length == 0) return new(string.Empty, false, default, 0);
+                try
+                {
+                    var file = new FileInfo(path);
+                    return file.Exists ? new(path, true, file.LastWriteTimeUtc, file.Length) : new(path, false, default, 0);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException)
+                {
+                    //見られないファイルは、無いものとして扱う (読むときに、読めないという文言の例外になる)
+                    return new(path, false, default, 0);
+                }
+            }
         }
 
         string SpreadsheetUrl => "v4/spreadsheets/" + Settings.SpreadsheetId;

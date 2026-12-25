@@ -84,6 +84,8 @@ Provider=GoogleSheets;SpreadsheetId=<スプレッドシートの ID>;Sheets=Proj
 | Web アプリ (サーバー) | `Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server` | `ModuleDataIO` に渡す `DbAccessor` の `Connectors` に、Google スプレッドシートのデータソースごとの `GoogleSheetsConnector` を並べる |
 | デザイナ | `Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Designer` | `IDbAccessorFactory` の実装で `Connectors` に `CreateConnectors` の結果を渡し、`OnStartup` で `Initialize` と `Setup` を呼ぶ |
 
+- `GoogleSheetsConnection.FromDataSources` は、リクエストごとに呼んでかまいません。接続文字列が前に呼んだときと同じなら、前の接続を返します (鍵のファイルを読み直さず、トークンも持ち回ります)。
+  鍵のファイルを差し替えたときは、ファイルの更新日時か大きさが変わっていれば、次に呼んだときに読み直します (アプリを起動し直さなくてかまいません)
 - モジュールを読み書きするほかの機能 (AI チャットのデータアクセスなど) にも、同じ `DbAccessor` を渡してください
 - ほかのコネクターと一緒に使うときは、`Connectors` の配列に並べます
 

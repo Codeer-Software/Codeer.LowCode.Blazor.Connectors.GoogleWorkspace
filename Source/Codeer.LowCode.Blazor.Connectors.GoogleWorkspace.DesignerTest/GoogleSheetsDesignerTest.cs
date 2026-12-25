@@ -146,6 +146,42 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.DesignerTest
             Assert.That(_mock.Mock.Requests, Is.Empty, "誤った接続文字列では送らない");
         }
 
+        static List<string> SettingsErrors(List<string> check)
+            => check.Where(e => e.StartsWith("AppSettingsDesignCheckInfo : " + SettingsErrorPrefix(DataSource), StringComparison.Ordinal)
+                || e.StartsWith("AppSettingsDesignCheckInfo : " + SettingsErrorPrefixEnglish(DataSource), StringComparison.Ordinal)).ToList();
+
+        [Test]
+        public void 接続文字列を直すとデザインチェックの誤りの案内が消え誤りに戻すとまた出る()
+        {
+            //同じデザイナの中で、誤り → 直す → 誤りに戻す。コネクターは、前に検証して通った接続文字列の接続を持ち回る (FromDataSources) が、
+            //誤りの案内は、そのときの接続文字列で決まる (通った設定の接続に、誤った設定を相乗りさせない)
+            var wrong = _project.ConnectionString.Replace("SpreadsheetId=mock-spreadsheet-0001;", "");
+            Assert.That(wrong, Is.Not.EqualTo(_project.ConnectionString));
+            _project.WriteConnectionString(wrong);
+            var designer = Launch();
+            Assert.That(SettingsErrors(designer.RunDesignCheck()), Has.Count.EqualTo(1));
+
+            _project.WriteConnectionString(_project.ConnectionString);
+            Assert.That(designer.SetConnectionString(DataSource, _project.ConnectionString), Is.EqualTo(_project.ConnectionString));
+            //2 回目は、持ち回った接続を使う
+            for (var i = 0; i < 2; i++)
+            {
+                var check = designer.RunDesignCheck();
+                foreach (var e in check) TestContext.WriteLine($"直した後のデザインチェック ({i + 1} 回目): " + e);
+                Assert.That(SettingsErrors(check), Is.Empty);
+                //正しい設定として扱われて、メタ情報の更新の案内に替わる
+                Assert.That(check, Has.One.EqualTo("AppSettingsDesignCheckInfo : " + MissingMetadataMessage(DataSource))
+                    .Or.EqualTo("AppSettingsDesignCheckInfo : " + MissingMetadataMessageEnglish(DataSource)));
+            }
+
+            _project.WriteConnectionString(wrong);
+            Assert.That(designer.SetConnectionString(DataSource, wrong), Is.EqualTo(wrong));
+            Assert.That(SettingsErrors(designer.RunDesignCheck()), Has.Count.EqualTo(1));
+            Assert.That(designer.HasExited, Is.False);
+            Assert.That(designer.GetOtherVisibleWindows(), Is.Empty);
+            Assert.That(_mock.Mock.Requests, Is.Empty, "デザインチェックではスプレッドシートに取りに行かない");
+        }
+
         static readonly string[] UpdateMenu = { "Google スプレッドシートのメタ情報を更新", "Update Google Sheets Metadata" };
 
         static string SettingsErrorPrefix(string dataSource)

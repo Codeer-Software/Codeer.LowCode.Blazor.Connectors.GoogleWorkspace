@@ -10,8 +10,9 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
     /// サービス アカウント (Google Cloud のプロジェクトの、アプリとしてつなぐための主体) の資格情報。メールアドレスと RSA の秘密鍵。
     /// 鍵は接続文字列・設定に直接書いた PEM か、Google Cloud のコンソールで作る JSON の鍵のファイルから読む。
     /// トークンの要求に付ける JWT (RS256) を作る。秘密鍵そのものは外に出さない (文言にも入れない)。
+    /// 取り込んだ鍵 (RSA) を持つので、検証や見分けのためだけに作ったものは、使い終わったら破棄する (送信の <see cref="GoogleClient"/> に渡したものは、接続が生きている間使う)。
     /// </summary>
-    sealed class GoogleServiceAccount
+    sealed class GoogleServiceAccount : IDisposable
     {
         static readonly Regex EmailPattern = new(@"^[^\s@]{1,128}@[^\s@]{1,253}\z", RegexOptions.CultureInvariant);
 
@@ -96,6 +97,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 throw new GoogleWorkspaceException($"{owner}: the file of ServiceAccountKeyFile is not a JSON key of a service account.");
             }
         }
+
+        public void Dispose() => _key.Dispose();
 
         /// <summary>同じ主体・同じ鍵かを見分ける値 (鍵そのものではなく、鍵の SHA-256)。</summary>
         internal string IdentityKey => Email + "\n" + _keyFingerprint;

@@ -360,6 +360,26 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.DesignerTest.Drivers
             return false;
         }
 
+        /// <summary>
+        /// 動いているデザイナの中の、データソースの接続文字列を書き換える (起動し直さずに、設定を直した後の状態にする。設定のファイルは、呼ぶ側が先に書く)。
+        /// 戻り値は、書き換えた後にデザイナが返す接続文字列。
+        /// </summary>
+        public string SetConnectionString(string dataSourceName, string connectionString)
+        {
+            var dataSources = Environment.GetDesignerSettings().DataSources;
+            for (var i = 0; i < (int)dataSources.Length; i++)
+            {
+                if ((string)dataSources[i].Name == dataSourceName) dataSources[i].ConnectionString = connectionString;
+            }
+            //設定を持ち回っているか、呼ぶたびにファイルから読むかに依らず、いまデザイナが返す値を見る
+            dataSources = Environment.GetDesignerSettings().DataSources;
+            for (var i = 0; i < (int)dataSources.Length; i++)
+            {
+                if ((string)dataSources[i].Name == dataSourceName) return (string)dataSources[i].ConnectionString;
+            }
+            throw new InvalidOperationException($"No data source '{dataSourceName}'.");
+        }
+
         /// <summary>デザインチェック (メニューの Design Check と同じチェック) の指摘。"種類 位置: 内容"。</summary>
         public List<string> RunDesignCheck()
         {
