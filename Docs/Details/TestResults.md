@@ -1057,3 +1057,36 @@ REQ-01 用のブックに、一時のタブ (4 行 × 6 列。A1:B4 に、見出
 - コネクターの直し: キーの列のある表に、読み取り専用の列があれば、読み出しのセルの項目を `values(effectiveValue,userEnteredValue/formulaValue)` にする。
   まだ使っていない行の見分けで、読み取り専用の列の、手で入れた値 (`userEnteredValue` があり、`formulaValue` が無い) は、書ける列の値と同じに見る
 - 数式が 1 つだけあって、ほかの行は手で入れた列 (レビューの形) そのものは、実物では作っていない (セルの 3 つの形を、配列数式のタブで見た。モックの応答は、前から同じ形)
+
+## レビューの直し (2 つ目の 5・6) を、コネクターを通して実物で読んだ (2026-12-25)
+
+REQ-01 用のブックに、一時のタブを 3 つ作って、コネクター (`60b02a9` のソース) で読んだ。終わって、タブは消した (`deleteSheet` が 200。3 つとも残っていない)。
+コネクターの送信は、実物へそのまま通す包み (テストだけの `DelegatingHandler`) を挟んで、読み出しの要求を控えた。
+
+数式と手で入れた値の混ざる列 (値は `USER_ENTERED` で書いた):
+
+| タブ | 2 行目 | 3 行目 | 4 行目 |
+|---|---|---|---|
+| `MixOk` (見出し Key・Name・Amount・Calc) | `k1`・`a`・100・`=C2*2` | `k2`・`b`・200・999 (手で入れた値) | キーが空で、Calc が `=C4*2` (数式の結果だけ) |
+| `MixBad` (同じ見出し。数式は 2 行目の 1 つだけ) | `k1`・`a`・100・`=C2*2` | `k2`・`b`・200・999 (手で入れた値) | キーが空で、Calc が 555 (手で入れた値) |
+
+| したこと | 結果 |
+|---|---|
+| `MixOk` の型の推定 | Key・Name は文字、Amount は数値、Calc は数値で読み取り専用 |
+| `MixOk` の読み出し | 2 件 (2 行目の Calc は 200、3 行目の Calc は 999)。4 行目は、まだ使っていない行として飛ばした |
+| その読み出しのグリッドの要求 | `ranges='MixOk'!1:6`。セルの項目は `values(effectiveValue,userEnteredValue/formulaValue)` |
+| `MixBad` の型の推定 | `MixOk` と同じ (Calc は数値で読み取り専用) |
+| `MixBad` の読み出し | `InvalidRequest`「the key column 'Key' of row 4 of table 'MixBad' is empty. Every row must have a key.」 |
+
+行数を引いた直後の行の挿し込み (`InsProbe`。行数がちょうど 4 で、見出しと `k1`〜`k3` の 3 件):
+
+包みが、コネクターのタブの情報を引く要求 (`spreadsheets.get`。範囲なし) の応答を受けた後、コネクターへ返す前に、2 行目に行を 1 つ挿し込んだ (`insertDimension`。200)。
+
+| コネクターの要求 (順に) | 応答 |
+|---|---|
+| `?fields=sheets.properties(sheetId,title,sheetType,gridProperties(rowCount,frozenRowCount))` | 200 (行数は 4。この後に、行を挿し込んだ) |
+| `?ranges='InsProbe'!1:4&fields=sheets(properties(…gridProperties(rowCount,frozenRowCount)),data(…))` | 200 (応答の行数が 5 なので、コネクターは読み直した) |
+| `?ranges='InsProbe'!1:5&fields=…` | 200 |
+
+- 読み出しの結果は 3 件 (`k1`・`k2`・`k3`。行番号は 3・4・5)。タブの行数は 5。最後の行は欠けなかった
+- 挿し込んだのは、同じサービス アカウントの要求 (ほかの人の画面の操作ではない)
