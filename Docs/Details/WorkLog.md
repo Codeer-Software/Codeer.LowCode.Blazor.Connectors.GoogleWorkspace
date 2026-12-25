@@ -505,3 +505,10 @@ M365 のリポジトリ (0.1.0 を公開した後の形) と、文書・パッ�
   DesignerTest は、このリポジトリを置いたフォルダー (ルートのパスが 73 文字) では、VS の MSBuild のビルドが止まった: `.Designer` の中間ファイル
   (`obj\Debug\net8.0-windows\….Designer.GeneratedMSBuildEditorConfig.editorconfig`) のパスが 263 文字で、260 文字の上限を超える (Windows の長いパスの設定 `LongPathsEnabled` は 0。dotnet CLI のビルドは通る)。
   設定は変えずに、作業ツリーの写しを `subst` の仮のドライブにつないで (パスを短くして) ビルドして流し、終わってから外した
+
+見直しのコミット (`430623b`) の確かめ (2026-12-25): 差し戻す所は無かった。文書を 2 か所直した。
+
+- 返事の件数の訂正は、正しい: 送り直す形に戻して流すと、落ちたのは `WriteTest` の 6 件と `ConnectionTest` の 1 件
+- 長いパスの注記: 担当者の PC は、同じ 73 文字のルートで `LongPathsEnabled` が 1 で、VS の MSBuild のビルドが通り、DesignerTest 7 件が成功した。`CLAUDE.md` の「有効にして通るかは、確かめていない」を、その結果に直した
+- 上の「直していないこと」(Example の、上限で断った追加の本番の文言) を、[TODO.md](../TODO.md) の「ほかに決めていないこと」に足した
+- `.Test` 324 件・DesignerTest 7 件が成功 (SeleniumTest と `Live/` は流していない)

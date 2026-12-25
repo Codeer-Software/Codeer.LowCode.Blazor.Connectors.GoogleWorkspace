@@ -77,8 +77,8 @@ dotnet build-server shutdown
   (`"C:/Program Files/Microsoft Visual Studio/<版>/<エディション>/MSBuild/Current/Bin/MSBuild.exe" <csproj> -restore -m:1 -v:m -p:UseSharedCompilation=false -nodeReuse:false`)
   - リポジトリを置いたフォルダーのパスが長いと、VS の MSBuild のビルドが「パスの一部が見つかりませんでした」(`Microsoft.Managed.Core.targets`) で止まる。
     中間ファイル (`obj/Debug/net8.0-windows/<プロジェクト名>.GeneratedMSBuildEditorConfig.editorconfig`) のパスが、Windows の上限 (260 文字) を超えるため
-    (ルートのパスが 73 文字の所で、`.Designer` のこのファイルが 263 文字になり、止まった。DesignerTest のものは、さらに 8 文字長い)。dotnet CLI のビルドは通るので、`.Test` と SeleniumTest には影響しない
-  - 止まったら、リポジトリを短いパスに置くか、Windows の長いパスの設定 (`LongPathsEnabled`) を有効にする (有効にして通るかは、確かめていない)。
+    (ルートのパスが 73 文字で、Windows の長いパスの設定 `LongPathsEnabled` が 0 の所で、`.Designer` のこのファイルが 263 文字になり、止まった。DesignerTest のものは、さらに 8 文字長い)。dotnet CLI のビルドは通るので、`.Test` と SeleniumTest には影響しない
+  - 止まったら、リポジトリを短いパスに置くか、Windows の長いパスの設定 (`LongPathsEnabled`) を有効にする (設定が 1 の PC では、同じ 73 文字のルートで、263 文字・271 文字のままビルドが通り、DesignerTest が流れた)。
     どちらもできないときは、`subst` の仮のドライブをルートにつないで、そのドライブのパスでビルドして流す (作業ツリーの写しをつないだ形で、DesignerTest が通った。終わったら `subst <ドライブ>: /D` で外す)
 - dotnet CLI は `MSBUILDDISABLENODEREUSE=1` と `-m:1`。終わったら `dotnet build-server shutdown`
 - ソース (`.cs`・`.csproj`・`.md`・`.json`) は CRLF・UTF-8
