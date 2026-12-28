@@ -614,5 +614,22 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             var e = FindException(Assert.CatchAsync(() => GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project)))!;
             Assert.That(e.Message, Does.Contain("header cell of column G (row 1)").And.Contain("#REF!"));
         }
+
+        //名前の無い表を黙って飛ばすと、次の更新で、その表の直した型 (KeepType) が推定に戻る
+        [TestCase("{\"Tables\":[{\"Columns\":[{\"Name\":\"ProjectId\",\"Type\":\"String\",\"KeepType\":true}]}]}")]
+        [TestCase("{\"Tables\":[{\"Name\":\"\",\"Columns\":[{\"Name\":\"ProjectId\",\"Type\":\"String\",\"KeepType\":true}]}]}")]
+        public async Task メタ情報のファイルの名前の無い表はエラー(string content)
+        {
+            await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project);
+            var (connector, _) = _h.CreateIO(MockHarness.ConnectionString(), GoogleSheetsMetadataFile.FromProject(_project));
+            File.WriteAllText(MetadataPath, content);
+
+            var read = FindException(Assert.CatchAsync(() => connector.GetTableDefinitionAsync("Projects")))!;
+            Assert.That(read.Message, Does.Contain("a table without Name"));
+
+            var update = FindException(Assert.CatchAsync(() => GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project)))!;
+            Assert.That(update.Message, Does.Contain("a table without Name"));
+            Assert.That(File.ReadAllText(MetadataPath), Is.EqualTo(content));
+        }
     }
 }

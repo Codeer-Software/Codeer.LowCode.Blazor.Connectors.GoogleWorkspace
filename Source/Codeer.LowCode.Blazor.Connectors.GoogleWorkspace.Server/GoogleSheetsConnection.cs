@@ -596,7 +596,9 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                     foreach (var s in sheets.EnumerateArray())
                     {
                         //既定値 (0) の項目は応答の JSON に入らないことがある
-                        var id = s.TryGetProperty("properties", out var p) && p.TryGetProperty("sheetId", out var i) && i.ValueKind == JsonValueKind.Number && i.TryGetInt32(out var n) ? n : 0;
+                        if (s.ValueKind != JsonValueKind.Object) continue;
+                        if (!s.TryGetProperty("properties", out var p) || p.ValueKind != JsonValueKind.Object) p = default;
+                        var id = p.ValueKind == JsonValueKind.Object && p.TryGetProperty("sheetId", out var i) && i.ValueKind == JsonValueKind.Number && i.TryGetInt32(out var n) ? n : 0;
                         if (id != sheet.SheetId) continue;
                         //タブの今の行数 (範囲でなく、タブの全体。実測)。固定した行が無ければ、項目ごと無い (実測)
                         if (p.ValueKind == JsonValueKind.Object && p.TryGetProperty("gridProperties", out var g) && g.ValueKind == JsonValueKind.Object &&
@@ -623,8 +625,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 var range = data.Value;
                 if (range.ValueKind == JsonValueKind.Object)
                 {
-                    var startRow = range.TryGetProperty("startRow", out var sr) && sr.ValueKind == JsonValueKind.Number ? sr.GetInt32() : 0;
-                    var startColumn = range.TryGetProperty("startColumn", out var sc) && sc.ValueKind == JsonValueKind.Number ? sc.GetInt32() : 0;
+                    var startRow = range.TryGetProperty("startRow", out var sr) && sr.ValueKind == JsonValueKind.Number ? sr.TryGetInt32(out var srn) ? srn : -1 : 0;
+                    var startColumn = range.TryGetProperty("startColumn", out var sc) && sc.ValueKind == JsonValueKind.Number ? sc.TryGetInt32(out var scn) ? scn : -1 : 0;
                     if (startRow != Settings.HeaderRow - 1 || startColumn != 0)
                         throw Unexpected($"the cells of table '{table}' (the range of the response is not the range that was asked)");
                 }
@@ -937,10 +939,14 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         }
 
         /// <summary>目印を消す (batchUpdate の deleteDeveloperMetadata)。</summary>
-        internal async Task DeleteRowAnchorAsync(long metadataId)
+        /// <param name="once">429 で断られても、待ってやり直さない (書く要求が割り当てで断られ続けた後の後始末。同じ割り当てに掛かって、エラーを返すまでの時間が延びる)。</param>
+        internal async Task DeleteRowAnchorAsync(long metadataId, bool once = false)
         {
             var request = new JsonObject { ["deleteDeveloperMetadata"] = new JsonObject { ["dataFilter"] = AnchorFilter(metadataId) } };
-            using var _ = await _client.SendAsync(HttpMethod.Post, SpreadsheetUrl + ":batchUpdate", new JsonObject { ["requests"] = new JsonArray(request) }, false);
+            var body = new JsonObject { ["requests"] = new JsonArray(request) };
+            using var _ = once
+                ? await _client.SendWriteOnceAsync(HttpMethod.Post, SpreadsheetUrl + ":batchUpdate", body)
+                : await _client.SendAsync(HttpMethod.Post, SpreadsheetUrl + ":batchUpdate", body, false);
         }
 
         static JsonObject RowLocation(int sheetId, int rowNumber)

@@ -169,7 +169,8 @@ using Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server;
 using Codeer.LowCode.Blazor.Extras.Server.Notification;
 
 //ExtrasApiTable の Handlers
-new MentionApi(SystemConfig.Instance.Mail, MailSenderTable.Create, openScope, MentionNotifierTable.Create),
+//3 つ目 (通知ごとの DB のスコープ) は、ホストに合わせる (Example は null)
+new MentionApi(SystemConfig.Instance.Mail, MailSenderTable.Create, null, MentionNotifierTable.Create),
 
 public static class MentionNotifierTable
 {

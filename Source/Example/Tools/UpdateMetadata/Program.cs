@@ -38,7 +38,13 @@ var dataSource = new DataSource
 GoogleSheetsMetadataUpdateResult result;
 try
 {
-    var connection = GoogleSheetsConnection.FromDataSources([dataSource]).Single();
+    //Provider が GoogleSheets でない接続文字列は、FromDataSources が飛ばす
+    var connection = GoogleSheetsConnection.FromDataSources([dataSource]).FirstOrDefault();
+    if (connection == null)
+    {
+        Console.Error.WriteLine("接続文字列が Google スプレッドシートのものではありません (Provider=GoogleSheets;... の形で書きます)。");
+        return 1;
+    }
     result = await GoogleSheetsMetadataFile.UpdateAsync(connection, designDirectory);
 }
 catch (GoogleWorkspaceException e)

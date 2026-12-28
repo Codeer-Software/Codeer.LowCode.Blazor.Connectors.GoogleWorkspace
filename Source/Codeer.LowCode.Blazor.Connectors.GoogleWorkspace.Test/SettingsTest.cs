@@ -276,5 +276,17 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             //ファイルを消したら、前の接続を返さずに例外
             Assert.That(Assert.Throws<GoogleWorkspaceException>(() => Connect())!.Message, Does.Contain("could not be read"));
         }
+
+        //RSA.ImportFromPem は公開鍵の PEM も読む。通すと、最初のトークンの取得で、署名が .NET の例外になる
+        [Test]
+        public void 公開鍵のPEMは鍵の誤り()
+        {
+            var publicKey = TestKeys.PublicKey.ExportSubjectPublicKeyInfoPem().Replace("\r", "").Replace("\n", "\\n");
+
+            var e = Invalid(Base(("PrivateKey", publicKey)));
+
+            Assert.That(e.Message, Does.Contain("not an RSA private key"));
+            Assert.That(e.InnerException, Is.Null);
+        }
     }
 }

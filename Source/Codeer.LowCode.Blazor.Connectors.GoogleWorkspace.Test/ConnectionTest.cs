@@ -606,5 +606,19 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             var notFound = Fake((_, _) => FakeHandler.Error(HttpStatusCode.NotFound, "Requested entity was not found.", "NOT_FOUND"));
             Assert.That(Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(notFound).GetSheetsAsync())!.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.NotFound));
         }
+
+        //API の要求と同じ: 言われた時間より早く送り直さない
+        [Test]
+        public void トークンの口のRetryAfterが長すぎれば待たずにエラー()
+        {
+            var fake = new FakeHandler((request, _) => IsToken(request)
+                ? FakeHandler.Json((HttpStatusCode)429, "{\"error\":\"rate_limit_exceeded\"}", 120)
+                : FakeHandler.Json(HttpStatusCode.OK, SheetsJson));
+
+            Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(fake).GetSheetsAsync());
+
+            Assert.That(_delays, Is.Empty);
+            Assert.That(fake.Requests.Count(IsToken), Is.EqualTo(1));
+        }
     }
 }

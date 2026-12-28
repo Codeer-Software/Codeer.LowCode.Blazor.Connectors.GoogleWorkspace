@@ -49,31 +49,40 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         {
             ArgumentNullException.ThrowIfNull(settings);
             var account = GoogleServiceAccount.Create(Owner, settings.ServiceAccountEmail, settings.PrivateKey, settings.ServiceAccountKeyFile);
-            if (settings.TimeoutSeconds <= 0 || int.MaxValue / 1000 < settings.TimeoutSeconds) throw new GoogleWorkspaceException($"{Owner}: TimeoutSeconds must be a positive integer.");
-            _allowedSpaces = new HashSet<string>(StringComparer.Ordinal);
-            var number = 0;
-            foreach (var space in settings.AllowedSpaces ?? new())
+            //鍵を読んだ後の設定の誤りで、読んだ鍵を残さない
+            try
             {
-                number++;
-                if (space == null || !SpacePattern.IsMatch(space))
-                    throw new GoogleWorkspaceException($"{Owner}: the entry {number} of AllowedSpaces is not a space name (spaces/...).");
-                _allowedSpaces.Add(space);
+                if (settings.TimeoutSeconds <= 0 || int.MaxValue / 1000 < settings.TimeoutSeconds) throw new GoogleWorkspaceException($"{Owner}: TimeoutSeconds must be a positive integer.");
+                _allowedSpaces = new HashSet<string>(StringComparer.Ordinal);
+                var number = 0;
+                foreach (var space in settings.AllowedSpaces ?? new())
+                {
+                    number++;
+                    if (space == null || !SpacePattern.IsMatch(space))
+                        throw new GoogleWorkspaceException($"{Owner}: the entry {number} of AllowedSpaces is not a space name (spaces/...).");
+                    _allowedSpaces.Add(space);
+                }
+                _allowedOrigins = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                number = 0;
+                foreach (var origin in settings.AllowedLinkOrigins ?? new())
+                {
+                    number++;
+                    if (origin == null || !Uri.TryCreate(origin.Trim(), UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps ||
+                        !string.IsNullOrEmpty(uri.UserInfo) || uri.AbsolutePath != "/" || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment))
+                        throw new GoogleWorkspaceException($"{Owner}: the entry {number} of AllowedLinkOrigins is not an https origin (https://host[:port]).");
+                    _allowedOrigins.Add(uri.GetLeftPart(UriPartial.Authority));
+                }
+                if (_allowedOrigins.Count == 0) throw new GoogleWorkspaceException($"{Owner}: AllowedLinkOrigins needs at least one https origin of the links in the notifications.");
+                _client = new GoogleClient(account, GoogleChatSettings.Scope,
+                    GoogleEndpoints.Validate(Owner, nameof(settings.ApiUrl), settings.ApiUrl ?? string.Empty, true),
+                    GoogleEndpoints.Validate(Owner, nameof(settings.TokenUrl), settings.TokenUrl ?? string.Empty, false),
+                    settings.TimeoutSeconds, "Google Chat", handler);
             }
-            _allowedOrigins = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            number = 0;
-            foreach (var origin in settings.AllowedLinkOrigins ?? new())
+            catch
             {
-                number++;
-                if (origin == null || !Uri.TryCreate(origin.Trim(), UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps ||
-                    !string.IsNullOrEmpty(uri.UserInfo) || uri.AbsolutePath != "/" || !string.IsNullOrEmpty(uri.Query) || !string.IsNullOrEmpty(uri.Fragment))
-                    throw new GoogleWorkspaceException($"{Owner}: the entry {number} of AllowedLinkOrigins is not an https origin (https://host[:port]).");
-                _allowedOrigins.Add(uri.GetLeftPart(UriPartial.Authority));
+                account.Dispose();
+                throw;
             }
-            if (_allowedOrigins.Count == 0) throw new GoogleWorkspaceException($"{Owner}: AllowedLinkOrigins needs at least one https origin of the links in the notifications.");
-            _client = new GoogleClient(account, GoogleChatSettings.Scope,
-                GoogleEndpoints.Validate(Owner, nameof(settings.ApiUrl), settings.ApiUrl ?? string.Empty, true),
-                GoogleEndpoints.Validate(Owner, nameof(settings.TokenUrl), settings.TokenUrl ?? string.Empty, false),
-                settings.TimeoutSeconds, "Google Chat", handler);
         }
 
         static GoogleChatNotificationResult Failed(string reason, bool retryable = false) => new(GoogleChatNotificationStatus.Failed, null, reason, retryable);

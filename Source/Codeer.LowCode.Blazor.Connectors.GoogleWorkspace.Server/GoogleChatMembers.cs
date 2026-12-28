@@ -51,11 +51,20 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         {
             ArgumentNullException.ThrowIfNull(settings);
             var account = GoogleServiceAccount.Create(Owner, settings.ServiceAccountEmail, settings.PrivateKey, settings.ServiceAccountKeyFile);
-            if (settings.TimeoutSeconds <= 0 || int.MaxValue / 1000 < settings.TimeoutSeconds) throw new GoogleWorkspaceException($"{Owner}: TimeoutSeconds must be a positive integer.");
-            _client = new GoogleClient(account, GoogleChatSettings.Scope,
-                GoogleEndpoints.Validate(Owner, nameof(settings.ApiUrl), settings.ApiUrl ?? string.Empty, true),
-                GoogleEndpoints.Validate(Owner, nameof(settings.TokenUrl), settings.TokenUrl ?? string.Empty, false),
-                settings.TimeoutSeconds, "Google Chat", handler);
+            //鍵を読んだ後の設定の誤りで、読んだ鍵を残さない
+            try
+            {
+                if (settings.TimeoutSeconds <= 0 || int.MaxValue / 1000 < settings.TimeoutSeconds) throw new GoogleWorkspaceException($"{Owner}: TimeoutSeconds must be a positive integer.");
+                _client = new GoogleClient(account, GoogleChatSettings.Scope,
+                    GoogleEndpoints.Validate(Owner, nameof(settings.ApiUrl), settings.ApiUrl ?? string.Empty, true),
+                    GoogleEndpoints.Validate(Owner, nameof(settings.TokenUrl), settings.TokenUrl ?? string.Empty, false),
+                    settings.TimeoutSeconds, "Google Chat", handler);
+            }
+            catch
+            {
+                account.Dispose();
+                throw;
+            }
         }
 
         /// <summary>

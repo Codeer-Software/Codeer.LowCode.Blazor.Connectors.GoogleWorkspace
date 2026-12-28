@@ -84,7 +84,7 @@ dotnet build-server shutdown
     どちらもできないときは、`subst` の仮のドライブをルートにつないで、そのドライブのパスでビルドして流す (作業ツリーの写しをつないだ形で、DesignerTest が通った。終わったら `subst <ドライブ>: /D` で外す)
 - dotnet CLI は `MSBUILDDISABLENODEREUSE=1` と `-m:1`。終わったら `dotnet build-server shutdown`
 - ソース (`.cs`・`.csproj`・`.md`・`.json`) は CRLF・UTF-8
-- `.Test` は 370 件・3 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
+- `.Test` は 379 件・3 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
   - `SettingsTest`: 接続文字列の読み取りと誤り・鍵が文言に出ないこと・同じ設定で呼び直しても鍵のファイルを読み直さないこと・鍵のファイルを差し替えると別の接続になること
   - `ConnectionTest`: 偽物の HTTP (`FakeHandler`) で、JWT の形と署名・トークンの持ち回り・401 / 429 (1 分ごとの割り当ての形は、長めの間隔と案内の文言) / 5xx・書き込みを送り直さないこと・位置で書く要求は 429 で待つだけで同じ要求を送り直さないこと (持っているトークンが切れていたとき・401 のときも、取り直して送ることをしない)・リダイレクト。既定の送信が応答を gzip で求めて展開すること・展開できない gzip の応答を通信の失敗として扱うこと (ループバックのサーバー)
   - `DefinitionTest`: 型の推定・見出しの誤り (見出しのセルがエラーのときは、そのセルを示す。見出しの最後のセルがエラーのときも)・打ったエラーの文字のセル (数式の無いエラーの値。流し込み先と取り違えない)・
@@ -116,7 +116,7 @@ dotnet build-server shutdown
 
 - `Provider=GoogleSheets;SpreadsheetId=...;Sheets=表名:タブの ID[:キーの列の見出し],...;ServiceAccountKeyFile=...` (または `ServiceAccountEmail` + `PrivateKey`)
   `;AllowWrite=false;HeaderRow=1;MaxRows=5000;TimeoutSeconds=100;ApiUrl=...;TokenUrl=...`
-- 知らないキー・値の誤りは例外 (黙って既定値にしない)。`Sheets` の誤りは「何番目か」だけを言う (値を出さない)。表が 1 つも無い `Sheets` (書いていない・`,,`) も例外 (通すと、メタ情報の更新が、前の定義を空の一覧で置き換える。`GoogleSheetsMetadataFile.UpdateAsync` も、表が 0 件の定義は書かない)。鍵の誤りの文言に鍵を出さない (内側の例外も付けない)
+- 知らないキー・値の誤りは例外 (黙って既定値にしない)。`Sheets` の誤りは「何番目か」だけを言う (値を出さない)。表が 1 つも無い `Sheets` (書いていない・`,,`) も例外 (通すと、メタ情報の更新が、前の定義を空の一覧で置き換える。`GoogleSheetsMetadataFile.UpdateAsync` も、表が 0 件の定義は書かない)。鍵の誤りの文言に鍵を出さない (内側の例外も付けない)。公開鍵の PEM は、鍵の誤り (読んだ鍵で署名できることを、検証で確かめる)
 - URL の差し替えは https だけ (http はループバックだけ)。利用者名・クエリ・フラグメントは不可
 - `FromDataSources` は同じ設定 (メール・鍵の SHA-256・URL など) に同じ接続を返す (トークンを持ち回る)。
   ホストはリクエストごとに呼ぶので、前に検証して通ったデータソース (名前と接続文字列が同じで、鍵のファイルの更新日時と大きさも同じ) には、検証も鍵の読み込みもせずに、前の接続を返す (`_seen`。誤った設定は入らない)。
@@ -154,7 +154,7 @@ dotnet build-server shutdown
 - 数値は JSON の数値を、有効桁 15 桁に丸めた decimal に読む (`SheetsValues.TryGetNumber`。指数表記も読める。実物は計算の結果を 17 桁まで返すので、丸めないと `=0.1+0.2` が `0.30000000000000004` になり、画面の `0.3` と合わない。書き込みが 15 桁を超える数を断るのと同じ丸め。decimal に入らない大きさの値は、「大きすぎて読めない」という文言の例外 (`InvalidRequest`)。ごく小さい値 (`1e-30`) は 0 になる。日付・日時のシリアル値は丸めない)
 - セルのエラー (`effectiveValue.errorValue`。`SheetsValues.FromCell`) と型に合わない値は、行と列を示して例外。文字として入っているエラーの文字 (`RAW` で書いた・アポストロフィつき・値として貼り付けた `#N/A`) は `stringValue` なので文字のまま
   (`USER_ENTERED` で書式なしのセルに入れたエラーの文字と、書式が自動のセルに画面で打ったエラーの文字は、エラーの値になる)。非表示・フィルターで隠れた行も読む
-- 条件・並び・ページ・件数・結合・exists・集計は全部メモリ (`QueryExecutor`)。読んだ行にいつも条件の全体を当てる。並びの最後にキーを足す
+- 条件・並び・ページ・件数・結合・exists・集計は全部メモリ (`QueryExecutor`)。文字の列の合計・平均は、数の形の文字 (条件の値の変換と同じ形) だけを数として読み、ほかは例外 (桁区切りつきの `1,5` を 15 と読まない)。読んだ行にいつも条件の全体を当てる。並びの最後にキーを足す
 - 同じ要求の中では同じタブを 1 回だけ読む (`ReadSession`)。要求をまたいでは持たない
 
 ### 書き込み (`GoogleSheetsConnector`)
@@ -179,13 +179,15 @@ dotnet build-server shutdown
   3. `values:batchUpdateByDataFilter` (`RAW`・A 列からの 1 行・書かない列は null) で目印の行に書く。応答が `spreadsheetId` だけ (目印の行が消された。実測) か、書いたセルが 0 なら IsUpdated=false。応答から分からなければ `WriteResultUnknown`。
      要求に `includeValuesInResponse` (`responseValueRenderOption` は、確かめと同じ `FORMULA`) を付けて、応答の `updatedData` (目印の行の全体の、書いた後の値。`null` を送って書かなかったセルも入る。実測) の、行のキーを見比べる
      (キーを変える更新なら、新しいキー)。違えば、目印の行に来ていた別のレコードに書いたので `WriteResultUnknown` (版の履歴から戻すよう伝える。下の「制限」)。応答に `updatedData` が無いときも `WriteResultUnknown`
-  4. `deleteDeveloperMetadata` で目印を外す (失敗は無視。目印が残るだけ)
+  4. `deleteDeveloperMetadata` で目印を外す (失敗は無視。目印が残るだけ)。書く要求・消す要求が 429 で断られ続けて終わるときは、外す要求を 1 回だけ送る
+     (429 でも待たない。同じ割り当てに掛かって待つと、エラーを返すまでの時間と、錠を持つ時間が倍になる。`GoogleClient.SendWriteOnceAsync`)
 - 削除: 目印を付ける → 確かめる (目印の今の行番号を読む) → 1 つの `batchUpdate` に 3 つの要求を入れて消す (`GoogleSheetsConnection.DeleteAnchoredRowAsync`):
   1. その行にある目印を外す (`deleteDeveloperMetadata`。ID と位置 (`metadataLocation` + `EXACT_LOCATION`) の両方で指す。その行に無ければ何もしない)
   2. 同じ `metadataId` の目印を、その行に付け直す (目印が別の行に残っていれば、ID の重なりで 400 = 行が動いていたら、要求の全体が行われない)
   3. その行を消す (`deleteDimension`。付け直した目印は行と一緒に消える)
   - 消す行のほかに、固定していない行が無いとき (見出しを固定して余りの行を消してあるタブの、最後の 1 件) だけ、3 の前に `appendDimension` で空の行を 1 つ足す (固定していない行が残らない削除は 400。実測)。
     見分けるのは、タブを読んだときの `rowCount` と `frozenRowCount` (要求は増えない)
+  - 確かめで目印の行が無ければ、タブを読み直す。キーの行も無ければ、消すものは無い (成功)。キーの行が残っていれば、目印だけが外された (ほかの人の、同じときの目印の掃除) ので、`Conflict` (何も消していない)
   - 400 で断られたら、目印の今の位置を読み直し、読んだ位置と違えば `Conflict` (「moved while deleting」。何も消えていない)。同じなら、Google の理由のまま (保護の `Forbidden` など)
   - 200 で、1 の応答に外した目印が無ければ、目印の行はほかの人に消されていて、詰まって同じ番号に来た行を消したので `WriteResultUnknown` (版の履歴から戻すよう伝える)
 - 同じプロセスの、同じスプレッドシートへの書き込みは `WriteLock` で 1 つずつ (錠は API の URL とスプレッドシートの ID ごと。接続が別でも同じ錠)
@@ -232,7 +234,7 @@ dotnet build-server shutdown
 
 ### 接続 (`GoogleClient`)
 
-- トークン: JWT (iss・scope・aud = トークンの URL・iat・exp = 1 時間) を jwt-bearer で送る。期限の 5 分前まで持ち回る。スコープは Sheets が `spreadsheets.readonly` (AllowWrite=false) / `spreadsheets`、Chat が `chat.bot`
+- トークン: JWT (iss・scope・aud = トークンの URL・iat・exp = 1 時間) を jwt-bearer で送る。期限の 5 分前まで持ち回る。トークンの口の 429・5xx・通信の失敗は 4 回までやり直す (`Retry-After` が 60 秒を超えたら待たない)。スコープは Sheets が `spreadsheets.readonly` (AllowWrite=false) / `spreadsheets`、Chat が `chat.bot`
 - やり直しを待つ間も、呼ぶ側の取り消し (`CancellationToken`) が効く (受け取るのは Chat の口だけ。本体の `IDataSourceConnector` には取り消しの口が無い)
 - 401 は 1 回だけトークンを取り直して、同じ要求を送り直す (位置で書く要求は、送り直さない。上の「書き込み」)。読み出しは 429・500 / 502 / 503 / 504・通信の失敗をやり直す (4 回まで。`Retry-After` が 60 秒を超えたら待たない)。書き込みは 429 だけ (位置で書く要求は、待つだけで、同じ要求を送り直さない。上の「書き込み」)
   実物の Sheets の 429 には `Retry-After` が無い。待つ時間は、自前の間隔になる: ふつうは 1・2・4 秒 + ゆらぎ (`GetBackoff`)。
@@ -260,7 +262,7 @@ dotnet build-server shutdown
   - `ReadOnlyColumn`: 読み取り専用の列に結んだフィールドが、詳細のレイアウトに、表示だけ (`IsViewOnly`) でなく置いてある (置いた所の設定が無ければ、外側のレイアウトのものを引き継ぐ。グリッド・タブ・キャンバスの中をたどる)。
     一覧のレイアウト・スクリプトでの切り替え・権限は見ない。追加も更新もしないモジュール (`CanCreate`・`CanUpdate` が両方 false) と、どの詳細のレイアウトにも置いていないフィールドは見ない
   - 見ないもの: ほかのデータソースのモジュール・ファイルに無い表と列 (無いことは、本体のデザインチェックが知らせる)・リンク越しのフィールド (名前に `.` がある。列は、相手のモジュールの表のもの)。ファイルが無ければ空。ファイルが読めなければ例外
-- 型・名前・重なり (列の名前・表の名前) の誤りは飛ばさずに例外。知らない項目 (名前の打ち間違い・大文字小文字の違い。`"keepType"` など) も例外 (黙って無視すると、直した型が次の更新で推定に戻る)。前のファイルが読めないときは、更新も同じ例外で止まる (直した型を黙って捨てない。文言は、ファイルを直すか、消して更新し直すよう案内する)。SheetId・Title・Key は手がかりで、実行には接続文字列の `Sheets` を使う
+- 型・名前・重なり (列の名前・表の名前) の誤りは飛ばさずに例外 (`Name` の無い表も)。知らない項目 (名前の打ち間違い・大文字小文字の違い。`"keepType"` など) も例外 (黙って無視すると、直した型が次の更新で推定に戻る)。前のファイルが読めないときは、更新も同じ例外で止まる (直した型を黙って捨てない。文言は、ファイルを直すか、消して更新し直すよう案内する)。SheetId・Title・Key は手がかりで、実行には接続文字列の `Sheets` を使う
 
 ## 設計: Google Chat の通知 (`GoogleChatNotifier`)
 

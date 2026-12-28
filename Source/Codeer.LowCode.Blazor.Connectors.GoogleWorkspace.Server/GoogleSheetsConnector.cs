@@ -1,6 +1,7 @@
 using Codeer.LowCode.Blazor.DataIO.Connectors;
 using Codeer.LowCode.Blazor.DataIO.Db.Definition;
 using System.Globalization;
+using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -174,6 +175,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             try
             {
                 long? anchor = null;
+                var isThrottled = false;
                 try
                 {
                     //書く要求が 429 で断られたら (何も書かれていない)、待った後に、タブの読み直しからやり直す (目印は付けたまま。行と一緒に動く)。
@@ -204,8 +206,10 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                         //キーを変える更新は、ほかの行と重ならないこと
                         if (values.TryGetValue(definition.KeyColumn, out var newKey))
                         {
-                            if (newKey == null || newKey is string { Length: 0 } || !SheetsValues.TryConvert(definition.Key.Type, newKey, out var newKeyConverted))
+                            if (newKey == null || newKey is string { Length: 0 })
                                 throw new GoogleWorkspaceException($"The key column '{definition.KeyColumn}' of table '{definition.Name}' cannot be made empty.", GoogleWorkspaceErrorKind.InvalidRequest);
+                            if (!SheetsValues.TryConvert(definition.Key.Type, newKey, out var newKeyConverted))
+                                throw new GoogleWorkspaceException($"The key '{SheetsValues.Shorten(Convert.ToString(newKey, CultureInfo.InvariantCulture))}' cannot be written to the key column '{definition.KeyColumn}' of table '{definition.Name}'.", GoogleWorkspaceErrorKind.InvalidRequest);
                             writtenKey = SheetsValues.ToStored(definition.Key.Type, newKeyConverted);
                             var other = FindRow(definition, sheet, writtenKey);
                             if (0 <= other && other != index)
@@ -234,9 +238,14 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                         return new ConnectorUpdateResult { IsUpdated = true };
                     }
                 }
+                catch (GoogleWorkspaceException e) when (e.StatusCode == HttpStatusCode.TooManyRequests)
+                {
+                    isThrottled = true;
+                    throw;
+                }
                 finally
                 {
-                    if (anchor is { } id) await DeleteAnchorAsync(id);
+                    if (anchor is { } id) await DeleteAnchorAsync(id, isThrottled);
                 }
             }
             finally
@@ -260,6 +269,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             {
                 long? anchor = null;
                 var deleted = false;
+                var isThrottled = false;
                 try
                 {
                     //消す要求が 429 で断られたら (何も消えていない)、待った後に、タブの読み直しからやり直す (目印は付けたまま)。
@@ -272,7 +282,12 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                         if (index < 0) return new ConnectorDeleteResult();
                         anchor ??= await _connection.CreateRowAnchorAsync(definition.Name, definition.SheetId, sheet.RowNumbers[index]);
                         var rowNumber = await CheckAnchoredRowAsync(definition, anchor.Value, key, Array.Empty<string>(), null);
-                        if (rowNumber == null) return new ConnectorDeleteResult();
+                        if (rowNumber == null)
+                        {
+                            //目印の行が無い。行が消されたのなら、消すものは無い。目印だけが外された (ほかの人が、同じときに目印の掃除をした) のなら、行は残っているので、成功にしない
+                            if (FindRow(definition, await _connection.ReadTableAsync(definition), key) < 0) return new ConnectorDeleteResult();
+                            throw new GoogleWorkspaceException($"The row marker of table '{definition.Name}' was removed by someone else while deleting. Nothing was deleted. Try again.", GoogleWorkspaceErrorKind.Conflict);
+                        }
                         //消す行のほかに、固定していない行が無い (見出しを固定して、下の余った行を消してあるタブの、最後の 1 件)
                         var isLastUnfrozenRow = sheet.FrozenRowCount < rowNumber.Value && sheet.RowCount - sheet.FrozenRowCount <= 1;
                         bool? wasAnchoredRow;
@@ -301,10 +316,15 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                         return new ConnectorDeleteResult();
                     }
                 }
+                catch (GoogleWorkspaceException e) when (e.StatusCode == HttpStatusCode.TooManyRequests)
+                {
+                    isThrottled = true;
+                    throw;
+                }
                 finally
                 {
                     //行を消せたら、目印は行と一緒に消えている
-                    if (!deleted && anchor is { } id) await DeleteAnchorAsync(id);
+                    if (!deleted && anchor is { } id) await DeleteAnchorAsync(id, isThrottled);
                 }
             }
             finally
@@ -313,12 +333,13 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             }
         }
 
-        //目印を消す。消せなくても書き込みの結果は変えない (目印は値ではなく読み書きに影響しない。次の書き込みは新しい目印を使う)
-        async Task DeleteAnchorAsync(long anchor)
+        //目印を消す。消せなくても書き込みの結果は変えない (目印は値ではなく読み書きに影響しない。次の書き込みは新しい目印を使う)。
+        //429 で断られ続けて終わるとき (isThrottled) は、1 回だけ送る: 同じ割り当てに掛かって待つと、エラーを返すまでの時間と、錠を持つ時間が倍になる (断られたら、目印が残るだけ)
+        async Task DeleteAnchorAsync(long anchor, bool isThrottled)
         {
             try
             {
-                await _connection.DeleteRowAnchorAsync(anchor);
+                await _connection.DeleteRowAnchorAsync(anchor, isThrottled);
             }
             catch (GoogleWorkspaceException)
             {

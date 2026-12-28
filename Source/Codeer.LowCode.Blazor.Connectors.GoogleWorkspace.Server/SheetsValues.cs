@@ -32,6 +32,10 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         {
             try
             {
+                //文字は、条件の値の変換 (TryConvert) と同じ形だけを数として読む (Convert.ToDecimal は桁区切りを読むので、"1,5" が 15 になる)。真偽の値も数にしない
+                if (value is string text)
+                    return NumberText.IsMatch(text.Trim()) ? decimal.Parse(text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture) : throw new FormatException();
+                if (value is bool) throw new InvalidCastException();
                 return Convert.ToDecimal(value, CultureInfo.InvariantCulture);
             }
             catch (Exception e) when (e is OverflowException or FormatException or InvalidCastException)
@@ -154,6 +158,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// </summary>
         internal static object ToStored(SheetsColumnType type, object converted)
         {
+            //数値は、末尾の 0 を落とす (読み出しで返る値と同じ形。1.00 を渡された追加が、キーを 1.00 で返さない)
+            if (converted is decimal number) return number / 1.000000000000000000000000000000000m;
             if (converted is not DateTime dateTime) return converted;
             return type switch
             {
@@ -195,6 +201,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             //0001-01-01 から 9999-12-31 まで
             if (serial < -693593m || 2958466m <= serial) return null;
             var milliseconds = decimal.Round(serial * 86400000m, 0, MidpointRounding.AwayFromZero);
+            //丸めて 10000-01-01 になる値 (9999-12-31 の最後の 0.5 ミリ秒) も、表せない
+            if (2958466m * 86400000m <= milliseconds) return null;
             return SerialEpoch.AddMilliseconds((double)milliseconds);
         }
 

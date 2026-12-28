@@ -220,7 +220,11 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             var tables = new Dictionary<string, List<SheetsColumnDefinition>>(StringComparer.Ordinal);
             foreach (var table in data?.Tables ?? new())
             {
-                if (string.IsNullOrEmpty(table?.Name)) continue;
+                if (table == null) continue;
+                //名前の無い表を飛ばすと、次のメタ情報の更新で、その表の直した型 (KeepType) が黙って推定に戻る
+                if (string.IsNullOrEmpty(table.Name))
+                    throw new GoogleWorkspaceException($"The Google Sheets metadata file '{fileName}' has a table without Name. Fix the file, or delete it and update the Google Sheets metadata again.",
+                        GoogleWorkspaceErrorKind.NotSupported);
                 var columns = new List<SheetsColumnDefinition>();
                 var index = 0;
                 foreach (var column in (table.Columns ?? new()).Where(e => e != null))

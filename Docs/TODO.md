@@ -137,7 +137,9 @@ NuGet パッケージ:
 
 **手順**:
 
-1. README の冒頭の注意書き (実物で確かめた範囲) を、1 で確かめた状態に合わせる (公開の前に実測を足したら、もう一度見る)
+1. README の冒頭の注意書き (実物で確かめた範囲) を、1 で確かめた状態に合わせる (公開の前に実測を足したら、もう一度見る)。
+   README はパッケージに入り、nuget.org のページに出るので、あわせて 2 つを直す: 「インストール」の「NuGet にはまだ公開していません。」の 1 行を消す。
+   相対リンク (`Docs/...`・`LICENSE`。nuget.org のページでは開けない) を、GitHub の絶対の URL に替えるかを決める (Connectors.M365 の README も相対リンク)
 2. Server・Designer・Extras の csproj の版 (0.1.0)・`PackageReleaseNotes` (英語・機能名 1 行) を確かめる。参照している本体の版が公開済みの最新でよいかを確かめる (いまの参照は 1.4.1。Extras は Extras.Server 0.42.0)
 3. パッケージを作り、Example とは別のホストに、プロジェクト参照でなくパッケージとして入れて確かめる。前に一度、通してある ([VerifiedBehavior.md](VerifiedBehavior.md) の 13 章・[Details/WorkLog.md](Details/WorkLog.md) の 4)。その後に、コードを直し、パッケージにアイコンを足したので、**公開の前に、同じ手順でやり直す** (前任者のレビューが終わってから):
    1. パッケージを、リポジトリの外のフォルダに作る。Server と Extras は `dotnet pack <プロジェクト> -c Release -o <フォルダ>`。Designer は WPF なので、VS の MSBuild で Release をビルドする (`-restore -p:Configuration=Release -p:PackageOutputPath=<フォルダ>`。`-t:Pack` だけでは NU5026 で失敗する)
@@ -185,7 +187,7 @@ NuGet パッケージ:
 
 **形の案** (Connectors.NetSuite の `NetSuiteAttachmentsField` と同じ。本体の `IDataSourceConnector` にファイルの口は無いので、ファイルを列の値 (JSON の文字) としてふつうの読み書きに乗せる。本体は変えない):
 
-- 画面のフィールド (デザイン・データ・フィールド・Razor の部品) を、3 つ目のパッケージ (画面用の Razor クラスライブラリ) に置く。足すファイルは base64、外すファイルは印を付けて、保存の値に入れる。要る型 (`ValueFieldDesignBase` など) は本体 1.3.76 にもある
+- 画面のフィールド (デザイン・データ・フィールド・Razor の部品) を、4 つ目のパッケージ (画面用の Razor クラスライブラリ) に置く。足すファイルは base64、外すファイルは印を付けて、保存の値に入れる。要る型 (`ValueFieldDesignBase` など) は本体 1.3.76 にもある
 - `.Server` に、Drive API の呼び出し (送信は `GoogleClient` を共用。スコープが 1 つ増える) と、列の値の解釈 (読み出しでファイルの一覧を入れる・書き込みで base64 を見つけたら上げる) を置く
 - ダウンロードの口 (Controller) はホスト (Example) に置き、`.Server` の関数を呼ぶだけにする (その行を読める人かは、本体の読み出しを通して確かめる。ホストに置くものをライブラリに持ち込まない)
 - NetSuite と違い、スプレッドシートには行にファイルを付ける機能が無い。タブに実際の列を 1 つ用意して、ファイルの ID を書いて結び付ける (セルに書く形で、スプレッドシートの画面からファイルを開けるかが決まる)
@@ -203,6 +205,11 @@ NuGet パッケージ:
 
 ## 5. 作っていないもの・決めて見送ったこと
 
+- **公開する型の形の見直し** (公開の後では変えにくい。変えるなら公開の前。いまは、どれも変えていない):
+  - `GoogleSheetsConnection.Settings` は、書き換えられる設定のオブジェクト (`GoogleSheetsConnectionSettings`) をそのまま返す。接続を作った後に書き換えると、検証を通らずに使われる (ホストが書き換える理由は無い。写しを持つ形にできる)
+  - `GoogleChatNotification`・`GoogleChatNotificationResult`・`GoogleChatMember`・`ChatDirect`・`ChatSpace` は、位置指定のレコード。後から項目を足すと、コンストラクターの形が変わり、ビルド済みの呼ぶ側が動かなくなる
+  - `GoogleChatNotifier`・`GoogleChatMembers`・`GoogleSheetsConnection` は、`HttpClient` と鍵を持つが `IDisposable` でない (アプリの中で 1 つを作って使い回す前提。通知のたびに作ると、接続と鍵が溜まる)
+- **メンションの通知のリンクの、レコードの Id が `.`・`..` のとき**: 直さない (URL のパスの区切りとして畳まれて、1 つ上の画面のリンクになる。`%2E` にしても同じ。リンクは許可したオリジンの中のまま)
 - **本人 OAuth** (ログインした本人の権限で読み書き): 作っていない。ホストのログインとトークンの受け渡しが要る
 - **ドメイン全体の委任**: 権限が強すぎるので、要望が出るまで作らない
 - **Google Calendar・Gmail**: 作っていない

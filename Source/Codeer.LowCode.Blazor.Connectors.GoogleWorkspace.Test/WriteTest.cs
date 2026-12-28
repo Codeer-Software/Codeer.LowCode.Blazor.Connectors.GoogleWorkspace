@@ -1498,5 +1498,33 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(result.ExceptionMessage, Does.Contain("cannot be stored exactly"));
             Assert.That(_h.WriteRequests, Is.Empty);
         }
+
+        //目印の行が無いのは、行が消されたときだけではない。目印の掃除 (キーで指す deleteDeveloperMetadata) を、ほかの人が同じときに行うと、行は残って目印だけが無くなる
+        [Test]
+        public async Task 削除の途中で目印だけが外されたら消さずにConflictで伝える()
+        {
+            EditAfterCheck(":batchGetByDataFilter", _ => _h.Mock.ClearDeveloperMetadata(MockHarness.SpreadsheetId));
+
+            var result = await _h.DeleteAsync("Project", "000032");
+
+            Assert.That(result.ExceptionMessage, Does.Contain("row marker").And.Contain("Nothing was deleted"));
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet).Skip(1).Select(e => e[0]), Is.EqualTo(new object?[] { "000031", "000032", "000033" }));
+            Assert.That(_h.WriteRequests, Is.Empty);
+        }
+
+        //書く要求が割り当てで断られ続けた後の、目印を外す要求は、同じ割り当てに掛かっても待たない (エラーを返すまでの時間と、錠を持つ時間が倍にならない)
+        [Test]
+        public async Task 削除が割り当てで断られ続けた後の目印を外す要求は待たずに1回だけ送る()
+        {
+            //最初の batchUpdate は目印を付ける要求。消す要求の 4 回と、目印を外す要求を断る
+            _h.Mock.AddFault(new MockFault { Method = "POST", PathContains = ":batchUpdate", Status = 429, Skip = 1, Count = 9 });
+
+            var result = await _h.DeleteAsync("Project", "000032");
+
+            Assert.That(result.ExceptionMessage, Does.Contain("A per-minute quota of the Google API was exceeded"));
+            Assert.That(_h.Delays.Select(e => (int)e.TotalSeconds), Is.EqualTo(new[] { 4, 8, 16 }));
+            Assert.That(_h.MarkerRequests.Count(e => e.Body.Contains("deleteDeveloperMetadata", StringComparison.Ordinal) && !e.Body.Contains("deleteDimension", StringComparison.Ordinal)), Is.EqualTo(1));
+            Assert.That(_h.MarkerCount, Is.EqualTo(1));
+        }
     }
 }

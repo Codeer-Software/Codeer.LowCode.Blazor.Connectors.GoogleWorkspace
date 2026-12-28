@@ -73,7 +73,7 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
 
 読み取りのスコープ (`spreadsheets.readonly`) のトークンで書くと 403、Chat は `chat.bot` のスコープが要ります。
 
-目印 (Developer Metadata) は行そのものに結び付けてあり、行の挿入・並べ替えで一緒に動き、行を消すと一緒に消えます (実物でも同じでした。2026-12-17)。テストからは `MockGoogleWorkspace.DeveloperMetadataCount` で残った目印の数を見ます。
+目印 (Developer Metadata) は行そのものに結び付けてあり、行の挿入・並べ替えで一緒に動き、行を消すと一緒に消えます (実物でも同じでした。2026-12-17)。テストからは `MockGoogleWorkspace.DeveloperMetadataCount` で残った目印の数を見ます。`ClearDeveloperMetadata` は、目印を全部消します (ほかの人が、キーで指す掃除をした形。行は変えません)。
 
 ## 実物に合わせた所
 

@@ -721,5 +721,35 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(converted, Is.EqualTo(new DateTime(2026, 12, 6, 8, 0, 0, DateTimeKind.Unspecified)));
             Assert.That(((DateTime)converted!).Kind, Is.EqualTo(DateTimeKind.Unspecified));
         }
+
+        //Convert.ToDecimal は桁区切りを読むので、文字の列の合計で "1,5" が 15 になる。条件の値の変換と同じ形だけを数として読む
+        [Test]
+        public void 合計に使う値は数の形の文字だけを数として読む()
+        {
+            Assert.That(SheetsValues.ToDecimal("15"), Is.EqualTo(15m));
+            Assert.That(SheetsValues.ToDecimal(" 1.5e1 "), Is.EqualTo(15m));
+            Assert.That(SheetsValues.ToDecimal(2.5), Is.EqualTo(2.5m));
+            foreach (var value in new object[] { "1,5", "1,2,3", "", "abc", true })
+            {
+                var e = Assert.Throws<GoogleWorkspaceException>(() => SheetsValues.ToDecimal(value))!;
+                Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.InvalidRequest));
+            }
+        }
+
+        [Test]
+        public void 丸めると範囲を出るシリアル値は日時にしない()
+        {
+            //9999-12-31 の最後の 0.5 ミリ秒は、丸めると 10000-01-01 になる
+            Assert.That(SheetsValues.FromSerial(2958465.999999999m), Is.Null);
+            Assert.That(SheetsValues.FromSerial(2958466m), Is.Null);
+            Assert.That(SheetsValues.FromSerial(2958465.99999m), Is.EqualTo(new DateTime(9999, 12, 31, 23, 59, 59, 136)));
+        }
+
+        [Test]
+        public void 数値のキーは末尾の0を落として返す()
+        {
+            Assert.That(SheetsValues.TryConvert(SheetsColumnType.Number, "1.00", out var converted), Is.True);
+            Assert.That(Convert.ToString(SheetsValues.ToStored(SheetsColumnType.Number, converted), System.Globalization.CultureInfo.InvariantCulture), Is.EqualTo("1"));
+        }
     }
 }

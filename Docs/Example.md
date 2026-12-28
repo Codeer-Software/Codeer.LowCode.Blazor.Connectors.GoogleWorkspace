@@ -211,7 +211,10 @@ pwsh Source/Example/Data/start-example.ps1 -Https   # https://localhost:7137 で
 
 ## テスト
 
-- `Source/Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest`: この Example のサーバーとモックをテストの中で起動して、ブラウザで操作します (Chrome が要ります)。`dotnet test` で流せます。
+- `Source/Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest`: この Example のサーバーとモックをテストの中で起動して、ブラウザで操作します (Chrome が要ります)。
+  `Source` で、テストのプロジェクトをビルドし (`dotnet build Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest -m:1`)、その後に Example のサーバーを差分なしでビルドし直してから
+  (`dotnet build Example/LowCodeApp.Server -m:1 --no-incremental`)、`dotnet test Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest --no-build` で流します
+  (ビルドし直さないと、クライアントの出力が食い違って、どのテストも「The client (Blazor WebAssembly) did not start …」で失敗します)。
   ログインの DB と App.zip はテストが一時フォルダに作るので、上の 2〜6 の手順は要りません。
   メンションの通知の通し (`MentionTest`): ユーザーの管理の画面でメンションされる人を作り、連絡の本文でメンションして保存して、モックの Chat に投稿が入ること・DM の無い人がいても保存とほかの人への通知が止まらないこと・連絡のタブも Chat の設定も無いアプリでほかの画面が動くこと
 - `Source/Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.DesignerTest`: この Example のデザイナを起動して、メタ情報の案内と更新を確かめます (VS の MSBuild でビルドしてから `dotnet test --no-build`)

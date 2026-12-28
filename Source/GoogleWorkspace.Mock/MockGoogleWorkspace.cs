@@ -205,6 +205,12 @@ namespace GoogleWorkspace.Mock
             }
         }
 
+        /// <summary>ブックの Developer Metadata を全部消す (キーで指す deleteDeveloperMetadata での掃除を、ほかの人がした形)。行は変えない。</summary>
+        public void ClearDeveloperMetadata(string spreadsheetId)
+        {
+            lock (_sync) FindSpreadsheet(spreadsheetId)!.DeveloperMetadata.Clear();
+        }
+
         //行が消えた Metadata を消す
         static void PruneMetadata(MockSpreadsheet spreadsheet) => spreadsheet.DeveloperMetadata.RemoveAll(e => e.RowNumber == null || !spreadsheet.Sheets.Contains(e.Sheet));
 

@@ -55,6 +55,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             try
             {
                 rsa.ImportFromPem(pem);
+                //公開鍵の PEM も読めてしまうので、署名できること (秘密鍵であること) をここで確かめる。確かめないと、最初のトークンの取得まで気づかない
+                rsa.SignData(Array.Empty<byte>(), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
             }
             catch (Exception e) when (e is ArgumentException or CryptographicException)
             {

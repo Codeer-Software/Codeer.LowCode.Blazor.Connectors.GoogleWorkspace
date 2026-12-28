@@ -134,9 +134,10 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 using (response)
                 {
                     var status = (int)response.StatusCode;
-                    if ((status == 429 || 500 <= status) && attempt < MaxAttempts)
+                    //Retry-After が長すぎるときは、API の要求と同じに、待たずに失敗にする (言われた時間より早く送り直さない)
+                    if ((status == 429 || 500 <= status) && attempt < MaxAttempts && (GetRetryAfter(response) ?? GetBackoff(attempt)) is var wait && wait <= MaxRetryAfter)
                     {
-                        await Delay(GetRetryAfter(response) is { } wait && wait <= MaxRetryAfter ? wait : GetBackoff(attempt), cancellationToken);
+                        await Delay(wait, cancellationToken);
                         continue;
                     }
                     var text = await ReadTextAsync(response, cancellationToken) ?? string.Empty;
@@ -181,6 +182,10 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// </summary>
         internal async Task<JsonDocument?> SendAsync(HttpMethod method, string url, JsonNode? body, bool isRead, CancellationToken cancellationToken = default)
             => (await SendAsync(method, url, body, isRead, 1, true, cancellationToken)).Json;
+
+        /// <summary>書き込みを 1 回だけ送る (429 で断られても、待ってやり直さない)。割り当てを使い切った後の後始末用。</summary>
+        internal async Task<JsonDocument?> SendWriteOnceAsync(HttpMethod method, string url, JsonNode? body, CancellationToken cancellationToken = default)
+            => (await SendAsync(method, url, body, false, MaxAttempts, true, cancellationToken)).Json;
 
         /// <summary>
         /// 書く先が、先に読んだ位置 (行番号・列の並び・タブの名前) で決まる書き込みを、1 回送る。
