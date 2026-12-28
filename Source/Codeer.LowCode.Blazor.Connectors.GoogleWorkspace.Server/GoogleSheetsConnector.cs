@@ -14,6 +14,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
     /// 更新は、行に一時の目印 (Developer Metadata) を付けて、目印で指して書く (確かめた後にほかの人が行を並べ替え・挿入・削除しても、別の行に書かない)。
     /// 削除は行番号でしか指せないので、目印の位置を読んでから、「その行に目印があること」を確かめる要求と一緒に消す (行が動いていれば何も消さず、Conflict で伝える)。
     /// 防げないのは、その間にほかの人が同じ行を消したときだけ (詰まって同じ番号に来た行を消す。消したことには気づき、WriteResultUnknown で伝える)。
+    /// 追加は、タブを読んでから足す。その間に見出しの上へ空の行を挿し込まれると、足した行が見出しの行の位置に入る (防げない。応答で気づき、WriteResultUnknown で伝える)。
     /// </summary>
     public class GoogleSheetsConnector : IDataSourceConnector
     {

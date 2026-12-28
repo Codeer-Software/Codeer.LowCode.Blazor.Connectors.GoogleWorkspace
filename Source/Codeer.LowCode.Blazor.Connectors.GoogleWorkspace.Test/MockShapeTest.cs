@@ -20,6 +20,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
 
         //Zero: タブの ID が 0。値の無いセル・0・false・エラー・計算の結果が空の数式・書式だけのセルを持つ
         //Lab: 目印を付けて書く行 (数式と書式のあるセル) / Tab 1: 引用符の要る名前 / Add・Gap・Half: 追記の位置 / Err: 打ったエラーの文字 (数式でないエラーの値)
+        //Above・Side・Edge・Head: 見出しの上に行があるタブへの追記 (範囲の行が空・範囲の外の列だけに値・範囲の中の端の列だけに値・題と空の行)
         const string Data = """
             {
               "spreadsheets": [
@@ -74,7 +75,11 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
                     {
                       "sheetId": 15, "title": "Err",
                       "rows": [ [ "Key", "Typed" ], [ "e1", { "error": "#N/A" } ], [ "e2", { "error": "#DIV/0!" } ] ]
-                    }
+                    },
+                    { "sheetId": 16, "title": "Above", "rows": [ [], [ "Key", "B" ], [ "a1", "b" ] ] },
+                    { "sheetId": 17, "title": "Side", "rows": [ [ null, null, null, null, null, null, null, "x" ], [ "Key", "B" ], [ "s1", "b" ] ] },
+                    { "sheetId": 18, "title": "Edge", "rows": [ [ null, null, "x" ], [ "Key", "B" ], [ "e1", "b" ] ] },
+                    { "sheetId": 19, "title": "Head", "rows": [ [ "title" ], [], [ "Key", "B" ], [ "t1", "b" ] ] }
                   ]
                 }
               ],
@@ -449,6 +454,41 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(response!["tableRange"]!.GetValue<string>(), Is.EqualTo("Pre!A1:D5"));
             Assert.That(response["updates"]!["updatedRange"]!.GetValue<string>(), Is.EqualTo("Pre!A6:B6"));
             Assert.That(Keys(13), Is.EqualTo(new object?[] { "Key", "k1", null, null, null, "n1" }));
+        }
+
+        [Test]
+        public void 範囲の行のセルが空なら追記は表を探さずにその行に挿し込まれる()
+        {
+            //2026-12-28 に実測。見出しの上に空の行があるタブ (範囲は 1 行目のまま)。すぐ下に見出しと行があっても、表は無い (tableRange が無い)。
+            //範囲の始まりの行に行が挿し込まれ、そこにあった空の行と、見出しから下は、1 行ずれる
+            var above = Append("Above", "[\"n1\",\"x\",1]");
+            Assert.That(Text(above), Is.EqualTo("{\"spreadsheetId\":\"shape-book\"," +
+                "\"updates\":{\"spreadsheetId\":\"shape-book\",\"updatedRange\":\"Above!A1:C1\",\"updatedRows\":1,\"updatedColumns\":3,\"updatedCells\":3}}"));
+            Assert.That(Keys(16), Is.EqualTo(new object?[] { "n1", null, "Key", "a1" }));
+            Assert.That(_mock.GetSheet(Book, 16).RowCount, Is.EqualTo(1001));
+
+            //同じ行の、範囲の外の列 (H) にだけ値があっても、同じ (その行も下へずれる)
+            var side = Append("Side", "[\"n1\",\"x\",1]");
+            Assert.That(side!["tableRange"], Is.Null);
+            Assert.That(side["updates"]!["updatedRange"]!.GetValue<string>(), Is.EqualTo("Side!A1:C1"));
+            Assert.That(Keys(17), Is.EqualTo(new object?[] { "n1", null, "Key", "s1" }));
+            Assert.That(_mock.GetSheet(Book, 17).Rows[1][7]!.Value, Is.EqualTo("x"));
+        }
+
+        [Test]
+        public void 範囲の行のどれかのセルに値があればその行から表になる()
+        {
+            //2026-12-28 に実測。範囲の中の端の列 (C) にだけ値がある行: その行から、続く行の終わりまでが表
+            var edge = Append("Edge", "[\"n1\",\"x\",1]");
+            Assert.That(edge!["tableRange"]!.GetValue<string>(), Is.EqualTo("Edge!A1:C3"));
+            Assert.That(edge["updates"]!["updatedRange"]!.GetValue<string>(), Is.EqualTo("Edge!A4:C4"));
+            Assert.That(Keys(18), Is.EqualTo(new object?[] { null, "Key", "e1", "n1" }));
+
+            //題 (A1) と空の行の下に見出しがあるタブ: 表は題のセルだけ (tableRange はセル 1 つの形)。題のすぐ下に挿し込まれ、空の行と見出しから下は、1 行ずれる
+            var head = Append("Head", "[\"n1\",\"x\",1]");
+            Assert.That(head!["tableRange"]!.GetValue<string>(), Is.EqualTo("Head!A1"));
+            Assert.That(head["updates"]!["updatedRange"]!.GetValue<string>(), Is.EqualTo("Head!A2:C2"));
+            Assert.That(Keys(19), Is.EqualTo(new object?[] { "title", "n1", null, "Key", "t1" }));
         }
 
         [Test]

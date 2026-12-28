@@ -1245,6 +1245,51 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         [Test]
+        public async Task 足す要求の直前に見出しの上へ空の行が挿し込まれて見出しの行の位置に入ったら結果不明で伝える()
+        {
+            //制限 (防げない。実測 2026-12-28 の形のモック): タブを読んだ後・足す要求の前に、ほかの人が見出しの上に空の行を挿し込んだ形。
+            //足す要求の範囲 (見出しの行の番号 = 1 行目) のセルが空なので、Google は、すぐ下の表を探さずに、1 行目に行を挿し込む (既にある行は、上書きされずに下へずれる)。
+            //行は入った後。応答に tableRange が無いことで気づいて、足した行が表の下に無いことを伝える (成功にしない)
+            EditAfterCheck(":append", s =>
+            {
+                s.Rows.Insert(0, new());
+                s.RowCount++;
+            });
+
+            var result = await _h.AddAsync("Project", "000034", FillProject);
+
+            var e = FindException(result.Exception)!;
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.WriteResultUnknown));
+            Assert.That(e.Message, Does.Contain("not under the table").And.Contain("row 1").And.Contain("do not delete it"));
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet).Select(e => e.ElementAtOrDefault(0)), Is.EqualTo(new object?[] { "000034", null, "ProjectId", "000031", "000032", "000033" }));
+            //送り直さない (行が重なる)
+            Assert.That(_h.Mock.Requests.Count(IsAppendRequest), Is.EqualTo(1));
+            //この後の読み出しは、見出しが定義と違うというエラーで止まる (足した行を見出しとして、黙って読まない)
+            var read = FindException(Assert.CatchAsync(() => _h.ListAsync("Project", null)))!;
+            Assert.That(read.Message, Does.Contain("header row"));
+        }
+
+        [Test]
+        public async Task 足す要求の直前に見出しの上へ題の行と空の行が挿し込まれると気づけずに題のすぐ下に入る()
+        {
+            //制限 (防げず、気づけない。実測 2026-12-28 の形のモック): 範囲 (1 行目) に題の文字があるので、Google は、題のセルを表と見なして、そのすぐ下に行を挿し込む。
+            //応答に tableRange があるので、表の下に入ったときと見分けられず、成功になる。足した行は、見出しより上に入る
+            EditAfterCheck(":append", s =>
+            {
+                s.Rows.Insert(0, new());
+                s.Rows.Insert(0, new() { MockHarness.Cell("案件の台帳") });
+                s.RowCount += 2;
+            });
+
+            AssertSucceeded(await _h.AddAsync("Project", "000034", FillProject));
+
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet).Select(e => e.ElementAtOrDefault(0)), Is.EqualTo(new object?[] { "案件の台帳", "000034", null, "ProjectId", "000031", "000032", "000033" }));
+            //この後の読み出しは、見出しのエラーで止まる
+            var read = FindException(Assert.CatchAsync(() => _h.ListAsync("Project", null)))!;
+            Assert.That(read.Message, Does.Contain("header row"));
+        }
+
+        [Test]
         public async Task トークンの寿命が5分より短くても更新できる()
         {
             //ふつうの要求は、期限の 5 分前でトークンを取り直すので、寿命が 5 分以下のトークンは、要求のたびに取り直す。

@@ -675,6 +675,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// <summary>
         /// 行を 1 つ足す (values:append・RAW・INSERT_ROWS)。値は見出しの全部の列 (左から順)。
         /// 応答の updatedRows が 1 でなければ結果不明 (WriteResultUnknown)。送り直さない。
+        /// 応答に tableRange が無いときも結果不明: Google が表を見つけられずに、見出しの行の位置に行を挿し込んだ (タブを読んだ後に、見出しの上へ空の行を挿し込まれた・見出しの行を空にされた)。
+        /// 行は入った後なので、防げない。足した行が表の下に無いことを伝える。
         /// 戻り値が false なら、何も書かれていない: 429 で断られて待った・送る前にトークンが使えなくなっていた・401 で断られた (<see cref="GoogleClient.SendPositionalWriteAsync"/>)。
         /// 書く先はタブの名前と列の位置で決まるので、同じ要求を送り直さない: 呼ぶ側が、タブを読み直して (名前・見出し・キーの重なり・行数)、attempt を 1 つ増やして呼び直す。
         /// </summary>
@@ -691,6 +693,14 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             if (updatedRows != 1)
                 throw new GoogleWorkspaceException($"{Owner}: Google accepted the append to table '{table}' but did not report one appended row. " +
                     "The row may have been written. Check the tab before retrying.", GoogleWorkspaceErrorKind.WriteResultUnknown);
+            //実測: 表が見つかれば、応答に tableRange がある。無いのは、範囲 (見出しの行の A 列から最後の列まで) のセルに値が 1 つも無かったとき。
+            //Google は、すぐ下に表があっても探さずに、範囲の行に行を挿し込む (そこにあった行から下は、上書きされずに 1 行ずれる)。足した行は、表の下でなく、見出しの行の位置にある。
+            //タブを読んだときは見出しがあったので、その後に、見出しの上へ空の行を挿し込まれたか、見出しの行を空にされた。題のある行を挿し込まれて、題のすぐ下に入った形は、tableRange があるので、ここでは見分けられない
+            if (!json!.RootElement.TryGetProperty("tableRange", out _))
+                throw new GoogleWorkspaceException($"{Owner}: the row was added to the tab of table '{table}', but not under the table. Google put it in row {Settings.HeaderRow.ToString(CultureInfo.InvariantCulture)} " +
+                    "(the header row of the connection), because that row was empty at that moment: someone inserted rows above the header row, or cleared it, while saving. " +
+                    "The rows below moved down and nothing was overwritten. Fix the header row in the spreadsheet, and move the added row under the table (do not delete it).",
+                    GoogleWorkspaceErrorKind.WriteResultUnknown);
             return true;
         }
 

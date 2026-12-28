@@ -696,27 +696,34 @@ namespace GoogleWorkspace.Mock
         //values.append (RAW・INSERT_ROWS)。実測 (REQ-01 の 19・20・22) の形:
         //表 (tableRange) は、範囲の始まりの行から下で最初の、値のある行のかたまり (全部が空の行の手前まで)。そのすぐ下に行を挿し込む。
         //途中に全部が空の行があれば、その上に入り、空の行とその下の行は下へずれる (既にある値を上書きしない)。
+        //実測 (2026-12-28): 範囲のセル (範囲の行と列の中) に値が 1 つも無ければ、表は無い。すぐ下の行や、同じ行の範囲の外の列に値があっても、
+        //範囲の始まりの行に行を挿し込み (そこにあった行は下へずれる)、tableRange を返さない。範囲の中のどれかの列に値があれば、その行から表になる
         //null のセルは書かず、数えない。"" のセルは値の無いセルになるが、数える。updatedRange は最後の null でない列まで
         MockResponse Append(MockSpreadsheet spreadsheet, string range, Dictionary<string, string> query, string body)
         {
             if (query.GetValueOrDefault("valueInputOption") != "RAW") throw new MockError(400, "The mock supports only valueInputOption=RAW.");
             if (query.GetValueOrDefault("insertDataOption") != "INSERT_ROWS") throw new MockError(400, "The mock supports only insertDataOption=INSERT_ROWS.");
-            var (sheet, firstRow, _, firstColumn, _) = ParseRange(spreadsheet, range);
+            var (sheet, firstRow, lastRow, firstColumn, lastColumn) = ParseRange(spreadsheet, range);
             //実測: 列を保護しているタブは、その列に値を書かなくても (null でも)、行を挿し込めない。前置きは付かない
             if (sheet.ProtectedColumns.Count != 0) throw new MockError(400, ProtectedMessage);
             var values = (JsonNode.Parse(body)?["values"] as JsonArray) ?? throw new MockError(400, "values is required.");
             var tableFirst = Math.Max(firstRow, 1);
             while (tableFirst <= sheet.Rows.Count && sheet.IsEmptyRow(tableFirst)) tableFirst++;
-            var hasTable = tableFirst <= sheet.Rows.Count;
+            var rangeHasValue = Enumerable.Range(Math.Max(firstRow, 1), Math.Max(0, Math.Min(lastRow, sheet.Rows.Count) - Math.Max(firstRow, 1) + 1))
+                .Any(r => sheet.Rows[r - 1].Skip(firstColumn - 1).Take(lastColumn is { } last ? last - firstColumn + 1 : int.MaxValue).Any(e => e is { IsEmpty: false }));
+            var hasTable = rangeHasValue && tableFirst <= sheet.Rows.Count;
             var tableLast = tableFirst;
             while (hasTable && !sheet.IsEmptyRow(tableLast + 1)) tableLast++;
-            //値のある行が無いタブ (実物で見ていない) は、範囲の始まりの行に挿し込み、tableRange を返さない
+            //範囲のセルに値が無いとき (値のある行が 1 つも無いタブも) は、範囲の始まりの行に挿し込み、tableRange を返さない
             var at = hasTable ? tableLast + 1 : Math.Max(firstRow, 1);
             var result = new JsonObject { ["spreadsheetId"] = spreadsheet.SpreadsheetId };
             if (hasTable)
             {
-                var tableLastColumn = Enumerable.Range(tableFirst, tableLast - tableFirst + 1).Max(r => LastValueColumn(sheet.Rows[r - 1]));
-                result["tableRange"] = A1Range(sheet, firstColumn, tableFirst, Math.Max(firstColumn, tableLastColumn), tableLast);
+                var tableLastColumn = Math.Max(firstColumn, Enumerable.Range(tableFirst, tableLast - tableFirst + 1).Max(r => LastValueColumn(sheet.Rows[r - 1])));
+                //セル 1 つだけの表は、Title!A1 の形 (実測。A1:A1 にならない)
+                result["tableRange"] = tableFirst == tableLast && tableLastColumn == firstColumn
+                    ? RangeTitle(sheet.Title) + "!" + ColumnLetter(firstColumn) + tableFirst.ToString(CultureInfo.InvariantCulture)
+                    : A1Range(sheet, firstColumn, tableFirst, tableLastColumn, tableLast);
             }
             var count = 0;
             var cellCount = 0;

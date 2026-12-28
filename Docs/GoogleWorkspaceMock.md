@@ -59,7 +59,7 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
 | `POST /token` | jwt-bearer。JWT の `aud`・有効期間 (1 時間まで)・登録した鍵なら署名を確かめ、`mock-access-token-N` を返す |
 | `GET /v4/spreadsheets/{id}` | タブの情報 (`sheetId`・`title`・`index`・`sheetType`・`gridProperties`)。`fields` に `data` があればセルの実効値・書式・数式・エラー (`effectiveValue.errorValue`) (`ranges` の範囲)。全部空の行は `{}`、行の末尾の空のセルとタブの末尾の空の行は省く |
 | `GET /v4/spreadsheets/{id}/values/{range}` | 値。`UNFORMATTED_VALUE` + `SERIAL_NUMBER` と `FORMULA` だけ。末尾の空のセル・行は省く |
-| `POST .../values/{range}:append` | `RAW`・`INSERT_ROWS` だけ。範囲の始まりの行から続く行のかたまり (表) のすぐ下に行を挿し込む。応答は `tableRange` と `updates` |
+| `POST .../values/{range}:append` | `RAW`・`INSERT_ROWS` だけ。範囲の始まりの行から続く行のかたまり (表) のすぐ下に行を挿し込む。応答は `tableRange` と `updates`。範囲のセルに値が無ければ、範囲の始まりの行に挿し込み、`tableRange` は無い |
 | `POST .../values:batchUpdate` | セルの書き込み (`RAW`) |
 | `POST .../values:batchGetByDataFilter` | 目印 (Developer Metadata の ID か key / value) の付いた行を読む。応答は `valueRanges[].valueRange` (`range` は `タイトル!A{行}:Z{行}`。引用符は要る名前のときだけ)。合う目印が無ければ `spreadsheetId` だけ。範囲のフィルター (`gridRange`。1 行を丸ごと指す形だけ) も一緒に送れて、要素ごとに、合ったフィルターが `dataFilters` に写る (範囲の要素を先に返す。実物の順は決まっていない) |
 | `POST .../values:batchUpdateByDataFilter` | 目印の付いた行に書く (`RAW`・`null` のセルは書かない)。応答は `totalUpdatedRows`・`totalUpdatedColumns`・`totalUpdatedCells`・`totalUpdatedSheets`・`responses[]`。合う目印が無ければ `spreadsheetId` だけ (エラーにしない)。書き込みのスコープが要る |
@@ -97,7 +97,7 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
 | `values:batchGetByDataFilter` | `range` は A 列からタブの幅の最後の列まで (26 列のタブなら `Lab!A5:Z5`)。`values` は行の末尾の空の列を省く。数式は `=` で始まる文字 (`FORMULA`)。文字として入っている `=1+1` も、同じ文字で返る (数式と見分けられない)。合う目印が無ければ `valueRanges` が無い |
 | 読むだけのスコープ (`spreadsheets.readonly`) | グリッドの読み出しは通る。`values:batchGetByDataFilter` と `GET developerMetadata/{id}` は 403 `PERMISSION_DENIED` (`Request had insufficient authentication scopes.`)。書き込みも 403 (2026-12-21 の実測) |
 | `values:batchUpdateByDataFilter` | `null` のセルは書かず、数えない。`""` は値と数式を消し、数える。セルの書式は残る。`updatedRange` は A 列から最後の `null` でない列まで。合う目印が無ければ数の項目も `responses` も無い |
-| `values:append` | 表 (`tableRange`) は、範囲の始まりの行から続く、値のある行のかたまり (全部が空の行の手前まで。先頭の列が空でもほかの列に値があれば表に入る。`FALSE`・数式の結果・配列数式が流し込んだ値だけの行も入る)。そのすぐ下に行を挿し込み、下にある行は下へずれる (上書きしない)。`null` のセルは数えず、`""` は数える。`updatedRange` は最後の `null` でない列まで |
+| `values:append` | 表 (`tableRange`) は、範囲の始まりの行から続く、値のある行のかたまり (全部が空の行の手前まで。先頭の列が空でもほかの列に値があれば表に入る。`FALSE`・数式の結果・配列数式が流し込んだ値だけの行も入る)。そのすぐ下に行を挿し込み、下にある行は下へずれる (上書きしない)。`null` のセルは数えず、`""` は数える。`updatedRange` は最後の `null` でない列まで。**範囲のセル (範囲の行と列の中) に値が 1 つも無ければ、表は無い** (2026-12-28): すぐ下の行や、同じ行の範囲の外の列に値があっても、範囲の始まりの行に行を挿し込み (そこにあった行から下はずれる)、`tableRange` を返さない。セル 1 つだけの表の `tableRange` は `Tab!A1` の形 |
 
 ### Chat (Chat アプリの構成の「マークアップ構文」は既定の Markdown)
 
@@ -131,7 +131,9 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
 - 応答を gzip で返しません (実物は、`Accept-Encoding: gzip` を付けると gzip で返します。コネクターの既定の送信は付けます)
 - 引用符の要るタブの名前は「英数字と `_` 以外を含む名前」としています。実物は、空白を含む名前のほかに、セルの番地に見える名前 (`R2` など) にも引用符を付けます (2026-12-21 の実測。`'R2'!A3:F3`)。
   モックは付けません (`R2!A3:F3`)。コネクターは応答の `range` の `!` より後ろしか使わないので、動きには効きません
-- 値のある行が 1 つも無いタブへの `values:append` (範囲の始まりの行に挿し込み、`tableRange` を返さない) と、書くセルが 1 つも無い `values:batchUpdateByDataFilter` (合う目印が無いときと同じ応答) は、実物で見ていません。コネクターはどちらも送りません
+- 書くセルが 1 つも無い `values:batchUpdateByDataFilter` (合う目印が無いときと同じ応答) は、実物で見ていません。コネクターは送りません
+- `values:append` の範囲が 2 行以上のとき・範囲より上に表が続いているときの表の探し方は、実物で見ていません (モックは、範囲のどこかのセルに値があれば、範囲の始まりの行から下で最初の、値のある行のかたまりを表にします)。コネクターの範囲は、いつも見出しの 1 行です
+- セルを消して上に詰める・セルを挿し込んで下にずらす要求 (`deleteRange`・`insertRange`) は、作っていません (実物では、目印が動かないことを見ました。テストでは、モックのデータを直に書き換えて、同じ形を作ります)
 - Markdown として読む本文は、実測した改行の扱いだけを再現します (記号の書式・`[文字](URL)` のリンク・一覧は再現しません)。メンションの解釈 (`annotations`)・`formattedText`・`thread` も返しません
 - スペースとメンバーの一覧: 時刻 (`createTime`・`lastActiveTime`)・`spaceUri`・`customer`・`domainId`・`affiliation` は返しません。`role` はどの人も `ROLE_MEMBER` です (実物は、スペースを作った人が `ROLE_MANAGER`)。
   続きのトークンは作り物の形 (`mock-page-数字`) です。件数を書かないときの 100 件と上限の 1,000 件は、公開資料の読みです
