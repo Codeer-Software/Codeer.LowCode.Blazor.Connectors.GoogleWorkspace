@@ -55,14 +55,12 @@ $exampleDirectory = Split-Path -Parent $PSScriptRoot
 $settingsPath = Join-Path $exampleDirectory 'Design/designer.settings.Development.json'
 
 #前に -Mock で起動した PowerShell で続けて実物につなぐときに、モック用の接続文字列と Chat の設定を残さない。
-#消すのは、モック用の値のままのものだけ (その後に自分で入れた値は残す)
+#接続文字列と Chat の鍵は、モック用の値のままのときだけ消す (その後に自分で入れた値は残す)。Chat の URL は、-Mock だけが入れるので、いつも消す
 $mockKeyPath = Join-Path (Join-Path ([System.IO.Path]::GetTempPath()) 'GoogleWorkspaceExample') 'mock-service-account.json'
 if ($env:GoogleWorkspaceExample__ChatMock) {
     if ("$env:ConnectionStrings__GoogleSheets".Contains("ServiceAccountKeyFile=$mockKeyPath;")) { Remove-Item Env:ConnectionStrings__GoogleSheets -ErrorAction Ignore }
-    if ($env:GoogleChat__ServiceAccountKeyFile -eq $mockKeyPath) {
-        Remove-Item Env:GoogleChat__ServiceAccountKeyFile, Env:GoogleChat__ApiUrl, Env:GoogleChat__TokenUrl -ErrorAction Ignore
-    }
-    Remove-Item Env:GoogleWorkspaceExample__ChatMock -ErrorAction Ignore
+    if ($env:GoogleChat__ServiceAccountKeyFile -eq $mockKeyPath) { Remove-Item Env:GoogleChat__ServiceAccountKeyFile -ErrorAction Ignore }
+    Remove-Item Env:GoogleChat__ApiUrl, Env:GoogleChat__TokenUrl, Env:GoogleWorkspaceExample__ChatMock -ErrorAction Ignore
 }
 
 if ($Mock) {
