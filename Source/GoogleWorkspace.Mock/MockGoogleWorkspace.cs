@@ -51,6 +51,12 @@ namespace GoogleWorkspace.Mock
         public Action<MockRequest, MockGoogleWorkspace>? BeforeHandle { get; set; }
 
         /// <summary>
+        /// true の間、values:batchUpdateByDataFilter の応答に updatedData を入れない (includeValuesInResponse を付けた要求にも)。
+        /// 実物では見ていない形。応答から書いた行が分からないときの、コネクターの動きを確かめるために使う。
+        /// </summary>
+        public bool OmitUpdatedData { get; set; }
+
+        /// <summary>
         /// Chat の一覧 (spaces.list・spaces.members.list) の 1 ページの枠の上限。小さくすると、続きのページ (nextPageToken) を作れる。
         /// </summary>
         public int ChatMaxPageSize { get; set; } = 1000;
@@ -997,12 +1003,30 @@ namespace GoogleWorkspace.Mock
         //values:batchUpdateByDataFilter (RAW・ROWS・Metadata の行の A 列から)。実測 (REQ-01 の 29・30・71) の形:
         //null のセルは書かず、数えない。"" のセルは値と数式を消し、数える。セルの書式は残る。updatedRange は A 列から最後の null でない列まで。
         //合う Metadata が無ければ、何も書かず spreadsheetId だけを返す (totalUpdatedCells も responses も無い。エラーにならない)
+        //includeValuesInResponse を付けると、応答の要素に updatedData が入る。実測 (2026-12-28) の形: 目印の行の全体 (range は A 列からタブの幅の最後の列まで) の、書いた後の値。
+        //null を送って書かなかったセルの値も入る。行の末尾の空の列は省く。値の形は responseValueRenderOption (モックは UNFORMATTED_VALUE と FORMULA だけ)
         MockResponse BatchUpdateByDataFilter(MockSpreadsheet spreadsheet, string body)
         {
             var request = JsonNode.Parse(body) as JsonObject ?? throw new MockError(400, "Invalid body.");
             if (request["valueInputOption"]?.GetValue<string>() != "RAW") throw new MockError(400, "The mock supports only valueInputOption=RAW.");
+            var includeValues = (request["includeValuesInResponse"]?.GetValue<bool>() ?? false) && !OmitUpdatedData;
+            var render = request["responseValueRenderOption"]?.GetValue<string>() ?? "FORMATTED_VALUE";
+            if (includeValues && render is not ("UNFORMATTED_VALUE" or "FORMULA")) throw new MockError(400, "The mock supports only UNFORMATTED_VALUE and FORMULA.");
+            JsonObject UpdatedData(MockDeveloperMetadata metadata)
+            {
+                var row = metadata.RowNumber!.Value;
+                var data = new JsonObject
+                {
+                    ["range"] = A1Range(metadata.Sheet, 1, row, Math.Max(26, LastColumn(metadata.Sheet)), row),
+                    ["majorDimension"] = "ROWS",
+                };
+                var rowValues = RowValues(metadata.Row, render);
+                if (rowValues.Count != 0) data["values"] = new JsonArray(rowValues);
+                return data;
+            }
             var responses = new JsonArray();
             var cellsUpdated = 0;
+            var rowsUpdated = 0;
             var sheetsUpdated = new HashSet<MockSheet>();
             var columnsUpdated = new HashSet<(MockSheet, int)>();
             var dataIndex = -1;
@@ -1016,8 +1040,20 @@ namespace GoogleWorkspace.Mock
                 if (1 < values.Count) throw new MockError(400, "The mock supports only one row.");
                 var cells = values.Count == 0 ? new List<JsonNode?>() : (values[0] as JsonArray ?? new()).ToList();
                 var written = Enumerable.Range(0, cells.Count).Where(c => cells[c] != null).ToList();
-                //書くセルが 1 つも無い (全部 null) 要求は実物で見ていない。モックは、合う行が無いときと同じ応答にする
-                if (written.Count == 0) continue;
+                //書くセルが 1 つも無い (全部 null) 要求。実測 (2026-12-28。includeValuesInResponse つき): 200 で、要素は updatedRange (目印の行の A 列のセル 1 つ)・dataFilter・updatedData だけ。
+                //数 (updatedRows・updatedCells) は無く、外側は totalUpdatedSheets だけ (totalUpdatedCells は無い)。includeValuesInResponse を付けない形は見ていない (モックは、updatedData を外すだけ)
+                if (written.Count == 0)
+                {
+                    foreach (var metadata in matched)
+                    {
+                        var row = metadata.RowNumber!.Value;
+                        var response = new JsonObject { ["updatedRange"] = RangeTitle(metadata.Sheet.Title) + "!A" + row.ToString(CultureInfo.InvariantCulture), ["dataFilter"] = filter.DeepClone() };
+                        if (includeValues) response["updatedData"] = UpdatedData(metadata);
+                        responses.Add(response);
+                        sheetsUpdated.Add(metadata.Sheet);
+                    }
+                    continue;
+                }
                 //実測: 保護した列のセルに書く要求は断られる (保護していない列だけなら通る)
                 if (matched.Any(m => written.Any(m.Sheet.ProtectedColumns.Contains)))
                     throw new MockError(400, "Invalid dataFilterValueRange[" + dataIndex.ToString(CultureInfo.InvariantCulture) + "]: " + ProtectedMessage);
@@ -1034,22 +1070,28 @@ namespace GoogleWorkspace.Mock
                     }
                     cellsUpdated += written.Count;
                     sheetsUpdated.Add(metadata.Sheet);
-                    responses.Add(new JsonObject
+                    var response = new JsonObject
                     {
                         ["updatedRange"] = A1Range(metadata.Sheet, 1, row, written[^1] + 1, row),
                         ["updatedRows"] = 1,
                         ["updatedColumns"] = written.Count,
                         ["updatedCells"] = written.Count,
                         ["dataFilter"] = filter.DeepClone(),
-                    });
+                    };
+                    if (includeValues) response["updatedData"] = UpdatedData(metadata);
+                    responses.Add(response);
+                    rowsUpdated++;
                 }
             }
             var result = new JsonObject { ["spreadsheetId"] = spreadsheet.SpreadsheetId };
             if (responses.Count != 0)
             {
-                result["totalUpdatedRows"] = responses.Count;
-                result["totalUpdatedColumns"] = columnsUpdated.Count;
-                result["totalUpdatedCells"] = cellsUpdated;
+                if (0 < cellsUpdated)
+                {
+                    result["totalUpdatedRows"] = rowsUpdated;
+                    result["totalUpdatedColumns"] = columnsUpdated.Count;
+                    result["totalUpdatedCells"] = cellsUpdated;
+                }
                 result["totalUpdatedSheets"] = sheetsUpdated.Count;
                 result["responses"] = responses;
             }

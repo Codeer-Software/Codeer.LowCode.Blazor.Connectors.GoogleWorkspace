@@ -161,6 +161,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// 行を書き換える。タブを読んでキーで行を決め (複数あればエラー)、版 (ExpectedVersion)・ほかの条件 (Where) に合うことを確かめ、
         /// 行に一時の目印 (Developer Metadata) を付け、目印の行を数式のまま読んでキーが変わっていないこと・書くセルに数式が無いことを確かめてから、
         /// 目印で行を指して書く列のセルだけを書く (values:batchUpdateByDataFilter・RAW)。目印は行と一緒に動くので、確かめてから書くまでの間に行が並べ替えられても別の行には書かない。
+        /// 確かめてから書くまでの間 (続けて送る 2 つの要求の間) に、行の番号を変えない編集 (上書きの貼り付け・セルを消して上に詰める) で、目印の行に別のレコードが来たときだけは、そのレコードに書く (防げない)。
+        /// 書く要求の応答の、行のキーで気づき、WriteResultUnknown で伝える。
         /// </summary>
         public async Task<ConnectorUpdateResult> UpdateAsync(ConnectorUpdateCommand command)
         {
@@ -197,12 +199,15 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                             return new ConnectorUpdateResult { IsUpdated = false };
                         if (values.Count == 0) return new ConnectorUpdateResult { IsUpdated = true };
 
+                        //書いた後の行のキー (キーを変える更新なら、新しいキーの、セルに書いて読み直したときの値)
+                        var writtenKey = key;
                         //キーを変える更新は、ほかの行と重ならないこと
                         if (values.TryGetValue(definition.KeyColumn, out var newKey))
                         {
                             if (newKey == null || newKey is string { Length: 0 } || !SheetsValues.TryConvert(definition.Key.Type, newKey, out var newKeyConverted))
                                 throw new GoogleWorkspaceException($"The key column '{definition.KeyColumn}' of table '{definition.Name}' cannot be made empty.", GoogleWorkspaceErrorKind.InvalidRequest);
-                            var other = FindRow(definition, sheet, SheetsValues.ToStored(definition.Key.Type, newKeyConverted));
+                            writtenKey = SheetsValues.ToStored(definition.Key.Type, newKeyConverted);
+                            var other = FindRow(definition, sheet, writtenKey);
                             if (0 <= other && other != index)
                                 throw new GoogleWorkspaceException($"Table '{definition.Name}' already has a row with the same key.", GoogleWorkspaceErrorKind.Conflict);
                         }
@@ -214,9 +219,19 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
 
                         anchor ??= await _connection.CreateRowAnchorAsync(definition.Name, definition.SheetId, sheet.RowNumbers[index]);
                         if (await CheckAnchoredRowAsync(definition, anchor.Value, key, values.Keys, row) == null) return new ConnectorUpdateResult { IsUpdated = false };
+                        //戻り値が null なら、429 で断られて待った・トークンが使えなかった (何も書かれていない)
+                        if (await _connection.UpdateAnchoredRowAsync(definition.Name, anchor.Value, cells, attempt) is not { } written) continue;
                         //書く前に行が消されていれば、どのセルも書かれない
-                        if (await _connection.UpdateAnchoredRowAsync(definition.Name, anchor.Value, cells, attempt) is { } updated)
-                            return new ConnectorUpdateResult { IsUpdated = 0 < updated };
+                        if (written.Updated <= 0) return new ConnectorUpdateResult { IsUpdated = false };
+                        //確かめてから書くまでの間に、目印の行のセルが別のレコードのものに替わっていた (上書きの貼り付け・セルを消して上に詰める編集。目印は行に付いたままなので、防げない)。
+                        //書いた後の行のキーで気づく。キーを書き換えられただけのときも、ここに来る (見分けられない)
+                        if (!IsKey(definition, written.RowNumber, written.Cells, writtenKey))
+                        {
+                            throw new GoogleWorkspaceException($"Table '{definition.Name}' of {Owner}: the cells of the row asked for were replaced by someone else at the same moment " +
+                                $"(pasted over, or shifted by deleting or inserting cells), so the values were written over another record, in row {written.RowNumber.ToString(CultureInfo.InvariantCulture)}. " +
+                                "Check the tab (File > Version history of the spreadsheet) and restore the row.", GoogleWorkspaceErrorKind.WriteResultUnknown);
+                        }
+                        return new ConnectorUpdateResult { IsUpdated = true };
                     }
                 }
                 finally
@@ -335,17 +350,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 throw new GoogleWorkspaceException($"The columns of the tab of table '{definition.Name}' were changed while saving (a column was added, removed, renamed or moved). Nothing was written. Try again.",
                     GoogleWorkspaceErrorKind.Conflict);
             }
-            var keyColumn = definition.Key;
-            object? current;
-            try
-            {
-                current = keyColumn.Index < cells.Count ? SheetsValues.FromValue(definition.Name, keyColumn, rowNumber, cells[keyColumn.Index]) : null;
-            }
-            catch (GoogleWorkspaceException)
-            {
-                current = null;
-            }
-            if (current == null || SheetsValues.Compare(current, key) != 0)
+            if (!IsKey(definition, rowNumber, cells, key))
                 throw new GoogleWorkspaceException($"The rows of table '{definition.Name}' were moved while writing (the key of the row changed). " +
                     "Nothing was written. Try again.", GoogleWorkspaceErrorKind.Conflict);
             foreach (var name in writeColumns)
@@ -360,6 +365,22 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                     "Update the Google Sheets metadata (the column becomes read-only).", GoogleWorkspaceErrorKind.InvalidRequest);
             }
             return rowNumber;
+        }
+
+        //数式のまま読んだ行 (目印の行の確かめ・書く要求の応答) のキーのセルが、そのキーか。読めない値・空は、違う、とする
+        static bool IsKey(SheetsTableDefinition definition, int rowNumber, IReadOnlyList<JsonElement> cells, object key)
+        {
+            var keyColumn = definition.Key;
+            object? current;
+            try
+            {
+                current = keyColumn.Index < cells.Count ? SheetsValues.FromValue(definition.Name, keyColumn, rowNumber, cells[keyColumn.Index]) : null;
+            }
+            catch (GoogleWorkspaceException)
+            {
+                current = null;
+            }
+            return current != null && SheetsValues.Compare(current, key) == 0;
         }
 
         //キーで行を探す (無ければ -1)。キーは読むときに重なりを確かめてある

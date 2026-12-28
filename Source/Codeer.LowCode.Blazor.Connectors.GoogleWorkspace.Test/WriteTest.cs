@@ -416,6 +416,87 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         [Test]
+        public async Task 確かめた後に行のセルが上へ詰められて別のレコードに書いたら結果不明で伝える()
+        {
+            //制限 (防げない): 確かめの後・書く要求の前に、上の行 (000031) のセルが消されて上に詰められた形。行の番号は変わらないので、目印は 3 行目に付いたまま (実測 2026-12-28)。
+            //3 行目には 000033 のセルが来ていて、書く要求は、そのレコードに書く。書く要求の応答 (updatedData) の、行のキーで気づいて伝える (成功にしない)
+            EditAfterCheck("/values:batchUpdateByDataFilter", s =>
+            {
+                for (var i = 1; i < s.Rows.Count; i++)
+                {
+                    var next = i + 1 < s.Rows.Count ? s.Rows[i + 1].ToList() : new List<MockCell?>();
+                    s.Rows[i].Clear();
+                    s.Rows[i].AddRange(next);
+                }
+            });
+
+            var result = await _h.UpdateAsync("Project", "000032", d => d.Fields["Name"] = new TextFieldData { Value = "書き換えた名前" });
+
+            var e = FindException(result.Exception)!;
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.WriteResultUnknown));
+            Assert.That(e.Message, Does.Contain("written over another record").And.Contain("in row 3").And.Contain("Version history"));
+            //文言にキーの値は入れない
+            Assert.That(e.Message, Does.Not.Contain("000032").And.Not.Contain("000033"));
+            var rows = _h.Rows(MockHarness.ProjectsSheet);
+            Assert.That(rows[1][0], Is.EqualTo("000032"));
+            Assert.That(rows[2].Take(2), Is.EqualTo(new object?[] { "000033", "書き換えた名前" }));
+            //送り直さない・目印は残さない
+            Assert.That(_h.Mock.Requests.Count(IsUpdateRequest), Is.EqualTo(1));
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+        }
+
+        [Test]
+        public async Task 確かめた後に別のレコードを上書きで貼り付けられて書いたら結果不明で伝える()
+        {
+            //制限 (防げない): 上書きの貼り付けでも、目印は動かない (実測)。確かめの前なら、キーの見比べで Conflict になる
+            EditAfterCheck("/values:batchUpdateByDataFilter", s =>
+            {
+                s.SetCell(3, 0, MockHarness.Cell("000050"));
+                s.SetCell(3, 1, MockHarness.Cell("貼り付けた行"));
+            });
+
+            var result = await _h.UpdateAsync("Project", "000032", d => d.Fields["Status"] = new TextFieldData { Value = "完了" });
+
+            var e = FindException(result.Exception)!;
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.WriteResultUnknown));
+            Assert.That(e.Message, Does.Contain("written over another record").And.Contain("in row 3"));
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet)[2].Take(4), Is.EqualTo(new object?[] { "000050", "貼り付けた行", _h.Rows(MockHarness.ProjectsSheet)[2][2], "完了" }));
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+        }
+
+        [Test]
+        public async Task キーを変える更新は書いた後の行を新しいキーで確かめる()
+        {
+            //書く要求の応答の行のキーは、書いた後の値。キーを変える更新を、別のレコードに書いたことにしない
+            var existing = _h.Rows(MockHarness.RequestsSheet)[1][0]!;
+            var result = await _h.Connector.UpdateAsync(new ConnectorUpdateCommand
+            {
+                TableName = "Requests",
+                Key = new() { new() { ColumnName = "OperationId", Value = existing } },
+                Values = new() { new() { ColumnName = "OperationId", Value = "op-renamed" }, new() { ColumnName = "Title", Value = "名前を変えた依頼" } },
+            });
+
+            Assert.That(result.IsUpdated, Is.True);
+            Assert.That(_h.Rows(MockHarness.RequestsSheet)[1].Take(1), Is.EqualTo(new object?[] { "op-renamed" }));
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+        }
+
+        [Test]
+        public async Task 書く要求の応答に書いた行が無ければ結果不明で伝える()
+        {
+            //実物では見ていない形 (実測では、includeValuesInResponse を付けた要求の応答に、いつも updatedData があった)。書いた行のキーを確かめられないので、成功にしない
+            _h.Mock.OmitUpdatedData = true;
+
+            var result = await _h.UpdateAsync("Project", "000032", d => d.Fields["Status"] = new TextFieldData { Value = "完了" });
+
+            var e = FindException(result.Exception)!;
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.WriteResultUnknown));
+            Assert.That(e.Message, Does.Contain("does not tell whether the row was written"));
+            Assert.That(_h.Mock.Requests.Count(IsUpdateRequest), Is.EqualTo(1));
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+        }
+
+        [Test]
         public async Task 削除は目印の今の位置の行を消す()
         {
             //読んだ後・目印を付けた後 (目印の行を読む前) に上へ行が挿し込まれても、目印の今の位置を消す

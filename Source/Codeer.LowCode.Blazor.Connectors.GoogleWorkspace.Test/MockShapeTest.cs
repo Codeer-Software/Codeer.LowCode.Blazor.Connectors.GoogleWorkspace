@@ -141,12 +141,20 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         JsonNode? ReadMarked(long id)
             => Send("POST", Root + "/values:batchGetByDataFilter", new JsonObject { ["dataFilters"] = new JsonArray(Lookup(id)), ["majorDimension"] = "ROWS", ["valueRenderOption"] = "FORMULA" });
 
-        JsonNode? WriteMarked(long id, string row)
-            => Send("POST", Root + "/values:batchUpdateByDataFilter", new JsonObject
+        JsonNode? WriteMarked(long id, string row, string? responseRender = null)
+        {
+            var body = new JsonObject
             {
                 ["valueInputOption"] = "RAW",
                 ["data"] = new JsonArray(new JsonObject { ["dataFilter"] = Lookup(id), ["majorDimension"] = "ROWS", ["values"] = new JsonArray(JsonNode.Parse(row)) }),
-            });
+            };
+            if (responseRender != null)
+            {
+                body["includeValuesInResponse"] = true;
+                body["responseValueRenderOption"] = responseRender;
+            }
+            return Send("POST", Root + "/values:batchUpdateByDataFilter", body);
+        }
 
         JsonNode? Append(string title, string row)
         {
@@ -301,6 +309,34 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(second["responses"]![0]!["updatedRange"]!.GetValue<string>(), Is.EqualTo("Lab!A2:D2"));
             row = _mock.GetSheet(Book, 7).Rows[1];
             Assert.That(row.Select(e => e?.Formula ?? e?.Value), Is.EqualTo(new object?[] { "k1", "b2", null, 3m, "=D2*2" }));
+        }
+
+        [Test]
+        public void 目印の行に書く要求にincludeValuesInResponseを付けると書いた後の行の全体が返る()
+        {
+            //2026-12-28 に実測: updatedData は、目印の行の全体 (範囲は A 列からタブの幅の最後の列まで)。null を送って書かなかったセル (キー・数式の列) の、書いた後の値も入る
+            var (id, _) = Mark(7, 2);
+            var lookup = "{\"developerMetadataLookup\":{\"metadataId\":" + id + "}}";
+
+            Assert.That(Text(WriteMarked(id, "[null,\"b1\",null,2,null]", "FORMULA")), Is.EqualTo(
+                "{\"spreadsheetId\":\"shape-book\",\"totalUpdatedRows\":1,\"totalUpdatedColumns\":2,\"totalUpdatedCells\":2,\"totalUpdatedSheets\":1," +
+                "\"responses\":[{\"updatedRange\":\"Lab!A2:D2\",\"updatedRows\":1,\"updatedColumns\":2,\"updatedCells\":2,\"dataFilter\":" + lookup + "," +
+                "\"updatedData\":{\"range\":\"Lab!A2:Z2\",\"majorDimension\":\"ROWS\",\"values\":[[\"k1\",\"b1\",\"=B2\",2,\"=D2*2\"]]}}]}"));
+
+            //付けなければ、updatedData は無い (目印の行に書くとnullの列は書かれず数えられない)。後ろの列を送らなくても、行の全体が返る
+            var short1 = WriteMarked(id, "[null,\"b2\"]", "FORMULA")!["responses"]![0]!;
+            Assert.That(short1["updatedRange"]!.GetValue<string>(), Is.EqualTo("Lab!A2:B2"));
+            Assert.That(Text(short1["updatedData"]!["values"]), Is.EqualTo("[[\"k1\",\"b2\",\"=B2\",2,\"=D2*2\"]]"));
+
+            //行のセルが別のレコードのものに替わっていれば (目印は行に付いたまま)、書かなかったキーのセルに、いまその行にあるキーが返る
+            _mock.EditSheet(Book, 7, s => s.SetCell(2, 0, MockCell.FromJson(JsonValue.Create("k9"))));
+            Assert.That(Text(WriteMarked(id, "[null,\"b3\"]", "FORMULA")!["responses"]![0]!["updatedData"]!["values"]), Is.EqualTo("[[\"k9\",\"b3\",\"=B2\",2,\"=D2*2\"]]"));
+
+            //全部の列が null の行: 数 (updatedRows・updatedCells・totalUpdatedCells) の無い応答。updatedRange は、目印の行の A 列のセル 1 つ
+            Assert.That(Text(WriteMarked(id, "[null,null,null,null]", "FORMULA")), Is.EqualTo(
+                "{\"spreadsheetId\":\"shape-book\",\"totalUpdatedSheets\":1,\"responses\":[{\"updatedRange\":\"Lab!A2\",\"dataFilter\":" + lookup + "," +
+                "\"updatedData\":{\"range\":\"Lab!A2:Z2\",\"majorDimension\":\"ROWS\",\"values\":[[\"k9\",\"b3\",\"=B2\",2,\"=D2*2\"]]}}]}"));
+            Assert.That(_status, Is.EqualTo(200));
         }
 
         [Test]

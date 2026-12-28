@@ -864,12 +864,18 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// 応答から書けたかが分からなければ WriteResultUnknown (「行が無かった」にすると、書けているのに失敗と伝えることになる)。
         /// 戻り値が null なら、何も書かれていない: 429 で断られて待った・送る前にトークンが使えなくなっていた・401 で断られた (<see cref="GoogleClient.SendPositionalWriteAsync"/>)。
         /// 値は A 列からの位置で書くので、同じ要求を送り直さない: 呼ぶ側が、見出し・キー・書くセルを確かめ直して、attempt を 1 つ増やして呼び直す。
+        /// 書いた後の行のセル (Cells。数式のまま) と行番号も返す (includeValuesInResponse)。実測: 応答の updatedData は、目印の行の全体で、null を送って書かなかったセルの値も入る。
+        /// 確かめてから書くまでの間に、行の番号を変えない編集 (上書きの貼り付け・セルを消して上に詰める) で、目印の行に別のレコードが来ていれば、そのレコードのキーが返る
+        /// (目印は行に付いたままなので、防げない。呼ぶ側が、キーを見比べて、書いた後に気づく)。
         /// </summary>
-        internal async Task<int?> UpdateAnchoredRowAsync(string table, long metadataId, JsonArray row, int attempt = 1)
+        internal async Task<(int Updated, int RowNumber, List<JsonElement> Cells)?> UpdateAnchoredRowAsync(string table, long metadataId, JsonArray row, int attempt = 1)
         {
             var body = new JsonObject
             {
                 ["valueInputOption"] = "RAW",
+                //確かめ (ReadAnchoredRowAsync) と同じ読み方。要求は増えない (応答が、行 1 つの分だけ大きくなる)
+                ["includeValuesInResponse"] = true,
+                ["responseValueRenderOption"] = "FORMULA",
                 ["data"] = new JsonArray(new JsonObject
                 {
                     ["dataFilter"] = AnchorFilter(metadataId),
@@ -884,10 +890,19 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             {
                 if (json.RootElement.TryGetProperty("totalUpdatedCells", out var cells))
                 {
-                    if (cells.ValueKind == JsonValueKind.Number && cells.TryGetInt32(out var n)) return n;
+                    if (cells.ValueKind == JsonValueKind.Number && cells.TryGetInt32(out var n))
+                    {
+                        if (n <= 0) return (0, 0, new());
+                        //書いた行の、書いた後のセル。無ければ、どの行に書いたかを確かめられない (下の例外)
+                        if (json.RootElement.TryGetProperty("responses", out var responses) && responses.ValueKind == JsonValueKind.Array && responses.GetArrayLength() == 1 &&
+                            responses[0].TryGetProperty("updatedData", out var data) && data.ValueKind == JsonValueKind.Object &&
+                            data.TryGetProperty("range", out var range) && range.ValueKind == JsonValueKind.String && FirstRowOf(range.GetString() ?? string.Empty) is { } rowNumber &&
+                            data.TryGetProperty("values", out var values) && values.ValueKind == JsonValueKind.Array && values.GetArrayLength() == 1 && values[0].ValueKind == JsonValueKind.Array)
+                            return (n, rowNumber, values[0].EnumerateArray().Select(e => e.Clone()).ToList());
+                    }
                 }
                 //合う目印が無ければ、spreadsheetId だけが返る (実測)
-                else if (json.RootElement.TryGetProperty("spreadsheetId", out _)) return 0;
+                else if (json.RootElement.TryGetProperty("spreadsheetId", out _)) return (0, 0, new());
             }
             throw new GoogleWorkspaceException($"{Owner}: Google accepted the update of table '{table}', but the response does not tell whether the row was written. Check the tab before retrying.",
                 GoogleWorkspaceErrorKind.WriteResultUnknown);

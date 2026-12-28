@@ -220,7 +220,10 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(e.Message, Does.Contain("A per-minute quota of the Google API was exceeded").And.Contain("This request was not processed."));
         }
 
-        const string UpdatedJson = "{\"spreadsheetId\":\"sheet-1\",\"totalUpdatedCells\":1}";
+        //更新の応答 (includeValuesInResponse つき。実測の形): 書いた行の全体が updatedData に入る
+        const string UpdatedJson = "{\"spreadsheetId\":\"sheet-1\",\"totalUpdatedRows\":1,\"totalUpdatedColumns\":1,\"totalUpdatedCells\":1,\"totalUpdatedSheets\":1," +
+            "\"responses\":[{\"updatedRange\":\"Projects!A2\",\"updatedRows\":1,\"updatedColumns\":1,\"updatedCells\":1,\"dataFilter\":{\"developerMetadataLookup\":{\"metadataId\":1}}," +
+            "\"updatedData\":{\"range\":\"Projects!A2:Z2\",\"majorDimension\":\"ROWS\",\"values\":[[\"x\"]]}}]}";
 
         static bool IsRowWrite(FakeRequest request) => request.Method == HttpMethod.Post && !IsToken(request);
 
@@ -235,7 +238,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
 
             //持ち回りの期限 (本当の期限の 5 分前) を過ぎても、本当の期限までは、持っているトークンで送る (取り直さない)
             _now = _now.AddMinutes(57);
-            Assert.That(await connection.UpdateAnchoredRowAsync("Projects", 1, new JsonArray("x")), Is.EqualTo(1));
+            Assert.That((await connection.UpdateAnchoredRowAsync("Projects", 1, new JsonArray("x")))?.Updated, Is.EqualTo(1));
             Assert.That(connection.TokenRequestCount, Is.EqualTo(1));
 
             //本当の期限を過ぎたら、送らずに戻る
@@ -255,7 +258,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
 
             //読み出しが取り直した後は、送る
             await connection.GetSheetsAsync();
-            Assert.That(await connection.UpdateAnchoredRowAsync("Projects", 1, new JsonArray("x"), attempt: 2), Is.EqualTo(1));
+            Assert.That((await connection.UpdateAnchoredRowAsync("Projects", 1, new JsonArray("x"), attempt: 2))?.Updated, Is.EqualTo(1));
             Assert.That(connection.TokenRequestCount, Is.EqualTo(2));
         }
 
@@ -420,7 +423,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             //実測の形: 200 で spreadsheetId だけ
             var fake = Fake((_, _) => FakeHandler.Json(HttpStatusCode.OK, "{\"spreadsheetId\":\"sheet-1\"}"));
 
-            Assert.That(await Create(fake, true).UpdateAnchoredRowAsync("Projects", 77, new JsonArray("x")), Is.EqualTo(0));
+            Assert.That((await Create(fake, true).UpdateAnchoredRowAsync("Projects", 77, new JsonArray("x")))?.Updated, Is.EqualTo(0));
         }
 
         [Test]

@@ -1123,3 +1123,102 @@ REQ-01 用のブックに、一時のタブを 3 つ作って、コネクター 
 - 追加の結果を受けて、モックの `values:append` を直した (範囲のセルに値が無ければ、表を探さずに、範囲の始まりの行に挿し込む)。コネクターは、応答に `tableRange` が無い追加を、結果不明のエラーにした。
   コネクターは、タブを読んでから足すので、初めから見出しの上に空の行があるタブには、足す要求を送らない (読み出しが、見出しのエラーで止まる)。この形になるのは、読んだ後・足す前に、ほかの人が行を挿し込んだときだけ
 - コネクターを直した後に、`Live/` の Sheets の 3 件 (読み出し 2 件と、行の追加・更新・削除の 1 件。相手は Live 用のブック) を流して、成功した (Chat の 2 件と、配列数式の表の 1 件は、環境変数を入れずに飛ばした)
+
+## `appendCells` の入る位置・更新の応答の行の値・トークンの期限 (2026-12-28)
+
+総点検 ([Reviews/GoogleWorkspace-Inspection-Result.md](../Reviews/GoogleWorkspace-Inspection-Result.md)) の 7 章の 3〜5。REQ-01 用のブックに、使い捨てのタブを 17 個足して送り、終わった後に、足した 17 個を消した (目印は残っていない。同じ時に、別の作業が足したタブ `ClbUsage1`〜`6` がブックにあり、それには触れていない)。
+列を保護した既存のタブ (`ProtCol`) にも 1 行を足して、値を消して戻した (下)。要求は、どれもサービス アカウントの API の要求で、画面の操作はしていない。コネクターは通していない。
+どれも、いまのコネクターが送っていない要求・付けていない項目の答え方で、コネクターの前提と違う所は無かった。実測の後に、5 の結果を使って、コネクターの更新に確かめを足した (この節の末尾)。
+
+### `appendCells` で足したときの位置 (7 章の 4)
+
+総点検の 5 章の案 (追加を、タブを名前で指す `values:append` から、タブを ID で指す `appendCells` に替える) のための実測。
+タブは、どれも 20 行 × 5 列 (行数を使い切ったタブだけ 3 行)。値を入れてから、次の形の要求を送った (書かない列のセルは `{}`)。
+
+```
+POST …:batchUpdate
+{"requests":[{"appendCells":{"sheetId":<タブの ID>,"rows":[{"values":[{"userEnteredValue":{"stringValue":"k3"}},{"userEnteredValue":{"stringValue":"c"}},{"userEnteredValue":{"numberValue":3}}]}],"fields":"userEnteredValue"}}]}
+```
+
+応答は、どれも 200 で `{"spreadsheetId":…,"replies":[{}]}` (**足した行の位置も、表の範囲も返らない**)。
+
+| 足す前のタブ | 入った行 | `values:append` (`INSERT_ROWS`。上の節までの実測) と比べて |
+|---|---|---|
+| 見出しと `k1`・`k2` | 4 行目 | 同じ |
+| 見出しだけ | 2 行目 | 同じ |
+| 何も無いタブ | 1 行目 | (コネクターは、見出しの無いタブに足さない) |
+| 見出し・`k1`・空の行・`far` (4 行目) | 5 行目 (`far` の下)。上の行は動かない | **違う**。`values:append` は、3 行目に挿し込んで、`far` を下へずらす |
+| 見出し・`k1` と、3〜6 行目にオフのチェックボックス (`FALSE`) と数式の 0 だけ | 7 行目 | 位置は同じ |
+| 見出し・`k1`・`k2` と、離れた A10 に注記 | **11 行目 (注記の下)** | **違う**。`values:append` は 4 行目 |
+| 見出し・`k1`・`k2` と、表の外の列の E8 に値 | **9 行目 (E8 の行の下)** | **違う**。`values:append` は 4 行目 |
+| 見出し・`k1`・`k2` と、A7 に `RAW` の `""` (見えない空の文字) | **8 行目** (空の文字のセルも、値のあるセルに数える) | `values:append` では見ていない |
+| 見出し・`k1`・`k2` と、C4:C8 に日付の書式だけ (値は無い) | 4 行目 (書式だけのセルは数えない) | 同じ |
+| 行数を使い切ったタブ (3 行) | 4 行目。タブが伸びた (3 → 4) | 同じ |
+| 配列数式 `=ARRAYFORMULA(IF(A2:A="",,B2:B*2))` の列 (キーの無い行には流し込まない) | 4 行目。流し込みの列は 6 になった (書かない列を `{}` で送っても、配列数式は壊れない) | 同じ |
+| 配列数式 `=ARRAYFORMULA(B2:B*2)` の列 (最後の行まで 0 を流し込む) | 21 行目。タブが伸びた (20 → 21) | 同じ |
+| 1・2 行目が空で、3 行目が見出し、4 行目が `k1` | 5 行目 | **違う**。`values:append` は、範囲の行 (1 行目) に挿し込む (上の節) |
+
+- **位置は、タブのどこかの列に値のある最後の行の、すぐ下。** 行は挿し込まれない (下の行はずれない)。表の列の範囲も、見出しの行も見ない
+- **足した行は、すぐ上の行の書式・チェックボックス・入力規則を引き継がない。** 見出し・`k1` (オンのチェックボックス・日付の書式)・`k2` (オフ・日付の書式) のタブに、`k3`・`{}`・`46380` を足すと、
+  4 行目のチェックボックスの列は何も無いセル (入力規則なし)、日付の列は書式なしの数値 `46380` になった。同じ形のタブに `values:append` で `["k3",null,46380]` を足すと、
+  チェックボックスの列はオフのチェックボックス (`boolValue: false` と入力規則)、日付の列は `DATE` の書式になった (応答は `tableRange: …!A1:C3`・`updatedCells: 2`)
+- 値の入り方は `RAW` と同じ: `stringValue` の `=1+1`・`000034`・`TRUE`・`2026-12-14` は文字のまま、`boolValue` は真偽
+- 無いタブの ID は 400 `INVALID_ARGUMENT` (`Invalid requests[0].appendCells: No grid with id: 99999`)
+- **列を保護したタブ** (`ProtCol`。4 列のうち C 列を保護。サービス アカウントは編集できるユーザーに入っていない): 保護していない A・B 列の 2 つのセルだけを送る `appendCells` は 200 で、4 行目に入った。
+  C 列を `{}` で挟んで D 列まで送る形は 400 (`Invalid requests[0].appendCells: You are trying to edit a protected cell or object. …`。何も書かれない)。
+  `values:append` (`INSERT_ROWS`) は、保護した列に値を書かなくても 400 (「2 回目の実測」と「保護と目印の上限の直しを実物で」)。足した行の値は `values:batchClear` で消した (タブの行数は 12 のまま。セルは何も無い状態に戻った)
+- `includeSpreadsheetInResponse` と `responseRanges` を付けた `batchUpdate` は 200 で `updatedSpreadsheet` を返した (中身から足した行を探せるかは、見ていない)
+
+### 更新の応答に、書かなかったセルの値が入るか (7 章の 5)
+
+総点検の 3 章の C の案 (確かめの後にセルを詰められて、目印の行に別のレコードが来たことに、書いた後の応答で気づく) のための実測。
+タブは、見出し (`Key`・`Name`・`Amount`・`Tax`。`Tax` は数式 `=C列*0.1`) と `k1`〜`k4` (2〜5 行目)。10 行 × 5 列。3 行目 (`k2`) に目印を付けて、コネクターの更新と同じ形の要求に `includeValuesInResponse` を足して送った。
+
+```
+POST …/values:batchUpdateByDataFilter
+{"valueInputOption":"RAW","includeValuesInResponse":true,"responseValueRenderOption":"UNFORMATTED_VALUE",
+ "data":[{"dataFilter":{"developerMetadataLookup":{"metadataId":<目印の ID>}},"majorDimension":"ROWS","values":[[null,"b2",201,null]]}]}
+```
+
+| 送った行 (`values`) | 応答の `responses[0]` (どれも 200) |
+|---|---|
+| `[null,"b1",null,null]` (描き方の指定なし) | `updatedRange: …!A3:B3`・`updatedCells: 1`・`updatedData: {"range":"…!A3:E3","majorDimension":"ROWS","values":[["k2","b1","200","20"]]}` (既定は表示の文字) |
+| `[null,"b2",201,null]` (`UNFORMATTED_VALUE`) | `updatedRange: …!A3:C3`・`updatedCells: 2`・`updatedData` の `values` は `[["k2","b2",201,20.1]]` |
+| `[null,null,202,null]` (`FORMULA`) | `updatedRange: …!A3:C3`・`updatedCells: 1`・`values` は `[["k2","b2",202,"=C3*0.1"]]` |
+| `[null,"b4"]` (後ろの列を送らない) | `updatedRange: …!A3:B3`・`updatedCells: 1`・`values` は `[["k2","b4",202,20.200000000000003]]` |
+| `[null,null,null,null]` (全部 `null`) | `updatedRange: …!A3` だけ (`updatedCells` も、外側の `totalUpdatedCells` も無い)・`updatedData` は同じ形 (`values` は行の全部) |
+| `[null,"b6",206,null]` (`includeValuesInResponse` なし = いまのコネクターの要求) | `updatedRange`・`updatedRows`・`updatedColumns`・`updatedCells`・`dataFilter` だけ (`updatedData` は無い) |
+| 3 行目のセルを上へ詰めた後 (`deleteRange` で `A3:D3`。3 行目は `k3` のセルになり、目印は 3 行目のまま) に `[null,"b7",207,null]` | `updatedCells: 2`・`values` は `[["k3","b7",207,20.700000000000003]]` (**書かなかったキーのセルに、いまその行にある `k3` が返る**) |
+
+- **`updatedData` は、目印の行の全体** (範囲は、A 列からタブの最後の列まで。書いたセルだけではない)。`null` を送って書かなかったセル (キー・数式の列) の、書いた後の値が入る。末尾の空のセルは省かれる
+- `updatedRange` は、A 列から、書いた最後の列まで (前の方の `null` の列も入る)。書いたセルの数は `updatedCells`
+- 数式の列の値は、書いた後に計算し直した結果 (`UNFORMATTED_VALUE`) か、数式の文字 (`FORMULA`)
+- 要求の数は増えない。応答が、行 1 つの分だけ大きくなる
+
+### 期限の近く・切れた後のトークン (7 章の 3)
+
+総点検の 3 章の A (トークンの取り直しの待ち) の前提のための実測。読み書きのスコープのトークンを 1 つ取り (`expires_in: 3599`)、同じトークンで、時間を置いて要求を送った。
+時間は、トークンを取った直後からの秒数 (取ってから数え始めるまでは 1 秒ほど)。タブは、見出しと 1 行の使い捨てのタブ。
+
+| 取ってから | 要求 | 応答 |
+|---|---|---|
+| 0 秒 | 読む (`GET …?fields=properties.title`) | 200 |
+| 3,320 秒 (55 分 20 秒。コネクターの持ち回りの期限 = 5 分前を過ぎた後) | 行を足す (`values:append`・`RAW`・`INSERT_ROWS`) | 200 (`tableRange` と `updatedRows: 1`。行が入った) |
+| 3,540・3,580・3,590・3,595・3,598 秒 | 読む | どれも 200 |
+| 3,600・3,602・3,605・3,610・3,620・3,640 秒 (`expires_in` を過ぎた後) | 読む | **どれも 200** |
+| 3,700 秒 | 読む | **401** `UNAUTHENTICATED`。`error.details` に `reason: ACCESS_TOKEN_EXPIRED`・`domain: googleapis.com`・`metadata` (`service: sheets.googleapis.com`・`method: google.apps.sheets.v4.SpreadsheetsService.GetSpreadsheet`)。`WWW-Authenticate: Bearer realm="https://accounts.google.com/", error="invalid_token"` |
+| 3,700 秒 | 行を足す (切れたトークン) | **401** (同じ形。`method` は `…SpreadsheetsService.AppendValues`)。新しいトークンでタブを読むと、行は入っていない |
+
+- **トークンは、`expires_in` の秒数までは使えた** (書き込みも)。切れたのは、3,640 秒と 3,700 秒の間 (`expires_in` の 41〜101 秒後。その間は送っていない)。1 回の実測で、いつも余りがあるとは言えない
+- 切れたトークンの書き込みは、401 で、何も書かれない。401 の形は、3 日前のトークン (片付けのときに見たこと) と同じ。`error.message` は `Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential. …`
+- コネクターの前提 (位置で書く要求は、持ち回りの期限を過ぎても、本当の期限までは持っているトークンで送る。401 なら、何も書かれていないので、タブの読み直しからやり直す) のとおり
+- **トークンの口の 429・5xx は、起こしていない** (確認できず)。回数の上限は公開されておらず、探るには、Google のトークンの口へ大量の要求を送ることになる。5xx は、こちらから起こせない。
+  これまでの実測で、トークンの口が返したのは、200 と、JWT の誤りの 400 だけ。A の直し (待った後に、同じ要求を送らずに、タブの読み直しからやり直す) は、トークンの口の答え方によらない
+
+### 実測の後の直しと `Live/`
+
+5 の結果を受けて、コネクターの更新の書く要求に `includeValuesInResponse` (`responseValueRenderOption: FORMULA`) を付け、応答の `updatedData` の行のキーが、頼まれた行のキー (キーを変える更新なら、新しいキー) と違えば、結果不明のエラーにした。
+モックの `values:batchUpdateByDataFilter` にも `updatedData` を足した (全部 `null` の行の応答も、上の形に合わせた)。追加は `values:append` のまま (4 の結果から、`appendCells` に替えない)。
+
+直した後に、`Live/` の Sheets の 3 件 (読み出し 2 件と、行の追加・更新・削除の 1 件。相手は Live 用のブック) を流して、成功した (Chat の 2 件と、配列数式の表の 1 件は、環境変数を入れずに飛ばした)。
+実物の更新の応答に `updatedData` があり、キーの見比べに掛からない。別のレコードに書いた形 (確かめと書く要求の間に、行のセルを入れ替える) を、コネクターを通して実物で起こしてはいない (モックだけ)。
