@@ -616,3 +616,19 @@ A と B の直し (2026-12-28。担当者の判断):
   - テスト: `WriteTest` に 4 件 (詰められた形・上書きの貼り付けの形・キーを変える更新・応答に行が無い形)、`MockShapeTest` に 1 件。`ConnectionTest` の偽物の応答を、実測の形にした。`.Test` は 355 件。
     キーの見比べを外すと、足した 2 件 (詰められた形・貼り付けの形) が失敗することを見た
   - 直した後に、`.Test` 355 件・SeleniumTest 20 件・`Live/` の読み書きの 3 件 (実物) が成功 (DesignerTest は流していない)。利用者向けの文書 ([GoogleSheets.md](../GoogleSheets.md) の「制限」) を、更新は気づく形に直した
+
+## 19. 表の自由な使われ方の点検と、知らせる仕組み (2026-12-28)
+
+- 点検 (依頼は [Reviews/GoogleWorkspace-Usage-Inspection-Request.md](../Reviews/GoogleWorkspace-Usage-Inspection-Request.md)): 台帳のよくある形 (型の混ざった列・合計行・数式・結合・表の右や下のメモ・書式の無いセル) を、
+  モックと本物のコネクター、実物の Google (API へ直に送る要求) で確かめた。基準を破る所が 8 つ (V1〜V8)。結果は [Reviews/GoogleWorkspace-Usage-Inspection-Result.md](../Reviews/GoogleWorkspace-Usage-Inspection-Result.md)、
+  再現テストは [Reviews/GoogleWorkspaceUsageInspectionTests.cs](../Reviews/GoogleWorkspaceUsageInspectionTests.cs) (52 件。守られてほしい結果を確かめる 4 件は失敗する)。点検では、`.Server` のコードを変えていない
+- 担当者の判断 1: 文書を直す。[GoogleSheets.md](../GoogleSheets.md) に「つなぐ前に、タブを直しておく」の章を足し、「表の定義」「モジュールを作る」「読み出し」「制限」に V1〜V8 を書いた
+- 担当者の判断 2: 知らせる仕組みを足す (メタ情報の更新の知らせと、デザインチェック)。読み書きの組み立ては変えない
+  - `.Server`: `GoogleSheetsMetadataFile.UpdateAsync` が結果を返す (前のファイルから型・読み取り専用が変わった列と、型を決められずに文字にした列 = 型の混ざった列と値の無い列)。
+    型の推定は、型を決めるのとは別に、列ごとの型の数と最初の行を数える (型の決め方は変えていない)。`GoogleSheetsMetadataFile.FindFieldProblems` (列の定義とフィールドの食い違い) を足した
+  - `.Designer`: メタ情報の更新の後に、知らせる列があれば窓を出す。デザインチェックに、列の型に合わない種類のフィールドと、読み取り専用の列に結んだ、詳細のレイアウトで入力できるフィールドを足した (指摘のコードつき)
+  - `Tools/UpdateMetadata`: 同じ一覧を出力する
+  - テスト: `DefinitionTest` に 6 件 (更新の結果)、`FieldProblemTest` に 9 件、DesignerTest に 3 件 (知らせの窓・食い違いの指摘と行のダブルクリック・抑止)。
+    直した後に、`.Test` 370 件・DesignerTest 10 件が成功。点検の再現テストは、写して流して、前と同じ (失敗 4・成功 48)。その後に、SeleniumTest 20 件も成功。実物の Google へは、送っていない
+  - 型の合わない組み合わせのうち、文字でない列 (数値の列に結んだ DateField など) の保存は、本体が列の型の値に変換する所で失敗する (モックで見た)
+  - テストを書いていて分かったこと: モックのセル (`MockCell.FromJson`) は、コードで作った int の JSON の値を読めずに、空のセルにする (`["value"] = 100` は空。`100m` と書く)

@@ -261,8 +261,9 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// 型 = データの行のセル: 数値 (日付の書式 → Date・日時の書式 → DateTime・ほか → Number)・文字 → String・真偽 → Bool。型が混ざる・値が 1 つも無い列は String。
         /// 数式のある列と、配列数式が値を流し込んでいる列は読み取り専用。セルのエラーはエラー。
         /// キーの列のある表の、まだ使っていない行 (<see cref="IsUnusedRow"/>) は、数式の有無と、データの行に値の無い列の型だけに使う (エラーのセルも見ない)。previous (表名 → 前の列) の KeepType の列は、前の型をそのまま使う。
+        /// notes を渡すと、型を決められずに String にした列 (型の混ざった列・値の無い列。KeepType の列は除く) を足す (型の決め方は変わらない。メタ情報の更新が、利用者に見せる)。
         /// </summary>
-        internal async Task<List<SheetsTableDefinition>> InferTableDefinitionsAsync(IEnumerable<string>? tables, Func<string, IReadOnlyList<SheetsColumnDefinition>?>? previous)
+        internal async Task<List<SheetsTableDefinition>> InferTableDefinitionsAsync(IEnumerable<string>? tables, Func<string, IReadOnlyList<SheetsColumnDefinition>?>? previous, List<GoogleSheetsTypeNote>? notes = null)
         {
             var sheets = await GetSheetsAsync();
             var list = new List<SheetsTableDefinition>();
@@ -270,7 +271,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             {
                 if (!Settings.Sheets.TryGetValue(table, out var binding)) throw TableNotInSheets(table);
                 var sheet = FindSheet(sheets, table, binding.SheetId);
-                var columns = await InferColumnsAsync(table, sheet, binding.KeyColumn, previous?.Invoke(table));
+                var columns = await InferColumnsAsync(table, sheet, binding.KeyColumn, previous?.Invoke(table), notes);
                 list.Add(SheetsTableDefinition.Create(Settings.Name, table, binding, columns));
             }
             return list;
@@ -286,7 +287,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
 
         static bool IsDateLike(SheetsColumnType type) => type is SheetsColumnType.Date or SheetsColumnType.DateTime;
 
-        async Task<List<SheetsColumnDefinition>> InferColumnsAsync(string table, SheetProperties sheet, string? keyColumn, IReadOnlyList<SheetsColumnDefinition>? previous)
+        async Task<List<SheetsColumnDefinition>> InferColumnsAsync(string table, SheetProperties sheet, string? keyColumn, IReadOnlyList<SheetsColumnDefinition>? previous, List<GoogleSheetsTypeNote>? notes)
         {
             using var grid = await ReadGridAsync(table, sheet, "values(effectiveValue,effectiveFormat/numberFormat/type,userEnteredValue)");
             var rows = grid.Rows;
@@ -363,7 +364,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                     else if (value.TryGetProperty("stringValue", out var s) && s.GetString() is { Length: > 0 }) type = SheetsColumnType.String;
                     if (type == null) continue;
                     hasValue = true;
-                    (isUnused ? unusedTypes : types).Add(c, type.Value);
+                    (isUnused ? unusedTypes : types).Add(c, type.Value, Settings.HeaderRow + r);
                 }
                 if (hasValue && !isUnused && Settings.MaxRows < ++count) throw TooManyRows(table);
             }
@@ -376,6 +377,11 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 var old = previous?.FirstOrDefault(e => e.Name == headers[c]);
                 var keep = old?.KeepType == true;
                 columns.Add(new SheetsColumnDefinition { Name = headers[c], Type = keep ? old!.Type : inferred, IsReadOnly = readOnly[c], KeepType = keep, Index = c });
+                if (notes == null || keep || inferred != SheetsColumnType.String) continue;
+                //型を決めたのと同じ側 (データの行に値があれば、データの行) で見る
+                var decided = types.Get(c) != null ? types : unusedTypes;
+                if (decided.Get(c) == null) notes.Add(GoogleSheetsTypeNote.NoValues(table, headers[c]));
+                else if (decided.FindOddCell(c) is { } odd) notes.Add(GoogleSheetsTypeNote.Mixed(table, headers[c], odd.Major, odd.Type, odd.Row));
             }
             return columns;
         }
@@ -384,9 +390,13 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         sealed class ColumnTypes(int count)
         {
             readonly SheetsColumnType?[] _types = new SheetsColumnType?[count];
+            //知らせ用: 列ごとの、型ごとのセルの数と最初の行 (型の決め方には使わない)
+            readonly Dictionary<SheetsColumnType, (int Count, int FirstRow)>?[] _seen = new Dictionary<SheetsColumnType, (int Count, int FirstRow)>?[count];
 
-            public void Add(int column, SheetsColumnType type)
+            public void Add(int column, SheetsColumnType type, int row)
             {
+                var seen = _seen[column] ??= new();
+                seen[type] = seen.TryGetValue(type, out var s) ? (s.Count + 1, s.FirstRow) : (1, row);
                 var current = _types[column];
                 if (current == null) _types[column] = type;
                 //日付と日時の混ざった列は日時 (日付は 0 時の日時として読める。文字の列にすると、値がシリアル値の数で出る)
@@ -395,6 +405,24 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
 
             /// <summary>列の型 (型が混ざっていれば String)。値が 1 つも無ければ null。</summary>
             public SheetsColumnType? Get(int column) => _types[column];
+
+            /// <summary>
+            /// 型の混ざった列の、いちばん多い型 (同じ数なら、先に出た型) と、それと違う型の最初のセル。混ざっていなければ null。
+            /// 日付と日時は 1 つの型として数える (混ざっても日時の列になるので)。
+            /// </summary>
+            public (SheetsColumnType Major, SheetsColumnType Type, int Row)? FindOddCell(int column)
+            {
+                if (_seen[column] is not { } seen) return null;
+                static int Group(SheetsColumnType type) => IsDateLike(type) ? -1 : (int)type;
+                var groups = seen.GroupBy(e => Group(e.Key))
+                    .Select(g => (Count: g.Sum(e => e.Value.Count), FirstRow: g.Min(e => e.Value.FirstRow), Types: g.OrderBy(e => e.Value.FirstRow).Select(e => e.Key).ToList()))
+                    .OrderByDescending(g => g.Count).ThenBy(g => g.FirstRow).ToList();
+                if (groups.Count < 2) return null;
+                var odd = groups.Skip(1).OrderBy(g => g.FirstRow).First();
+                //多い方が日付と日時の両方なら、列の型と同じ日時で言う
+                var major = groups[0].Types.Count == 1 ? groups[0].Types[0] : SheetsColumnType.DateTime;
+                return (major, odd.Types[0], odd.FirstRow);
+            }
         }
 
         /// <summary>

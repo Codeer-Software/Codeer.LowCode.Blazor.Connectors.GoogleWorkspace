@@ -43,6 +43,8 @@ Source/
 │   ├── GoogleSheetsConnection.cs        # 接続 1 つ (スプレッドシート 1 つ): タブの情報・型の推定・行の読み出し・書き込みの要求
 │   ├── GoogleSheetsConnector.cs         # IDataSourceConnector の実装 (公開の入口)。書き込みの組み立て
 │   ├── GoogleSheetsMetadataFile.cs      # 表の定義のファイル (デザインのプロジェクトのサーバー専用ファイル)
+│   ├── GoogleSheetsMetadataChanges.cs   # メタ情報の更新の結果 (前のファイルから型・読み取り専用が変わった列)
+│   ├── GoogleSheetsFieldProblem.cs      # 列の定義とモジュールのフィールドの食い違い (デザインチェック用。文言はデザイナが作る)
 │   ├── SheetsTableDefinition.cs         # 表と列の定義 (SheetsColumnType・見出しの検査・A1 記法)
 │   ├── SheetsValues.cs                  # 値の変換 (セルの JSON ⇔ .NET・シリアル値・比較)
 │   ├── QueryPlanner.cs / QueryPlans.cs  # 本体の部品 → 読み出し・集計の計画 (M365 の写し)
@@ -82,11 +84,12 @@ dotnet build-server shutdown
     どちらもできないときは、`subst` の仮のドライブをルートにつないで、そのドライブのパスでビルドして流す (作業ツリーの写しをつないだ形で、DesignerTest が通った。終わったら `subst <ドライブ>: /D` で外す)
 - dotnet CLI は `MSBUILDDISABLENODEREUSE=1` と `-m:1`。終わったら `dotnet build-server shutdown`
 - ソース (`.cs`・`.csproj`・`.md`・`.json`) は CRLF・UTF-8
-- `.Test` は 355 件・3 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
+- `.Test` は 370 件・3 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
   - `SettingsTest`: 接続文字列の読み取りと誤り・鍵が文言に出ないこと・同じ設定で呼び直しても鍵のファイルを読み直さないこと・鍵のファイルを差し替えると別の接続になること
   - `ConnectionTest`: 偽物の HTTP (`FakeHandler`) で、JWT の形と署名・トークンの持ち回り・401 / 429 (1 分ごとの割り当ての形は、長めの間隔と案内の文言) / 5xx・書き込みを送り直さないこと・位置で書く要求は 429 で待つだけで同じ要求を送り直さないこと (持っているトークンが切れていたとき・401 のときも、取り直して送ることをしない)・リダイレクト。既定の送信が応答を gzip で求めて展開すること・展開できない gzip の応答を通信の失敗として扱うこと (ループバックのサーバー)
   - `DefinitionTest`: 型の推定・見出しの誤り (見出しのセルがエラーのときは、そのセルを示す。見出しの最後のセルがエラーのときも)・打ったエラーの文字のセル (数式の無いエラーの値。流し込み先と取り違えない)・
-    メタ情報のファイル (書き出し・接続の情報を書かないこと・KeepType・読めないファイル・知らない項目)
+    メタ情報のファイル (書き出し・接続の情報を書かないこと・KeepType・読めないファイル・知らない項目・更新の結果の、型と読み取り専用が変わった列と、型を決められずに文字にした列)
+  - `FieldProblemTest`: 列の定義とフィールドの食い違い (`GoogleSheetsMetadataFile.FindFieldProblems`。手で書いたメタ情報のファイルと、手で作ったモジュール。型の合わない組み合わせの保存が失敗することだけ、モックで)
   - `ReadTest` / `WriteTest`: モック + 本物のコネクター + 本体の `ModuleDataIO` (`MockHarness`)。データはモックの `mock-data.json` (テストごとに作り直す)
   - `MockShapeTest`: モックの応答の形が、実物で見た形 (`Docs/Details/TestResults.md`) と同じこと。コネクターを通さずにモックへ要求を渡して JSON を見る。実測した範囲だけ (エラーとトークンの口は、モックが実物と同じ所だけ)
   - `GoogleChatNotifierTest`: モックの Chat API
@@ -100,8 +103,9 @@ dotnet build-server shutdown
   - 「The client (Blazor WebAssembly) did not start within 10 seconds after login.」で全体が失敗したら、上の食い違い (`_framework` のファイルが 404)。`dotnet build Example/LowCodeApp.Server -m:1 --no-incremental` で作り直してから流す (`WebDriverManager.WaitClientStarted`)
   - 見ているもの: 一覧・検索・並び・詳細・追加 / 更新 / 削除・書き込みの失敗の文言 (コネクターが種類を言い換えた失敗 = 行が動いて断られた削除・目印を付けられなかった保存も)・メンションの通知の通し (`MentionTest`)・Example のメタ情報のファイルがモックと合っていること (`ExampleMetadataTest`)
   - 環境変数 `GoogleWorkspaceTest__ExampleDirectory` があれば、SeleniumTest と DesignerTest は、そのフォルダのホスト (Example の写しを NuGet パッケージの参照に替えてビルドしたもの) を起動する。公開の前の確かめ用 (`Docs/TODO.md` の 2)。ふだんは入れない
-- DesignerTest (7 件・40 秒ほど): VS の MSBuild で `Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.DesignerTest` をビルド (Example のデザイナも一緒にビルドされる) → `dotnet test ... --no-build`。デザイナが画面に出る。
+- DesignerTest (10 件・1 分ほど): VS の MSBuild で `Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.DesignerTest` をビルド (Example のデザイナも一緒にビルドされる) → `dotnet test ... --no-build`。デザイナが画面に出る。
   1 回の起動に上限 (120 秒) があり、超えたら起動したプロセスだけを止める
+  - 見ているもの: メタ情報が無い・接続文字列の誤りの案内・メニューのメタ情報の更新・更新の後の知らせの窓 (型と読み取り専用が変わった列・文字にした列)・列の定義とフィールドの食い違いの指摘 (行のダブルクリックでモジュールが開く・抑止の設定で消える)
 - モックは TestServer で立てる (ポートを開かない)。`ConnectionTest` の gzip のテストだけは、既定の送信 (SocketsHttpHandler) を確かめるために、ループバック (`127.0.0.1` の空いたポート) にサーバーを立てる。接続が切れたときの例外は `AbortAsHttpRequestExceptionHandler` で実物と同じ `HttpRequestException` にしている
 - モックの応答の形は、実測した所は実物に合わせてあり、残りは Google の公開資料の読み (`Docs/GoogleWorkspaceMock.md` の「実物との違い」)。モックで通ることは、実物で確かめたことにはならない
 - 製品のアセンブリへの InternalsVisibleTo は出さない (`.Server` の internal を見せるのはテストだけ)
@@ -200,7 +204,14 @@ dotnet build-server shutdown
 - 値の変換 (`SheetsValues.TryConvert`): 日時の列に文字を渡されたら、`Z`・時差が付いていても、書かれた時刻のまま読む (サーバーの時刻帯に換算しない。日時は壁時計の時刻)
 - **制限**: メタ情報を更新した後で配列数式を足した列は、更新するまで読み取り専用にならない (書くと配列数式が壊れる。更新の前の確かめは、流し込み先を数式と見分けられない)。
   見出しのセルに配列数式を書いた列なら、更新は、見出しの確かめで止まる (`FindChangedHeader`)。追加は、見出しを計算した後の値で見比べるので、止まらない
-  更新で値を消すと `""` を送るので、何も無いセルでなく空の文字のセルになる (読み出しは空。`ISBLANK` は FALSE)
+  更新で値を消すと `""` を送るので、何も無いセルでなく空の文字のセルになる (読み出しは空。`ISBLANK` は FALSE。四則演算は 0 として計算され、比べる数式は文字として扱う: `=B4>0` が TRUE。実測)
+- **制限** (表の使われ方。実測は、同じ要求を API へ直に送ったもの。点検の結果は `Docs/Reviews/GoogleWorkspace-Usage-Inspection-Result.md`、利用者への案内は `Docs/GoogleSheets.md` の「つなぐ前に、タブを直しておく」):
+  型の混ざった列・値の無い列は、エラーにならずに String になる (その列の Date・Number・Bool のフィールドは、正しく動かない。本体に、食い違いの検査は無い。
+  読み書きでは止めずに、メタ情報の更新の知らせ (文字にした列と、型・読み取り専用が変わった列) と、デザインチェックで伝える。下の「メタ情報のファイル」と「Designer」)。
+  日付・日時は書式を付けずに数で書くので、書式の無いセルに書いた日付は、次の型の推定で、列を String に落とす (実測: `RAW` の数は書式を変えない。足した行は、すぐ上の行 = 1 件目は見出しの行の書式を引き継ぐ)。
+  読み取り専用は、列の中の 1 つの数式 (キーが空の合計行の `SUM` も) で決まり、追加は、その列の値を書かずに成功にする。キーの列に文字のある行 (合計・区切り・注記) は、レコードになる。
+  行の削除・追加は、タブの行を丸ごと消す・挿し込む (表の右のものも消える・ずれる。消した行を指す数式は `#REF!` になり、使っている行のエラーとして、表の全体が読めなくなる。実測)。
+  結合の隠れた側のセルへの `RAW` の書き込みは、`totalUpdatedCells: 1` で、値はどこにも入らない (実測。更新は成功になる)
 - **制限**: 追加は、タブを読んでから `values:append` を送るまでの間に、ほかの人が列を挿し込む・消すと、値が 1 列ずれて入る (防げない。追加は、読んだときの見出しの順で 1 行を書く)。
   同じ間に、ほかの人が見出しの上に空の行を挿し込む・見出しの行を空にすると、足した行が、表の下でなく、見出しの行の位置 (`HeaderRow` の行) に入る (防げない。既にある行は、上書きされずに下へずれる。
   応答に `tableRange` が無いことで気づいて、`WriteResultUnknown` で伝える: 見出しを直して、足した行を表の下へ移すよう案内する。その後の読み書きは、見出しのエラーで止まる。
@@ -237,6 +248,18 @@ dotnet build-server shutdown
 
 - `ServerFiles/googlesheets.<データソース名>.metadata.json`。`{Tables: [{Name, SheetId, Title, Key, Columns: [{Name, Type, ReadOnly, KeepType}]}]}`。Type は文字 (整数は不可)
 - `FromProject` (デザイナ)・`FromDeployedDesign` (Web アプリ。App.zip の日時と大きさで差し替えを知る)・`UpdateAsync` (前のファイルの KeepType を残し、書く内容を読み直して確かめてから書く。同じファイルの更新は直列)
+- `UpdateAsync` は、結果 (`GoogleSheetsMetadataUpdateResult`) を返す。呼ぶ側 (デザイナ・`Tools/UpdateMetadata`) が、利用者に見せる (ファイルは、新しい定義で書いてある)。どちらも、表の名前の順・列は見出しの順
+  - `ChangedColumns`: 前のファイルにも新しい定義にもある列のうち、型か読み取り専用が変わったもの (`GoogleSheetsColumnChange`)。
+    前のファイルが無い (初めての更新)・前のファイルに無い表・足された列・無くなった列は入らない。KeepType の列は型が変わらないので、読み取り専用が変わったときだけ入る
+  - `TypeNotes`: 型を決められずに String にした列 (`GoogleSheetsTypeNote`)。型の混ざった列 (`MixedTypes`。いちばん多い型と、それと違う型の最初のセルの型と行番号。セルの値は持たない。
+    日付と日時は 1 つの型として数える) と、値の無い列 (`NoValues`)。初めての更新でも、変わっていなくても、更新のたびに入る。KeepType の列は入らない (文字の列として使うと決めた列は、KeepType で出なくなる)。
+    型の推定 (`InferColumnsAsync`) が、型を決めるのとは別に、列ごとの型の数と最初の行を数えて作る (型の決め方は変えない)
+- `FindFieldProblems(データソース名, モジュール)` は、ファイルの列の定義と、モジュールのフィールド (`DbValueFieldDesignBase`) の食い違いを返す (`GoogleSheetsFieldProblem`。スプレッドシートには取りに行かない。文言は、出す側が作る)。見るのは 2 つ:
+  - `TypeMismatch`: DateField・DateTimeField が Date・DateTime でない列、NumberField が Number でない列、BooleanField が Bool でない列に結んである。ほかの種類のフィールド (TextField・IdField・LinkField・SelectField など) は、どの型の列でも見ない。
+    文字の列では、エラーにならずに違う値が読み書きされる。文字でない列では、保存が失敗する (本体が、列の型の値に変換する所で断る)
+  - `ReadOnlyColumn`: 読み取り専用の列に結んだフィールドが、詳細のレイアウトに、表示だけ (`IsViewOnly`) でなく置いてある (置いた所の設定が無ければ、外側のレイアウトのものを引き継ぐ。グリッド・タブ・キャンバスの中をたどる)。
+    一覧のレイアウト・スクリプトでの切り替え・権限は見ない。追加も更新もしないモジュール (`CanCreate`・`CanUpdate` が両方 false) と、どの詳細のレイアウトにも置いていないフィールドは見ない
+  - 見ないもの: ほかのデータソースのモジュール・ファイルに無い表と列 (無いことは、本体のデザインチェックが知らせる)・リンク越しのフィールド (名前に `.` がある。列は、相手のモジュールの表のもの)。ファイルが無ければ空。ファイルが読めなければ例外
 - 型・名前・重なり (列の名前・表の名前) の誤りは飛ばさずに例外。知らない項目 (名前の打ち間違い・大文字小文字の違い。`"keepType"` など) も例外 (黙って無視すると、直した型が次の更新で推定に戻る)。前のファイルが読めないときは、更新も同じ例外で止まる (直した型を黙って捨てない。文言は、ファイルを直すか、消して更新し直すよう案内する)。SheetId・Title・Key は手がかりで、実行には接続文字列の `Sheets` を使う
 
 ## 設計: Google Chat の通知 (`GoogleChatNotifier`)
@@ -274,9 +297,13 @@ dotnet build-server shutdown
 | 呼ぶもの | 呼ぶ所 | 内容 |
 |---|---|---|
 | `Initialize(DesignerEnvironment)` | `OnStartup` の `base.OnStartup(e)` より前 | `SpecDocs/*.md` を `SpecDocCatalog` に登録 (ai-refresh が `_specs/GoogleSheets.md` に書き出す) |
-| `Setup(DesignerEnvironment)` | `base.OnStartup(e)` の後 | メニュー Tools > Google スプレッドシートのメタ情報を更新・デザインチェックの案内 (メタ情報が無い・接続文字列の誤り) |
+| `Setup(DesignerEnvironment)` | `base.OnStartup(e)` の後 | メニュー Tools > Google スプレッドシートのメタ情報を更新 (型か読み取り専用が変わった列・型を決められずに文字にした列があれば、窓で知らせる)・デザインチェックの案内 (メタ情報が無い・接続文字列の誤り・列の定義とフィールドの食い違い) |
 | `CreateConnectors(dataSources)` | `IDbAccessorFactory` の実装 | 接続ごとの `new GoogleSheetsConnector(connection, GoogleSheetsMetadataFile.FromProject(プロジェクトのフォルダ))` |
 
+- メタ情報の更新は、終わりのトーストの後に、前のメタ情報から型か読み取り専用が変わった列と、型を決められずに文字にした列を、閉じるまで残る窓 (`MessageWindow`) で知らせる (それぞれ 20 列まで並べ、残りは数だけ。知らせる列が無ければ、トーストだけ)
+- デザインチェックの、列の定義とフィールドの食い違い (`GoogleSheetsMetadataFile.FindFieldProblems`) は、`FieldDesignCheckInfo` (位置は、モジュール・フィールド・`DbColumn`) で出す。
+  指摘のコードは `GoogleSheetsDesignCheck:1` (型の食い違い)・`GoogleSheetsDesignCheck:2` (読み取り専用の列の入力できるフィールド)。デザインのファイルの抑止の設定 (`SuppressedDesignChecks`) が指すので、番号は変えない・欠番は使い回さない。
+  メタ情報のファイルが読めないときは、その例外の文言を 1 件の指摘にする
 - 接続文字列が誤っているデータソースは `CreateConnectors` が飛ばす (例外にするとプロジェクトを開いた時点でデザイナが止まる)
 - プロジェクトを開いていない (`CurrentFileDirectory` の NullReferenceException) ときは、メタ情報のファイルを使わない
 - 文言は UI の言語が日本語なら日本語
@@ -306,6 +333,8 @@ dotnet build-server shutdown
 - 認証はサービスアカウントだけ。本人 OAuth とドメイン全体の委任は作らない (本人 OAuth はホストのログインとの結線が要る。委任は権限が強すぎる)
 - `TimeZone` は持たない (日時は壁時計の時刻のまま返し、`IsUtcInstant` を立てないので、換算に使う所が無い。書くと知らないキーのエラー)
 - 列の型はメタ情報の更新のときに推定し、ファイルに残す (読み出しのたびに推定すると、行によって型が揺れる)。直した型は `KeepType` で残す
+- 型の混ざった列・数式の入った列と、フィールドの食い違いは、読み書きの組み立てを変えずに、メタ情報の更新の知らせとデザインチェックで伝える
+  (型の推定を、混ざった列のエラーに変えると、文字の列として使っている台帳が更新できなくなる。追加で読み取り専用の列の値を断ると、数式の列を表示しているフィールドの値が写るレコードのコピーが保存できなくなる)
 - 書き方の誤り・読めない値は例外 (黙って既定値・別の値にしない。違う値で動くより止まる方が直せる)
 - MaxRows を超えたら例外 (切り捨てると件数・集計が黙って違う)
 - 書き込みは既定で不可 (`AllowWrite=false` ではトークンも読み取りのスコープで取る)

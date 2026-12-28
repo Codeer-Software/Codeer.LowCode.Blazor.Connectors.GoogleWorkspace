@@ -266,6 +266,157 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(await MockHarness.ListAsync(io, "Project", null), Has.Count.EqualTo(3));
         }
 
+        //セルの数は decimal で書く (MockCell は、コードで作った int の JSON の値を読めずに、空のセルにする)
+        static string Describe(GoogleSheetsColumnChange e)
+            => $"{e.Table}.{e.Column}" + (e.IsTypeChanged ? $" {e.PreviousType}->{e.Type}" : string.Empty) + (e.IsReadOnlyChanged ? (e.IsReadOnly ? " +RO" : " -RO") : string.Empty);
+
+        [Test]
+        public async Task メタ情報の更新は初めての更新と変わりの無い更新では変わった列を返さない()
+        {
+            var first = await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project);
+            Assert.That(first.DataSourceName, Is.EqualTo("GS"));
+            Assert.That(first.ChangedColumns, Is.Empty, "前のファイルが無ければ、比べる相手が無い");
+            //型のそろった列 (文字だけの列も) は、文字にした列の知らせに入らない
+            Assert.That(first.TypeNotes, Is.Empty);
+
+            var second = await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project);
+            Assert.That(second.ChangedColumns, Is.Empty);
+            Assert.That(second.TypeNotes, Is.Empty);
+        }
+
+        static string Describe(GoogleSheetsTypeNote e)
+            => $"{e.Table}.{e.Column} " + (e.Kind == GoogleSheetsTypeNoteKind.NoValues ? "NoValues" : $"{e.MajorType}/{e.OddType}@{e.OddRow}");
+
+        [Test]
+        public async Task メタ情報の更新は初めての更新でも型の混ざった列の食い違うセルの行と値の無い列を返す()
+        {
+            _h.EditSheet(MockHarness.ProjectsSheet, s =>
+            {
+                //数値の列の 4 行目に文字・日付の列の 2 行目に文字 (多い方は日付)・見出しだけの列
+                s.SetCell(4, 4, MockHarness.Cell("未定"));
+                s.SetCell(2, 5, MockHarness.Cell("来月"));
+                s.SetCell(1, 6, MockHarness.Cell("Memo"));
+            });
+
+            var result = await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project);
+
+            Assert.That(result.ChangedColumns, Is.Empty);
+            Assert.That(result.TypeNotes.Select(Describe), Is.EqualTo(new[] { "Projects.Amount Number/String@4", "Projects.DueDate Date/String@2", "Projects.Memo NoValues" }));
+            var amount = result.TypeNotes[0];
+            Assert.That((amount.Kind, amount.Table, amount.Column, amount.MajorType, amount.OddType, amount.OddRow),
+                Is.EqualTo((GoogleSheetsTypeNoteKind.MixedTypes, "Projects", "Amount", (SheetsColumnType?)SheetsColumnType.Number, (SheetsColumnType?)SheetsColumnType.String, (int?)4)));
+            Assert.That((result.TypeNotes[2].MajorType, result.TypeNotes[2].OddType, result.TypeNotes[2].OddRow), Is.EqualTo(((SheetsColumnType?)null, (SheetsColumnType?)null, (int?)null)));
+
+            //変わっていなくても、更新のたびに返す
+            Assert.That((await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project)).TypeNotes, Has.Count.EqualTo(3));
+
+            //文字の列として使うと決めた列 (KeepType) は、返さない
+            var json = JsonNode.Parse(File.ReadAllText(MetadataPath))!;
+            foreach (var column in json["Tables"]![0]!["Columns"]!.AsArray().Where(e => e!["Name"]!.GetValue<string>() is "Amount" or "Memo")) column!["KeepType"] = true;
+            File.WriteAllText(MetadataPath, json.ToJsonString());
+            Assert.That((await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project)).TypeNotes.Select(Describe), Is.EqualTo(new[] { "Projects.DueDate Date/String@2" }));
+        }
+
+        [Test]
+        public async Task メタ情報の更新の型の混ざった列の知らせは日付と日時を1つの型として数え表の名前の順に並べる()
+        {
+            _h.EditSheet(MockHarness.ProjectsSheet, s =>
+            {
+                //日付の列に日時が 1 つ (日時の列になる。文字にならないので、知らせない)
+                s.SetCell(3, 5, MockHarness.Cell(new JsonObject { ["value"] = 46397.5m, ["format"] = "DATE_TIME" }));
+                //文字の列の 3 行目に数 (多い方は文字)
+                s.SetCell(3, 3, MockHarness.Cell(new JsonObject { ["value"] = 1m }));
+            });
+            //数値の列に、日付と日時が 1 つずつ (多い方は数値でなく、日付と日時を合わせた 2 つ。食い違うのは、数値の最初のセル)
+            _h.EditSheet(MockHarness.RequestsSheet, s =>
+            {
+                s.SetCell(2, 4, MockHarness.Cell(new JsonObject { ["value"] = 46357m, ["format"] = "DATE" }));
+                s.SetCell(3, 4, MockHarness.Cell(new JsonObject { ["value"] = 46361.25m, ["format"] = "DATE_TIME" }));
+                s.SetCell(4, 0, MockHarness.Cell("demo-op-0003"));
+                s.SetCell(4, 4, MockHarness.Cell(new JsonObject { ["value"] = 100m }));
+            });
+            //接続文字列の表の順は Requests が先
+            var connection = _h.CreateConnection(MockHarness.ConnectionString(sheets: "Requests:102:OperationId,Projects:101:ProjectId"));
+
+            var result = await GoogleSheetsMetadataFile.UpdateAsync(connection, _project);
+
+            Assert.That(result.TypeNotes.Select(Describe), Is.EqualTo(new[] { "Projects.Status String/Number@3", "Requests.Amount DateTime/Number@4" }));
+            var due = JsonNode.Parse(File.ReadAllText(MetadataPath))!["Tables"]![0]!["Columns"]!.AsArray().Single(e => e!["Name"]!.GetValue<string>() == "DueDate")!;
+            Assert.That(due["Type"]!.GetValue<string>(), Is.EqualTo("DateTime"));
+        }
+
+        [Test]
+        public async Task メタ情報の更新は型の違う値が1つ混ざって文字に変わった列を返す()
+        {
+            await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project);
+            //数値の列に文字が 1 つ・日付の列に文字が 1 つ
+            _h.EditSheet(MockHarness.ProjectsSheet, s =>
+            {
+                s.SetCell(3, 4, MockHarness.Cell("未定"));
+                s.SetCell(4, 5, MockHarness.Cell("来月"));
+            });
+
+            var result = await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project);
+
+            Assert.That(result.ChangedColumns.Select(Describe), Is.EqualTo(new[] { "Projects.Amount Number->String", "Projects.DueDate Date->String" }));
+            Assert.That(result.TypeNotes.Select(Describe), Is.EqualTo(new[] { "Projects.Amount Number/String@3", "Projects.DueDate Date/String@4" }));
+            var amount = result.ChangedColumns[0];
+            Assert.That((amount.Table, amount.Column, amount.PreviousType, amount.Type, amount.WasReadOnly, amount.IsReadOnly, amount.IsTypeChanged, amount.IsReadOnlyChanged),
+                Is.EqualTo(("Projects", "Amount", SheetsColumnType.Number, SheetsColumnType.String, false, false, true, false)));
+            //ファイルは、変わった後の定義で書いてある
+            var columns = JsonNode.Parse(File.ReadAllText(MetadataPath))!["Tables"]![0]!["Columns"]!.AsArray();
+            Assert.That(columns.Select(e => e!["Type"]!.GetValue<string>()), Is.EqualTo(new[] { "String", "String", "String", "String", "String", "String" }));
+
+            //同じ中身でもう一度更新すると、変わった列は無い (変わったことを知らせるのは、変わった更新の 1 回だけ。型の混ざった列は、直すまで返す)
+            var again = await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project);
+            Assert.That(again.ChangedColumns, Is.Empty);
+            Assert.That(again.TypeNotes, Has.Count.EqualTo(2));
+
+            //値を直して更新すると、戻ったことも返す
+            _h.EditSheet(MockHarness.ProjectsSheet, s =>
+            {
+                s.SetCell(3, 4, MockHarness.Cell(new JsonObject { ["value"] = 100m }));
+                s.SetCell(4, 5, MockHarness.Cell(new JsonObject { ["value"] = 46356m, ["format"] = "DATE" }));
+            });
+            var fixedResult = await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project);
+            Assert.That(fixedResult.ChangedColumns.Select(Describe), Is.EqualTo(new[] { "Projects.Amount String->Number", "Projects.DueDate String->Date" }));
+            Assert.That(fixedResult.TypeNotes, Is.Empty);
+        }
+
+        [Test]
+        public async Task メタ情報の更新は数式が1つ入って読み取り専用に変わった列を返す()
+        {
+            await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project);
+            _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(2, 4, MockHarness.Cell(new JsonObject { ["formula"] = "=10000+5000", ["value"] = 15000m })));
+
+            var result = await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project);
+
+            Assert.That(result.ChangedColumns.Select(Describe), Is.EqualTo(new[] { "Projects.Amount +RO" }));
+            Assert.That(result.TypeNotes, Is.Empty, "読み取り専用になっただけの列は、文字にした列に入らない");
+            Assert.That((result.ChangedColumns[0].PreviousType, result.ChangedColumns[0].Type, result.ChangedColumns[0].IsTypeChanged), Is.EqualTo((SheetsColumnType.Number, SheetsColumnType.Number, false)));
+
+            //数式を値に戻すと、読み取り専用でなくなったことを返す
+            _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(2, 4, MockHarness.Cell(new JsonObject { ["value"] = 15000m })));
+            Assert.That((await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project)).ChangedColumns.Select(Describe), Is.EqualTo(new[] { "Projects.Amount -RO" }));
+        }
+
+        [Test]
+        public async Task メタ情報の更新は足された列と前のファイルに無い表を変わった列に入れない()
+        {
+            //前のファイルは Projects だけ
+            await GoogleSheetsMetadataFile.UpdateAsync(_h.CreateConnection(MockHarness.ConnectionString(sheets: "Projects:101:ProjectId")), _project);
+            _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(1, 6, MockHarness.Cell("Memo")));
+
+            var result = await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project);
+
+            Assert.That(result.ChangedColumns, Is.Empty);
+            //足された列は、値が無ければ、文字にした列として返る
+            Assert.That(result.TypeNotes.Select(Describe), Is.EqualTo(new[] { "Projects.Memo NoValues" }));
+            var tables = JsonNode.Parse(File.ReadAllText(MetadataPath))!["Tables"]!.AsArray();
+            Assert.That(tables.Select(e => e!["Name"]!.GetValue<string>()), Is.EqualTo(new[] { "Projects", "Requests" }));
+            Assert.That(tables[0]!["Columns"]!.AsArray().Select(e => e!["Name"]!.GetValue<string>()), Does.Contain("Memo"));
+        }
+
         [Test]
         public async Task 表が1つも無い設定ではメタ情報のファイルを置き換えない()
         {
@@ -297,7 +448,10 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             due["Type"] = "String";
             File.WriteAllText(MetadataPath, json.ToJsonString());
 
-            await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project);
+            var result = await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project);
+
+            //KeepType の列は型が変わらないので、変わった列に入らない。KeepType を書かずに直した列は、推定に戻ったことが分かる
+            Assert.That(result.ChangedColumns.Select(Describe), Is.EqualTo(new[] { "Projects.DueDate String->Date" }));
 
             var updated = JsonNode.Parse(File.ReadAllText(MetadataPath))!["Tables"]![0]!["Columns"]!.AsArray();
             Assert.That(updated.Single(e => e!["Name"]!.GetValue<string>() == "Amount")!["Type"]!.GetValue<string>(), Is.EqualTo("String"));

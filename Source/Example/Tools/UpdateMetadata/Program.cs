@@ -3,7 +3,7 @@ using Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server;
 using Codeer.LowCode.Blazor.SystemSettings;
 
 // デザインのプロジェクトのメタ情報 (ServerFiles の googlesheets.<データソース名>.metadata.json) を、Google スプレッドシートから取り直して書く。
-// デザイナのメニューのメタ情報の更新と同じことを、画面なしで行う。
+// デザイナのメニューのメタ情報の更新と同じことを、画面なしで行う。前のファイルから型か読み取り専用が変わった列と、型を決められずに文字にした列があれば、一覧にする。
 // 使い方: UpdateMetadata <デザインのフォルダ>
 // 接続文字列は、そのフォルダの designer.settings.Development.json の ConnectionStrings:GoogleSheets を使う。無ければ環境変数 ConnectionStrings__GoogleSheets。
 const string DataSourceName = "GoogleSheets";
@@ -35,10 +35,11 @@ var dataSource = new DataSource
     DataSourceType = DataSourceType.Connector,
     ConnectionString = connectionString,
 };
+GoogleSheetsMetadataUpdateResult result;
 try
 {
     var connection = GoogleSheetsConnection.FromDataSources([dataSource]).Single();
-    await GoogleSheetsMetadataFile.UpdateAsync(connection, designDirectory);
+    result = await GoogleSheetsMetadataFile.UpdateAsync(connection, designDirectory);
 }
 catch (GoogleWorkspaceException e)
 {
@@ -46,4 +47,26 @@ catch (GoogleWorkspaceException e)
     return 1;
 }
 Console.WriteLine("メタ情報を更新しました。");
+if (result.ChangedColumns.Count != 0)
+{
+    // 型の違う値が混ざった列・値の無くなった列は String に、数式の入った列は読み取り専用になる。その列に結んだフィールドを確かめる
+    Console.WriteLine("前のメタ情報から、型か読み取り専用が変わった列があります。スプレッドシートを直して更新し直すか、その列に結んだフィールドを確かめてください。");
+    foreach (var change in result.ChangedColumns)
+    {
+        var parts = new List<string>();
+        if (change.IsTypeChanged) parts.Add($"型 {change.PreviousType} → {change.Type}");
+        if (change.IsReadOnlyChanged) parts.Add(change.IsReadOnly ? "読み取り専用になった" : "読み取り専用でなくなった");
+        Console.WriteLine($"  {change.Table} / {change.Column}: {string.Join("・", parts)}");
+    }
+}
+if (result.TypeNotes.Count != 0)
+{
+    // 文字の列として使う列は、メタ情報のファイルのその列に "KeepType": true を書くと、次から出ない
+    Console.WriteLine("型を決められずに、文字 (String) の列にした列があります。日付・数・真偽として使う列は、スプレッドシートを直して更新し直してください。");
+    foreach (var note in result.TypeNotes)
+    {
+        var reason = note.Kind == GoogleSheetsTypeNoteKind.NoValues ? "値が無い" : $"{note.MajorType} の値の列の {note.OddRow} 行目に、{note.OddType} の値がある";
+        Console.WriteLine($"  {note.Table} / {note.Column}: {reason}");
+    }
+}
 return 0;

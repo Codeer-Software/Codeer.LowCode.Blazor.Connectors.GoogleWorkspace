@@ -1,4 +1,5 @@
 using Codeer.LowCode.Blazor.DesignLogic;
+using Codeer.LowCode.Blazor.Repository.Design;
 using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -91,7 +92,11 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// </summary>
         /// <param name="connection">スプレッドシートへの接続。</param>
         /// <param name="projectDirectory">デザインのプロジェクトのフォルダ。</param>
-        public static async Task UpdateAsync(GoogleSheetsConnection connection, string projectDirectory)
+        /// <returns>
+        /// 更新の結果。前のファイルから、型か読み取り専用が変わった列と、型を決められずに文字にした列 (型の混ざった列・値の無い列) を持つ (ファイルは、新しい定義で書いてある)。
+        /// 型の違う値が 1 つ混ざった列は文字に、数式が 1 つ入った列は読み取り専用に変わるので、呼ぶ側は、これらの列を利用者に見せる。
+        /// </returns>
+        public static async Task<GoogleSheetsMetadataUpdateResult> UpdateAsync(GoogleSheetsConnection connection, string projectDirectory)
         {
             var fileName = GetFileName(connection.Settings.Name);
             var updateLock = _updateLocks.GetOrAdd(Path.Combine(Path.GetFullPath(projectDirectory), fileName), _ => new SemaphoreSlim(1, 1));
@@ -101,7 +106,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 var bytes = DesignDataFileManager.ReadProjectServerFile(projectDirectory, fileName);
                 //読めない前のファイルを、黙って捨てない (直した型の KeepType が消える)。Parse の文言が、直すか消すかを案内する
                 var previous = bytes == null ? new() : Parse(bytes, fileName);
-                var tables = await connection.InferTableDefinitionsAsync(null, name => previous.GetValueOrDefault(name));
+                var notes = new List<GoogleSheetsTypeNote>();
+                var tables = await connection.InferTableDefinitionsAsync(null, name => previous.GetValueOrDefault(name), notes);
                 //表が 1 つも無い定義で、前のファイル (直した型の KeepType も) を置き換えない。設定の検証が先に断るので、ふつうはここに来ない
                 if (tables.Count == 0)
                     throw new GoogleWorkspaceException($"The Google Sheets metadata file '{fileName}' was not updated: the data source '{connection.Settings.Name}' has no table in Sheets of the connection string.");
@@ -112,6 +118,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 if (written.Count != tables.Count || written.Values.Sum(e => e.Count) != tables.Sum(e => e.SheetColumns.Count()))
                     throw new GoogleWorkspaceException($"The Google Sheets metadata file '{fileName}' could not be written correctly.");
                 DesignDataFileManager.WriteProjectServerFile(projectDirectory, fileName, content);
+                //列は見出しの順のまま、表を名前の順にする (安定な並べ替え)
+                return new GoogleSheetsMetadataUpdateResult(connection.Settings.Name, GoogleSheetsColumnChange.Find(previous, tables), notes.OrderBy(e => e.Table, StringComparer.Ordinal).ToList());
             }
             finally
             {
@@ -164,6 +172,17 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 }
             }
         }
+
+        /// <summary>
+        /// データソースのモジュールのフィールドと、このファイルの列の定義の食い違いを探す (デザイナのデザインチェック用。スプレッドシートには取りに行かない)。
+        /// 見るのは 2 つ: 列の型に合わない種類のフィールド (文字の列に結んだ DateField・NumberField・BooleanField など) と、
+        /// 読み取り専用の列に結んだフィールドが、詳細のレイアウトで入力できること。
+        /// ファイルが無い・表や列がファイルに無いものは見ない。ファイルが読めなければ <see cref="GoogleWorkspaceException"/>。
+        /// </summary>
+        /// <param name="dataSourceName">データソース名。</param>
+        /// <param name="modules">デザインのモジュール (ほかのデータソースのモジュールは飛ばす)。</param>
+        public IReadOnlyList<GoogleSheetsFieldProblem> FindFieldProblems(string dataSourceName, IEnumerable<ModuleDesign> modules)
+            => GoogleSheetsFieldProblem.Find(Load(dataSourceName), dataSourceName, modules);
 
         //App.zip の名前は本体の配置の決まり (DesignDataFileManager が読む <フォルダ>/App.zip)
         (bool Exists, DateTime LastWriteTimeUtc, long Length) ZipStamp()

@@ -115,6 +115,61 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.DesignerTest.Harness
                     }),
             });
 
+        /// <summary>
+        /// 列の定義とフィールドの食い違いのあるデザインにする (デザイナを開く前に呼ぶ):
+        /// メタ情報のファイルに、文字の列 Owner と、読み取り専用の数値の列 Total を足し、モジュールに、Owner に結んだ NumberField と、
+        /// Total に結んで詳細のレイアウトに入力できる形で置いた NumberField を足す。
+        /// </summary>
+        /// <param name="suppressedOnTotal">Total のフィールドに書く、抑止する指摘のコード (SuppressedDesignChecks)。</param>
+        public void WriteFieldProblems(params string[] suppressedOnTotal)
+        {
+            System.IO.Directory.CreateDirectory(Path.GetDirectoryName(MetadataFile)!);
+            File.WriteAllText(MetadataFile, $$"""
+                {
+                  "Tables": [
+                    {
+                      "Name": "{{TableName}}",
+                      "SheetId": 101,
+                      "Title": "Projects",
+                      "Key": "ProjectId",
+                      "Columns": [
+                        { "Name": "ProjectId", "Type": "String" },
+                        { "Name": "Name", "Type": "String" },
+                        { "Name": "Owner", "Type": "String" },
+                        { "Name": "Total", "Type": "Number", "ReadOnly": true }
+                      ]
+                    }
+                  ]
+                }
+                """);
+            const string Namespace = "Codeer.LowCode.Blazor.Repository.Design.";
+            JsonObject Field(string type, string name, string column) => new() { ["DbColumn"] = column, ["Name"] = name, ["TypeFullName"] = Namespace + type };
+            JsonObject Placed(string field) => new() { ["Layout"] = new JsonObject { ["FieldName"] = field, ["Name"] = "", ["TypeFullName"] = Namespace + "FieldLayoutDesign" } };
+            var id = Field("IdFieldDesign", "Id", "ProjectId");
+            id["IsManualInput"] = true;
+            var total = Field("NumberFieldDesign", "Total", "Total");
+            if (suppressedOnTotal.Length != 0) total["SuppressedDesignChecks"] = new JsonArray(suppressedOnTotal.Select(e => (JsonNode)e).ToArray());
+            WriteJson(Path.Combine("Modules", "Project.mod.json"), new JsonObject
+            {
+                ["Name"] = "Project",
+                ["DataSourceName"] = DataSourceName,
+                ["DbTable"] = TableName,
+                ["Fields"] = new JsonArray(id, Field("TextFieldDesign", "Name", "Name"), Field("NumberFieldDesign", "Owner", "Owner"), total),
+                ["DetailLayouts"] = new JsonObject
+                {
+                    [""] = new JsonObject
+                    {
+                        ["Layout"] = new JsonObject
+                        {
+                            ["Name"] = "",
+                            ["Rows"] = new JsonArray(new JsonObject { ["Columns"] = new JsonArray(Placed("Id"), Placed("Name"), Placed("Owner"), Placed("Total")) }),
+                            ["TypeFullName"] = Namespace + "GridLayoutDesign",
+                        },
+                    },
+                },
+            });
+        }
+
         /// <summary>メタ情報のファイル (GoogleSheetsMetadataFile の形式。Projects の表 1 つ) を ServerFiles に置く (デザイナを開く前に呼ぶ)。</summary>
         public void WriteMetadataFile()
         {

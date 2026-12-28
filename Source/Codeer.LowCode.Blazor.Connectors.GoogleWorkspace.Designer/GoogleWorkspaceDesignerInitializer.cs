@@ -2,6 +2,7 @@ using Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server;
 using Codeer.LowCode.Blazor.DataIO.Connectors;
 using Codeer.LowCode.Blazor.DesignLogic;
 using Codeer.LowCode.Blazor.DesignLogic.Check;
+using Codeer.LowCode.Blazor.DesignLogic.Location;
 using Codeer.LowCode.Blazor.Designer.Extensibility;
 using Codeer.LowCode.Blazor.Designer.Views.Windows;
 using Codeer.LowCode.Blazor.SystemSettings;
@@ -40,6 +41,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Designer
 
         /// <summary>
         /// メニュー Tools &gt; Google スプレッドシートのメタ情報を更新 と、デザインチェックの案内を足す。デザイナのアプリの OnStartup で、base.OnStartup(e) の後に呼ぶ。
+        /// メタ情報の更新は、前のメタ情報から型か読み取り専用が変わった列と、型を決められずに文字にした列 (型の混ざった列・値の無い列) があれば、窓で知らせる。
+        /// デザインチェックは、メタ情報が無いこと・接続文字列の誤り・列の定義とフィールドの食い違い (列の型に合わない種類のフィールド・読み取り専用の列の入力できるフィールド) を知らせる。
         /// </summary>
         public static void Setup(DesignerEnvironment designerEnvironment)
         {
@@ -49,28 +52,148 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Designer
             designerEnvironment.AddCustomDesignCheckHandler(() => CheckMetadata(designerEnvironment));
         }
 
+        //指摘の種類のコード ("GoogleSheetsDesignCheck:番号"。デザインのファイルに保存される抑止の設定が指すので、番号は変えない・欠番は使い回さない)
+        static class GoogleSheetsDesignCheck
+        {
+            public const int TypeMismatch = 1;
+            public const int ReadOnlyColumn = 2;
+        }
+
         //メタ情報が無い (表が 1 つも読めない) Google スプレッドシートのデータソースを使うモジュールがあれば、直し方を伝える
-        //(本体のチェックは「テーブルが存在しません」とだけ言うので、何をすればよいかが分からない)
+        //(本体のチェックは「テーブルが存在しません」とだけ言うので、何をすればよいかが分からない)。
+        //メタ情報があれば、列の定義とフィールドの食い違いを伝える (本体のチェックは、列があるかだけを見る。食い違っていても、実行時にエラーにならない形がある)
         static List<DesignCheckInfo> CheckMetadata(DesignerEnvironment environment)
         {
             var result = new List<DesignCheckInfo>();
-            if (string.IsNullOrEmpty(GetProjectDirectory())) return result;
-            var used = environment.GetDesignData().Modules.ToList().Select(e => e.DataSourceName).ToHashSet();
+            var directory = GetProjectDirectory();
+            if (string.IsNullOrEmpty(directory)) return result;
+            var modules = environment.GetDesignData().Modules.ToList();
+            var used = modules.Select(e => e.DataSourceName).ToHashSet();
             foreach (var dataSource in environment.GetDesignerSettings().DataSources)
             {
                 if (!used.Contains(dataSource.Name)) continue;
                 var settings = ReadSettings(dataSource, out var error);
                 if (error != null) { result.Add(CreateSettingsError(dataSource.Name, error)); continue; }
                 if (settings == null) continue;
-                if (0 < environment.GetDbInfo(dataSource.Name).Count) continue;
-                result.Add(new AppSettingsDesignCheckInfo
+                if (environment.GetDbInfo(dataSource.Name).Count == 0)
                 {
-                    Message = IsJapanese
-                        ? $"Google スプレッドシートのデータソース '{dataSource.Name}' のメタ情報がありません。メニューの Tools > Google スプレッドシートのメタ情報を更新 を実行してください。"
-                        : $"There is no Google Sheets metadata for the data source '{dataSource.Name}'. Run Tools > Update Google Sheets Metadata.",
-                });
+                    result.Add(new AppSettingsDesignCheckInfo
+                    {
+                        Message = IsJapanese
+                            ? $"Google スプレッドシートのデータソース '{dataSource.Name}' のメタ情報がありません。メニューの Tools > Google スプレッドシートのメタ情報を更新 を実行してください。"
+                            : $"There is no Google Sheets metadata for the data source '{dataSource.Name}'. Run Tools > Update Google Sheets Metadata.",
+                    });
+                    continue;
+                }
+                try
+                {
+                    result.AddRange(GoogleSheetsMetadataFile.FromProject(directory).FindFieldProblems(dataSource.Name, modules).Select(CreateFieldProblem));
+                }
+                catch (GoogleWorkspaceException e)
+                {
+                    //メタ情報のファイルが読めない (文言が、直し方を案内する)
+                    result.Add(new AppSettingsDesignCheckInfo { Message = e.Message });
+                }
             }
             return result;
+        }
+
+        //列の定義とフィールドの食い違い。位置はフィールド (出力の一覧の行から、そのフィールドを開ける。抑止の設定も、フィールドに保存される)
+        static DesignCheckInfo CreateFieldProblem(GoogleSheetsFieldProblem problem)
+        {
+            var column = $"'{problem.Table}.{problem.Column}'";
+            if (problem.Kind == GoogleSheetsFieldProblemKind.ReadOnlyColumn)
+            {
+                var layout = string.IsNullOrEmpty(problem.Layout) ? string.Empty : $" '{problem.Layout}'";
+                return new FieldDesignCheckInfo
+                {
+                    Code = DesignCheckCode.Create(typeof(GoogleSheetsDesignCheck), GoogleSheetsDesignCheck.ReadOnlyColumn),
+                    Location = new FieldDesignDataLocation { Module = problem.Module, Field = problem.Field, Member = "DbColumn" },
+                    Message = IsJapanese
+                        ? $"Google スプレッドシートの列 {column} は読み取り専用 (数式のある列) ですが、フィールドが詳細のレイアウト{layout}で入力できます。" +
+                          "追加では、入れた値が書かれずに保存が成功し、更新では、値を変えるとエラーになります。レイアウトで、このフィールドを表示だけ (IsViewOnly) にしてください。"
+                        : $"The Google Sheets column {column} is read-only (it has formulas), but the field can be edited in the detail layout{layout}. " +
+                          "On insert the entered value is not written and the save still succeeds; on update a changed value causes an error. Make the field view-only (IsViewOnly) in the layout.",
+                };
+            }
+            var isText = problem.ColumnType == SheetsColumnType.String;
+            return new FieldDesignCheckInfo
+            {
+                Code = DesignCheckCode.Create(typeof(GoogleSheetsDesignCheck), GoogleSheetsDesignCheck.TypeMismatch),
+                Location = new FieldDesignDataLocation { Module = problem.Module, Field = problem.Field, Member = "DbColumn" },
+                Message = IsJapanese
+                    ? $"フィールドの種類 {problem.FieldType} が、Google スプレッドシートの列 {column} の型 {problem.ColumnType} に合いません。" +
+                      (isText
+                          ? "文字の列では、エラーにならずに、値が文字として読み書きされます (型の違う値が混ざった列・値の無い列は、文字の列になります)。"
+                          : "この列には、このフィールドの値を保存できません。") +
+                      "スプレッドシートの列の値と書式をそろえてメタ情報を更新するか、フィールドの種類を列の型に合わせてください。"
+                    : $"The field type {problem.FieldType} does not match the type {problem.ColumnType} of the Google Sheets column {column}. " +
+                      (isText
+                          ? "On a String column, values are read and written as text without any error (a column with mixed value types or without values becomes a String column). "
+                          : "Values of this field cannot be saved to this column. ") +
+                      "Make the values and the format of the column consistent in the spreadsheet and update the Google Sheets metadata, or use a field type that matches the column.",
+            };
+        }
+
+        //メタ情報の更新の後の知らせ (知らせる列が無ければ null): 前のメタ情報から型か読み取り専用が変わった列と、型を決められずに文字にした列 (型の混ざった列・値の無い列)。
+        //列は、それぞれ 20 件まで並べる
+        static string? CreateUpdateMessage(List<GoogleSheetsMetadataUpdateResult> results)
+        {
+            const int MaxLines = 20;
+            var ja = IsJapanese;
+            var changed = new List<string>();
+            var notes = new List<string>();
+            foreach (var result in results)
+            {
+                foreach (var change in result.ChangedColumns)
+                {
+                    var parts = new List<string>();
+                    if (change.IsTypeChanged) parts.Add(ja ? $"型 {change.PreviousType} → {change.Type}" : $"type {change.PreviousType} -> {change.Type}");
+                    if (change.IsReadOnlyChanged)
+                        parts.Add(change.IsReadOnly
+                            ? (ja ? "読み取り専用になった" : "became read-only")
+                            : (ja ? "読み取り専用でなくなった" : "is no longer read-only"));
+                    changed.Add($"  {result.DataSourceName} / {change.Table} / {change.Column}: {string.Join(ja ? "・" : ", ", parts)}");
+                }
+                foreach (var note in result.TypeNotes)
+                {
+                    var reason = note.Kind == GoogleSheetsTypeNoteKind.NoValues
+                        ? (ja ? "値が無い" : "no values")
+                        : (ja ? $"{note.MajorType} の値の列の {note.OddRow} 行目に、{note.OddType} の値がある" : $"a {note.OddType} value in row {note.OddRow} of a column of {note.MajorType} values");
+                    notes.Add($"  {result.DataSourceName} / {note.Table} / {note.Column}: {reason}");
+                }
+            }
+            if (changed.Count == 0 && notes.Count == 0) return null;
+
+            static void Cut(List<string> lines, bool ja)
+            {
+                if (lines.Count <= MaxLines) return;
+                var rest = lines.Count - MaxLines;
+                lines.RemoveRange(MaxLines, rest);
+                lines.Add(ja ? $"  (ほか {rest} 列)" : $"  (and {rest} more columns)");
+            }
+            Cut(changed, ja);
+            Cut(notes, ja);
+
+            var message = new List<string> { ja ? "Google スプレッドシートのメタ情報を更新しました。確かめてほしい列があります。" : "Google Sheets metadata has been updated. Please check the columns below." };
+            if (changed.Count != 0)
+            {
+                message.Add(string.Empty);
+                message.Add(ja ? "前のメタ情報から、型か読み取り専用が変わった列 (読み取り専用になった列は、どこかに数式があります):" : "Columns whose type or read-only state changed from the previous metadata (a column that became read-only has a formula somewhere):");
+                message.AddRange(changed);
+            }
+            if (notes.Count != 0)
+            {
+                message.Add(string.Empty);
+                message.Add(ja ? "型を決められずに、文字 (String) の列にした列:" : "Columns that became String because their type could not be decided:");
+                message.AddRange(notes);
+                message.Add(ja
+                    ? "日付・数・真偽として使う列は、スプレッドシートを直して (混ざった値を直す・値を 1 つ入れる)、更新し直してください。文字の列として使う列は、メタ情報のファイルのその列に \"KeepType\": true を書くと、次から出ません。"
+                    : "For a column used as a date, a number or a boolean, fix the spreadsheet (fix the mixed value, or enter one value) and update again. For a column used as text, write \"KeepType\": true to the column in the metadata file to stop this notice.");
+            }
+            message.Add(string.Empty);
+            message.Add(ja ? "これらの列に結んだフィールドは、デザインチェックで確かめられます。" : "The design check reports the fields bound to these columns.");
+            return string.Join("\n", message);
         }
 
         //データソースの設定を読む。Google スプレッドシートのデータソースでなければ null。接続文字列が誤っていれば null を返し、error に理由 (検証の文言。鍵は入らない)
@@ -149,10 +272,14 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Designer
                     environment.ShowToast(IsJapanese ? "Google スプレッドシートのデータソースがありません。" : "There is no Google Sheets data source.", false);
                     return;
                 }
-                foreach (var connection in connections) await GoogleSheetsMetadataFile.UpdateAsync(connection, directory);
+                var results = new List<GoogleSheetsMetadataUpdateResult>();
+                foreach (var connection in connections) results.Add(await GoogleSheetsMetadataFile.UpdateAsync(connection, directory));
 
                 environment.RefreshDatabase();
                 environment.ShowToast(IsJapanese ? "Google スプレッドシートのメタ情報を更新しました。" : "Google Sheets metadata has been updated.", true);
+                //型か読み取り専用が変わった列と、型を決められずに文字にした列は、トーストでなく、閉じるまで残る窓で知らせる (知らないうちに、列の扱いが変わるため)
+                if (CreateUpdateMessage(results) is { } message)
+                    MessageWindow.Show(message, IsJapanese ? "メタ情報の更新" : "Metadata update");
             }
             catch (Exception e)
             {

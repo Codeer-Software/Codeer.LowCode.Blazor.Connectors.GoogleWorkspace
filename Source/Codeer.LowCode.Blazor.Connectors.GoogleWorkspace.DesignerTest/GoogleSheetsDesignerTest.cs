@@ -1,10 +1,13 @@
 ﻿using Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.DesignerTest.Drivers;
 using Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.DesignerTest.Harness;
+using GoogleWorkspace.Mock;
+using System.Text.Json.Nodes;
 
 namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.DesignerTest
 {
     /// <summary>
     /// デザイナ (Example/LowCodeApp.Designer) を起動して、メタ情報の更新の案内 (デザインチェック) と、メニューからのメタ情報の更新を確かめる。
+    /// 更新で型・読み取り専用が変わった列の知らせと、列の定義とフィールドの食い違いのデザインチェックも。
     /// 実物の Google は使わない (接続先はこのプロセスの中に立てたモック。スプレッドシートの ID・サービス アカウントは作り物)。
     /// メタ情報「あり」は、プロジェクトの ServerFiles にメタ情報のファイルを置いて作る。
     /// </summary>
@@ -112,6 +115,102 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.DesignerTest
             Assert.That(table.Columns.Select(e => e.Name), Is.EqualTo(new[] { "ProjectId", "Name", "Owner", "Status", "Amount", "DueDate" }));
             Assert.That(table.Columns.Select(e => e.NetTypeFullName), Is.EqualTo(new[] { "System.String", "System.String", "System.String", "System.String", "System.Decimal", "System.DateOnly" }));
             Assert.That(designer.RunDesignCheck(), Is.Empty, "更新した後は案内も表が無いも出ない");
+        }
+
+        [Test]
+        public void メニューのメタ情報の更新は型と読み取り専用が変わった列と文字にした列を窓で知らせる()
+        {
+            var designer = Launch();
+            var previous = designer.CurrentToast;
+            designer.ClickExtensionMenu(UpdateMenu);
+            Assert.That(designer.WaitForNewToast(previous, Timeout).IsSuccess, Is.True);
+            Assert.That(designer.GetOtherVisibleWindows(), Is.Empty, "知らせる列が無ければ、窓は出ない");
+
+            //ほかの人がスプレッドシートを編集した: 数値の列に文字が 1 つ・日付の列に数式が 1 つ
+            _mock.Mock.EditSheet("mock-spreadsheet-0001", 101, s =>
+            {
+                s.SetCell(3, 4, MockCell.FromJson("未定"));
+                s.SetCell(2, 5, MockCell.FromJson(new JsonObject { ["formula"] = "=DATE(2026,12,20)", ["value"] = 46376m, ["format"] = "DATE" }));
+            });
+
+            designer.ClickExtensionMenu(UpdateMenu);
+            var message = designer.WaitForMessageWindowAndClose(Timeout);
+            TestContext.WriteLine("更新の知らせ: " + message);
+            Assert.That(message, Does.Contain($"{DataSource} / {DesignProject.TableName} / Amount: ").And.Contain("Number").And.Contain("String"));
+            Assert.That(message, Does.Contain($"{DataSource} / {DesignProject.TableName} / DueDate: 読み取り専用になった").Or.Contain($"{DataSource} / {DesignProject.TableName} / DueDate: became read-only"));
+            //型の混ざった列は、食い違うセルの行も
+            Assert.That(message, Does.Contain($"{DataSource} / {DesignProject.TableName} / Amount: Number の値の列の 3 行目に、String の値がある")
+                .Or.Contain($"{DataSource} / {DesignProject.TableName} / Amount: a String value in row 3 of a column of Number values"));
+            Assert.That(message, Does.Contain("KeepType"));
+            Assert.That(message, Does.Not.Contain("/ Name:").And.Not.Contain("/ Status:"), "変わっていない列は出さない");
+            Assert.That(designer.HasExited, Is.False);
+            Assert.That(designer.GetOtherVisibleWindows(), Is.Empty);
+
+            //ファイルは、変わった後の定義で書いてあり、デザイナの表の定義も替わっている
+            var table = designer.GetTables(DataSource).Single();
+            Assert.That(table.Columns.Single(e => e.Name == "Amount").NetTypeFullName, Is.EqualTo("System.String"));
+
+            //同じ中身でもう一度更新すると、変わった列は出ず、文字にした列だけが出る (直すか、KeepType を書くまで)
+            designer.ClickExtensionMenu(UpdateMenu);
+            var again = designer.WaitForMessageWindowAndClose(Timeout);
+            TestContext.WriteLine("2 回目の知らせ: " + again);
+            Assert.That(again, Does.Contain($"{DataSource} / {DesignProject.TableName} / Amount: ").And.Not.Contain("→").And.Not.Contain("->").And.Not.Contain("DueDate"));
+
+            //文字を数に直して更新すると、型が戻ったことだけを知らせる
+            _mock.Mock.EditSheet("mock-spreadsheet-0001", 101, s => s.SetCell(3, 4, MockCell.FromJson(new JsonObject { ["value"] = 0m })));
+            designer.ClickExtensionMenu(UpdateMenu);
+            var restored = designer.WaitForMessageWindowAndClose(Timeout);
+            TestContext.WriteLine("直した後の知らせ: " + restored);
+            Assert.That(restored, Does.Contain("String").And.Contain("Number").And.Not.Contain("KeepType"));
+
+            //知らせる列が無くなれば、窓は出ない
+            previous = designer.CurrentToast;
+            designer.ClickExtensionMenu(UpdateMenu);
+            Assert.That(designer.WaitForNewToast(previous, Timeout).IsSuccess, Is.True);
+            Thread.Sleep(1000);
+            Assert.That(designer.GetOtherVisibleWindows(), Is.Empty);
+            Assert.That(designer.HasExited, Is.False);
+        }
+
+        [Test]
+        public void 列の定義とフィールドの食い違いがデザインチェックに出て行のダブルクリックでモジュールが開く()
+        {
+            _project.WriteFieldProblems();
+            var designer = Launch();
+
+            var check = designer.RunDesignCheck();
+            foreach (var e in check) TestContext.WriteLine("デザインチェック: " + e);
+            Assert.That(check, Has.Count.EqualTo(2));
+            //文字の列に結んだ NumberField
+            Assert.That(check, Has.One.StartsWith("FieldDesignCheckInfo Project.Owner.DbColumn: ").And.Contains("NumberField").And.Contains("'Projects.Owner'").And.Contains("String"));
+            //読み取り専用の列に結んだ、詳細のレイアウトで入力できるフィールド
+            Assert.That(check, Has.One.StartsWith("FieldDesignCheckInfo Project.Total.DbColumn: ").And.Contains("'Projects.Total'").And.Contains("IsViewOnly"));
+            Assert.That(_mock.Mock.Requests, Is.Empty, "デザインチェックではスプレッドシートに取りに行かない");
+
+            //出力の一覧の行をダブルクリックすると、そのモジュールが開く (エラーにならない)
+            var rows = designer.RunDesignCheckToOutput(2);
+            foreach (var e in rows) TestContext.WriteLine($"出力の一覧: [{e.CheckerType}] [{e.Position}] {e.Detail}");
+            var index = rows.FindIndex(e => e.Position == "Project.Total.DbColumn");
+            Assert.That(index, Is.GreaterThanOrEqualTo(0));
+            Assert.That(rows[index].CheckerType, Is.EqualTo("Field"));
+            designer.DoubleClickOutputRow(index);
+            designer.WaitFor(() => designer.IsModuleEditorOpen("Project"), Timeout, "module editor opened");
+            Thread.Sleep(1000);
+            Assert.That(designer.HasExited, Is.False);
+            Assert.That(designer.GetOtherVisibleWindows(), Is.Empty, "ダブルクリックでエラーのモーダルが出ない");
+        }
+
+        [Test]
+        public void 列の定義とフィールドの食い違いの指摘はフィールドの抑止の設定で消せる()
+        {
+            //わざと入力できるままにしているフィールド (スクリプトで切り替える、など) は、本体の抑止の仕組み (指摘のコード) で消す
+            _project.WriteFieldProblems("GoogleSheetsDesignCheck:2");
+            var designer = Launch();
+
+            var check = designer.RunDesignCheck();
+            foreach (var e in check) TestContext.WriteLine("デザインチェック: " + e);
+            Assert.That(check, Has.Count.EqualTo(1));
+            Assert.That(check[0], Does.StartWith("FieldDesignCheckInfo Project.Owner.DbColumn: "));
         }
 
         //SpreadsheetId なし = 検証 (接続を作るとき) で落ちる / Sheets の書き方の誤り = 読み取りで落ちる / Sheets に表が無い = 検証で落ちる (メタ情報の更新が、表の無い定義を書かない)
