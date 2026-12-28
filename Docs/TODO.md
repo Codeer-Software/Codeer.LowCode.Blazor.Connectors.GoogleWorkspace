@@ -2,7 +2,7 @@
 
 残っていること (まだ確かめていないこと・まだ作っていないもの・直すかを決めていない所) と、決めて見送ったことの一覧です。
 
-- 済んだ項目は、ここから消します。結果は、実物で分かったことなら [VerifiedBehavior.md](VerifiedBehavior.md)、作りなら [CLAUDE.md](../CLAUDE.md) の設計、利用者に見える動きなら [GoogleSheets.md](GoogleSheets.md)・[GoogleChat.md](GoogleChat.md) に書きます
+- 済んだ項目は、ここから消します。結果は、実物で分かったことなら [VerifiedBehavior.md](VerifiedBehavior.md)、作りなら [CLAUDE.md](../CLAUDE.md) の設計、利用者に見える動きなら [GoogleSheets.md](GoogleSheets.md)・[GoogleChat.md](GoogleChat.md) (導入する人に関わることは [Admin-GoogleSheets.md](Admin-GoogleSheets.md)・[Admin-GoogleChat.md](Admin-GoogleChat.md)) に書きます
 - 作業の経過は、[Details/WorkLog.md](Details/WorkLog.md) にあります
 - かっこの中の番号 (44・48 など) は、REQ-01 ([04-GoogleWorkspace-ResearchRequest.md](04-GoogleWorkspace-ResearchRequest.md)) の項目の番号です
 
@@ -69,7 +69,7 @@ NuGet パッケージ:
     保存の途中に割り込ませた形 (7 章の 1 の、足した行が見出しの行の位置に入る形を、コネクターの保存の途中で起こすこと。モックだけ)
   - 錠の待ちに上限を付けるか (結果の 4 章の 6)
 - 表の自由な使われ方の点検 (依頼は [Reviews/GoogleWorkspace-Usage-Inspection-Request.md](Reviews/GoogleWorkspace-Usage-Inspection-Request.md)。結果は [Reviews/GoogleWorkspace-Usage-Inspection-Result.md](Reviews/GoogleWorkspace-Usage-Inspection-Result.md)、
-  再現テストは [Reviews/GoogleWorkspaceUsageInspectionTests.cs](Reviews/GoogleWorkspaceUsageInspectionTests.cs))。基準を破る所 8 つ (結果の 3 章の V1〜V8) は、どれも [GoogleSheets.md](GoogleSheets.md) に書いた
+  再現テストは [Reviews/GoogleWorkspaceUsageInspectionTests.cs](Reviews/GoogleWorkspaceUsageInspectionTests.cs))。基準を破る所 8 つ (結果の 3 章の V1〜V8) は、どれも [Admin-GoogleSheets.md](Admin-GoogleSheets.md) と [GoogleSheets.md](GoogleSheets.md) に書いた
   (「つなぐ前に、タブを直しておく」の章と、「表の定義」「モジュールを作る」「読み出し」「制限」)。
   結果が勧めた直し 2 つは、入っている (読み書きの組み立ては変えていない): メタ情報の更新が、型を決められずに文字にした列 (型の混ざった列は、食い違う値の最初の行も) と、前のメタ情報から型と読み取り専用の変わった列を知らせる・
   デザインチェックが、列の定義とフィールドの食い違い (列の型に合わない種類のフィールド・読み取り専用の列に結んだ、詳細のレイアウトで入力できるフィールド) を知らせる。決めていないこと:

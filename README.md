@@ -18,7 +18,47 @@ Microsoft 365 版 (SharePoint のリスト・Teams の通知) との違いと使
 >
 > **実物で確かめていないこと**: Google が 5xx を返したときの動き (429 は、スプレッドシートの API で見ました)・設定の違う組織 (組織の外との共有を止めている、など) での動き・スマートフォンで投稿のリンクを開いたときの動き (ふつうの Web のリンクを開くのと同じ見込みです)。
 > ここに無い動きは、このリポジトリのモック (`Source/GoogleWorkspace.Mock`) とテストの中の偽物の HTTP で確かめただけです。
-> 確かめた範囲の一覧は [Docs/VerifiedBehavior.md](Docs/VerifiedBehavior.md)、残りは [Docs/TODO.md](Docs/TODO.md) にあります。
+> 確かめた範囲の一覧は [Docs/VerifiedBehavior.md](Docs/VerifiedBehavior.md)、残りは [Docs/TODO.md](Docs/TODO.md) にあります。手順書ごとの記録は、それぞれの文書の終わりの「確認の履歴」にあります。
+
+## 読む人ごとの文書
+
+| 読む人 | 読む文書 |
+|---|---|
+| 導入する人 (Google Cloud のプロジェクトを用意する人・スプレッドシートの持ち主) | [Docs/Admin-GoogleSheets.md](Docs/Admin-GoogleSheets.md)・[Docs/Admin-GoogleChat.md](Docs/Admin-GoogleChat.md)。作業の一覧は、下の「導入する人がすること」 |
+| アプリを組み込む人 (開発者) | [Docs/GoogleSheets.md](Docs/GoogleSheets.md)・[Docs/GoogleChat.md](Docs/GoogleChat.md)。あらましは、下の「使い方」 |
+| このリポジトリのコードを直す・機能を足す人 | [Docs/Handover.md](Docs/Handover.md) |
+
+## 導入する人がすること
+
+使い始める前に、導入する人 (情報システムの担当・スプレッドシートの持ち主) が手でする作業があります。コネクターが代わりにする作業はありません。
+アプリを組み込む人 (開発者) は、ここで控えた値 (鍵のファイル・ID) を受け取って、設定に書きます。
+Google Workspace の特権管理者でなければできない操作は、見つかっていません (組織の設定によっては、先に管理者への確認が要ります。それぞれの手順の「先に管理者に確かめること」)。
+
+**Google スプレッドシートを使うとき** (手順は [Docs/Admin-GoogleSheets.md](Docs/Admin-GoogleSheets.md))
+
+| 作業 | どこでするか |
+|---|---|
+| Google Sheets API を有効にする | Google Cloud コンソール |
+| サービスアカウントを作り、JSON の鍵を作る | 同じ |
+| 使うスプレッドシートを、サービスアカウントのメールアドレスに共有する (読むだけなら閲覧者、書き込むなら編集者) | スプレッドシートの共有 |
+| スプレッドシートの ID と、使うタブの ID を控える | スプレッドシートの URL |
+| 使うタブを、表として読める形に直す (見出しは 1 行・1 つのタブに表は 1 つ・列に型を混ぜない、など) | スプレッドシート |
+
+**Google Chat の通知を使うとき** (手順は [Docs/Admin-GoogleChat.md](Docs/Admin-GoogleChat.md))
+
+| 作業 | どこでするか |
+|---|---|
+| Google Chat API を有効にし、Chat アプリを構成する | Google Cloud コンソール |
+| サービスアカウントを作り、JSON の鍵を作る | 同じ |
+| 通知を受け取る人に、Chat アプリをインストールして DM を開いてもらう | 利用者それぞれの Google Chat |
+| メンションの通知を使うなら、アプリのユーザーに Google Chat の宛先 (`users/数字`) を入れる | アプリのユーザーの画面 (値は、Chat アプリの鍵で一覧にして調べます) |
+
+使い始めた後も続く作業:
+
+- **タブの列・見出し・数式を変える**: 先に、アプリを組み込む人に伝えます (開発者の側で、メタ情報の更新とアプリへの配り直しが要ります。表の中の列を変えると、それまで、その表が読めなくなります)
+- **台帳をまとめて直す**: 列を足す・見出しを書き換える・まとめて貼り直す作業は、アプリの利用者が保存していない時間にします
+- **通知を受け取る人が増える**: その人に Chat アプリをインストールしてもらい、アプリのユーザーに宛先を入れます (入れていない人には届きません)
+- **鍵の管理**: 鍵のファイルを持つ人は、サービスアカウントに共有したスプレッドシートを全部読めます。止めたいときの手順は、それぞれの文書の「止めたいとき・知っておくこと」にあります
 
 ## 使い方
 
@@ -34,7 +74,7 @@ Microsoft 365 版 (SharePoint のリスト・Teams の通知) との違いと使
 
 ### Google スプレッドシート
 
-先に、Google の側で 3 つ用意します (詳しくは [Docs/GoogleSheets.md](Docs/GoogleSheets.md) の「準備」):
+先に、Google の側で 3 つ用意します (導入する人の作業です。手順は [Docs/Admin-GoogleSheets.md](Docs/Admin-GoogleSheets.md)):
 
 1. Google Cloud のプロジェクトで Google Sheets API を有効にする
 2. サービスアカウントを作り、JSON の鍵を作る
@@ -90,11 +130,11 @@ new DbAccessor(dataSources) { Connectors = GoogleWorkspaceDesignerInitializer.Cr
 - 認証はサービスアカウントだけです (ログインした本人の権限では読み書きしません)
 - 見出しが複数行の表・添付ファイルは扱えません
 
-設定の項目・動き・制限の全部は [Docs/GoogleSheets.md](Docs/GoogleSheets.md)。
+設定の項目・動き・制限の全部は [Docs/GoogleSheets.md](Docs/GoogleSheets.md)。タブの直し方と、スプレッドシートの持ち主が守ることは [Docs/Admin-GoogleSheets.md](Docs/Admin-GoogleSheets.md)。
 
 ### Google Chat の通知
 
-先に、Google の側で 3 つ用意します (詳しくは [Docs/GoogleChat.md](Docs/GoogleChat.md) の「準備」):
+先に、Google の側で 3 つ用意します (導入する人の作業です。手順は [Docs/Admin-GoogleChat.md](Docs/Admin-GoogleChat.md)):
 
 1. Google Cloud のプロジェクトで Google Chat API を有効にし、Chat アプリを構成する
 2. サービスアカウントを作り、JSON の鍵を作る
@@ -116,7 +156,7 @@ var result = await notifier.SendAsync(new GoogleChatNotification(
 
 - 宛先は、Chat の利用者のリソース名 (`users/数字`) です。**メールアドレスは使えません。**
   `users/数字` は、Chat アプリの鍵で一覧にできます (`GoogleChatMembers`。画面なしの道具が Example の `Tools/ListChatUsers` にあります。
-  出るのは、アプリを入れた人とアプリのいるスペースのメンバーの、ID と表示名です。[Docs/GoogleChat.md](Docs/GoogleChat.md) の「利用者の `users/数字` を調べる」)
+  出るのは、アプリを入れた人とアプリのいるスペースのメンバーの、ID と表示名です。[Docs/Admin-GoogleChat.md](Docs/Admin-GoogleChat.md) の「利用者の `users/数字` を調べる」)
 - DM を開いていない人には送りません (結果は `Failed`。共有のスペースへ回しません)
 - `Sent` は「投稿できた」で、「通知が出た」ではありません (受け取る人が DM をミュートしていても同じです)
 - Chat アプリを作ったプロジェクトのサービス アカウントの鍵は、**どれも Chat アプリとして投稿できます** (スプレッドシート用に作った鍵でも。実物で見ました)。同じプロジェクトにするなら、どの鍵も Chat に投稿できる鍵として管理してください

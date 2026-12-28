@@ -32,7 +32,8 @@ Elaphos (Codeer.LowCode.Blazor) を Google Workspace につなぐコネクター
 
 | 知りたいこと | 文書 |
 |---|---|
-| 利用者から見た使い方と制限 | [README.md](../README.md)・[GoogleSheets.md](GoogleSheets.md)・[GoogleChat.md](GoogleChat.md) |
+| 導入する人がする作業 (Google Cloud の操作・共有・タブの直し方・使い始めた後に守ること・Chat アプリ・利用者の情報) | [Admin-GoogleSheets.md](Admin-GoogleSheets.md)・[Admin-GoogleChat.md](Admin-GoogleChat.md) |
+| アプリを組み込む人から見た使い方と制限 (接続・組み込み・メタ情報・モジュール・エラー) | [README.md](../README.md)・[GoogleSheets.md](GoogleSheets.md)・[GoogleChat.md](GoogleChat.md) |
 | サンプルのアプリの動かし方 | [Example.md](Example.md) |
 | 設計と決まり (どのファイルが何をするか・なぜそうしたか・ビルドの手順・守ること) | [CLAUDE.md](../CLAUDE.md)。Claude Code 用の文書ですが、人が読む設計書でもあります |
 | 実物の Google がどう答えるか (章別) | [VerifiedBehavior.md](VerifiedBehavior.md) |
@@ -47,7 +48,7 @@ Elaphos (Codeer.LowCode.Blazor) を Google Workspace につなぐコネクター
 | 表の自由な使われ方の点検の依頼 (合計行・型の混ざった列・右に置いた表・数式など。前の総点検で見ていない範囲) | [Reviews/GoogleWorkspace-Usage-Inspection-Request.md](Reviews/GoogleWorkspace-Usage-Inspection-Request.md)。結果 (埋めた表・基準を破る所 8 つ・疑問への答え・「つなぐ前に、表をこう直しておく」の下書き・範囲の外で見つけた所。基準を破る所は GoogleSheets.md に書いた。コードは直していない。決めていないことは [TODO.md](TODO.md)) は [Reviews/GoogleWorkspace-Usage-Inspection-Result.md](Reviews/GoogleWorkspace-Usage-Inspection-Result.md)、再現テストは [Reviews/GoogleWorkspaceUsageInspectionTests.cs](Reviews/GoogleWorkspaceUsageInspectionTests.cs) |
 | デザイナの AI に渡す仕様 (スプレッドシートのモジュールの設計のしかた) | `Source/Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Designer/SpecDocs/GoogleSheets.md` |
 
-**呼び方**: 利用者向けの文書 (README・GoogleSheets.md・Example.md・デザイナの AI に渡す仕様) と CLAUDE.md では、Google の画面と同じ「スプレッドシート」と書きます。
+**呼び方**: 利用者向けの文書 (README・Admin-GoogleSheets.md・GoogleSheets.md・Example.md・デザイナの AI に渡す仕様) と CLAUDE.md では、Google の画面と同じ「スプレッドシート」と書きます。
 検証の文書 (VerifiedBehavior.md・TestEnvironment.md・GoogleWorkspaceMock.md・`Details/` の記録) と調査資料では、スプレッドシートのファイル 1 つを「ブック」と呼んでいます (依頼書 04 の呼び方を引き継いだもの。「Live 用のブック」のように、ファイルを区別して呼ぶため)。同じものです。
 
 次の文書は記録です。作業を始めるだけなら、読まなくて構いません。
@@ -100,7 +101,11 @@ Designer は WPF なので VS の MSBuild でビルドします (CLAUDE.md の�
 | 作り (ファイルの役割・要求の組み立て・値の変換・公開の型) | CLAUDE.md の「設計」・「リポジトリ構成」 |
 | 実物の Google の答え方 | VerifiedBehavior.md の当てはまる章を、今の結果に書き直す (TODO.md の 1 にあった項目なら、そこから消す)。モックとの違いは GoogleWorkspaceMock.md |
 | 送った要求と応答の細部 | Details/TestResults.md の末尾 (REQ-01 の項目なら、Details/Req01Status.md の行も) |
-| 利用者に見える動き・制限・設定の項目 | GoogleSheets.md・GoogleChat.md・README.md。デザインのしかたに関わることは `SpecDocs/GoogleSheets.md` にも |
+| アプリを組み込む人に見える動き・制限・設定の項目 | GoogleSheets.md・GoogleChat.md・README.md。デザインのしかたに関わることは `SpecDocs/GoogleSheets.md` にも |
+| 導入する人がする作業 (Google Cloud コンソールの操作・共有・タブの直し方・スプレッドシートの画面での見え方・使い始めた後に守ること・Chat アプリ・利用者の情報・うまくつながらないとき) | Admin-GoogleSheets.md・Admin-GoogleChat.md。アプリを組み込む人向けの文書とは分ける (導入する人の文書に、コードとデザイナの操作を書かない。組み込む人の文書に、Google Cloud コンソールの手順を書かない)。2 つの間は、導入する人の文書の「渡す値」の表と、組み込む人の文書の「Google の側の準備」の「受け取る値」の表でつなぐ。同じ制限を両方に書くときは、理由つきの説明を片方に置き、もう片方は 1 行と参照にする (スプレッドシートの画面での見え方と台帳の直し方は導入する人の文書、エラーの種類とアプリの作りは組み込む人の文書) |
+| Google の応答の細部 (HTTP の状態の違い・応答の項目・やり直しの組み立てと秒数・応答の大きさ・見分けられない理由) | VerifiedBehavior.md と CLAUDE.md の設計。上の 4 つの文書には、読む人に起きること (どのエラーになるか・何をすればよいか) だけを書く |
+| 画面の図 (スクリーンショット) | `Docs/Images/` (`Admin/` = Google Cloud コンソール・スプレッドシート・デザイナの画面、`Users/` = 利用者の Google Chat の画面)。Admin-GoogleSheets.md・Admin-GoogleChat.md・GoogleSheets.md・GoogleChat.md・Example.md の手順の所に入れる。実物の ID・プロジェクトの名前と番号・メールアドレス・人名が写っていれば、伏せた写しを作って入れる (伏せる前の画像はリポジトリに置かない)。README.md には入れない (NuGet のパッケージの説明にもなり、そこでは相対パスの画像が出ない) |
+| 手順書の内容を、いつ・どこまで確かめたか | Admin-GoogleSheets.md・Admin-GoogleChat.md・GoogleSheets.md・GoogleChat.md の終わりの「確認の履歴」 (確かめたことの表と、確かめていないことの箇条書き)。本文には、日付・作業の経過・「確かめました」を書かない (手順と動きだけを書く)。「確認の履歴」は、読む人に分かる言葉で書く (テストの名前と件数・内部の作りの言葉を書かない)。開発用の文書への案内は、GoogleSheets.md・GoogleChat.md にこの文書への 1 行だけ (導入する人の文書には書かない) |
 | テストの件数・ビルドの手順 | CLAUDE.md の「ビルド・テスト」と、この文書の「いまの状態」 |
 | 残したこと・決めて見送ったこと | TODO.md |
 | 人が手でやった手順 (プロジェクト・鍵・Chat アプリの画面の操作など) | TestEnvironment.md |
@@ -133,7 +138,7 @@ Designer は WPF なので VS の MSBuild でビルドします (CLAUDE.md の�
 ### メンションの通知は、宛先の人が Chat アプリを入れていることが要る
 
 届け方は `.Extras` の `GoogleChatMentionNotifier` です (手本は M365 の `TeamsMentionNotifier`)。宛先は `users/数字` で、メールアドレスは使えません。
-宛先の人が、先に自分で Chat アプリをインストールして DM を開いておく必要があります。DM が無い人の分は、サーバーのログに理由が出るだけで、保存は成功します (`Docs/GoogleChat.md`)。
+宛先の人が、先に自分で Chat アプリをインストールして DM を開いておく必要があります。DM が無い人の分は、サーバーのログに理由が出るだけで、保存は成功します (`Docs/GoogleChat.md`。本人にしてもらう操作は `Docs/Admin-GoogleChat.md` の 3)。
 
 ## 次にやること
 

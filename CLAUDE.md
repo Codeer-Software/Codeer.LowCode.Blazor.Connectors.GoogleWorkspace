@@ -205,7 +205,7 @@ dotnet build-server shutdown
 - **制限**: メタ情報を更新した後で配列数式を足した列は、更新するまで読み取り専用にならない (書くと配列数式が壊れる。更新の前の確かめは、流し込み先を数式と見分けられない)。
   見出しのセルに配列数式を書いた列なら、更新は、見出しの確かめで止まる (`FindChangedHeader`)。追加は、見出しを計算した後の値で見比べるので、止まらない
   更新で値を消すと `""` を送るので、何も無いセルでなく空の文字のセルになる (読み出しは空。`ISBLANK` は FALSE。四則演算は 0 として計算され、比べる数式は文字として扱う: `=B4>0` が TRUE。実測)
-- **制限** (表の使われ方。実測は、同じ要求を API へ直に送ったもの。点検の結果は `Docs/Reviews/GoogleWorkspace-Usage-Inspection-Result.md`、利用者への案内は `Docs/GoogleSheets.md` の「つなぐ前に、タブを直しておく」):
+- **制限** (表の使われ方。実測は、同じ要求を API へ直に送ったもの。点検の結果は `Docs/Reviews/GoogleWorkspace-Usage-Inspection-Result.md`、利用者への案内は `Docs/Admin-GoogleSheets.md` の「つなぐ前に、タブを直しておく」と「使い始めた後に守ること」):
   型の混ざった列・値の無い列は、エラーにならずに String になる (その列の Date・Number・Bool のフィールドは、正しく動かない。本体に、食い違いの検査は無い。
   読み書きでは止めずに、メタ情報の更新の知らせ (文字にした列と、型・読み取り専用が変わった列) と、デザインチェックで伝える。下の「メタ情報のファイル」と「Designer」)。
   日付・日時は書式を付けずに数で書くので、書式の無いセルに書いた日付は、次の型の推定で、列を String に落とす (実測: `RAW` の数は書式を変えない。足した行は、すぐ上の行 = 1 件目は見出しの行の書式を引き継ぐ)。
@@ -364,8 +364,11 @@ dotnet build-server shutdown
 - 実物で確かめていないことを「確認済み」と書かない
 - **このファイル・`Docs/Handover.md`・`Docs/TODO.md` には、今の状態だけを書く** (いつ流した・いつ直した・直す前はどうだった、の経過を書き足さない)。どこに何を書くかは `Docs/Handover.md` の「機能を足す・直すときの進め方」の表
 - 実物で分かったことは、`Docs/VerifiedBehavior.md` の当てはまる章を今の結果に書き直す (送った要求と応答の細部は `Docs/Details/TestResults.md` の末尾に足す)。`Docs/TODO.md` の 1 にあった項目なら、そこから消す
-- 前提と違う所が見つかったら、**コード (`.Server`)・モック (`GoogleWorkspace.Mock`)・文書 (`Docs/GoogleSheets.md` か `GoogleChat.md`・`GoogleWorkspaceMock.md`・`VerifiedBehavior.md`・このファイルの設計) の 3 か所で** 直す
+- 前提と違う所が見つかったら、**コード (`.Server`)・モック (`GoogleWorkspace.Mock`)・文書 (`Docs/GoogleSheets.md` か `GoogleChat.md`・導入する人に関わることは `Docs/Admin-GoogleSheets.md` か `Admin-GoogleChat.md`・`GoogleWorkspaceMock.md`・`VerifiedBehavior.md`・このファイルの設計) の 3 か所で** 直す
   (モックだけ・コードだけを直すと、テストが実物と違う前提のまま通り続ける)。モックを実物に合わせたら、その形を `.Test` の `MockShapeTest` に足す
+- 利用者向けの文書は、読む人で分ける: 導入する人 (Google Cloud の操作・共有・スプレッドシートの持ち主が直すこと・守ること・Chat アプリ・利用者の情報) は `Docs/Admin-GoogleSheets.md`・`Docs/Admin-GoogleChat.md`、
+  アプリを組み込む人 (接続・コード・デザイナ・エラー) は `Docs/GoogleSheets.md`・`Docs/GoogleChat.md`。この 4 つの本文には、日付・経過・「確かめました」と、Google の応答の細部を書かない
+  (確かめた記録は、各文書の終わりの「確認の履歴」。細部は `Docs/VerifiedBehavior.md` とこのファイルの設計。書き分けの決まりは `Docs/Handover.md` の「機能を足す・直すときの進め方」の表)
 - 検証用の鍵 (`$HOME\.clb-google-test\keys\`) は平文のファイル。開かない・表示しない。検証の環境はリリースまで片付けない (`Docs/TestEnvironment.md` の 8 章)
 - 本体・Extras・ほかのコネクターのリポはここから編集しない。本体の口が足りなければ回り込まずに「未対応」にして書き、相談する
 - ホストに置くべきもの (Controller・DI の要求) をライブラリに持ち込まない

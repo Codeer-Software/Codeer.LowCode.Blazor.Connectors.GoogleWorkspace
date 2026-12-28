@@ -4,7 +4,7 @@
 このリポジトリ (Google スプレッドシート・Google Chat の通知) の違いをまとめます。どちらを使うかを決めるときと、片方を知っている人がもう片方を触るときのための文書です。
 
 > 2026-12-22 の時点の、両方のリポジトリの文書とソースを読み比べたものです。この比較のために新しく測った値はありません。
-> 細かい動きと制限は、それぞれの文書が正です: このリポジトリの [GoogleSheets.md](GoogleSheets.md)・[GoogleChat.md](GoogleChat.md) と、M365 のリポジトリの `Docs/SharePoint.md`・`Docs/Teams.md`。
+> 細かい動きと制限は、それぞれの文書が正です: このリポジトリの [GoogleSheets.md](GoogleSheets.md)・[GoogleChat.md](GoogleChat.md) (導入する人の作業は [Admin-GoogleSheets.md](Admin-GoogleSheets.md)・[Admin-GoogleChat.md](Admin-GoogleChat.md)) と、M365 のリポジトリの `Docs/SharePoint.md`・`Docs/Teams.md`。
 
 ## 使い分けの目安
 
@@ -73,7 +73,7 @@ SharePoint のリストは、列の型・行の ID・行の版を持つ、デー
 | 項目 | Teams (`TeamsNotifier`) | Google Chat (`GoogleChatNotifier`) |
 |---|---|---|
 | 出る場所 | 利用者の「アクティビティ」 | Chat アプリとの DM の投稿。許可したスペースにも送れる |
-| 宛先 | オブジェクト ID か UPN | `users/数字` だけ (メールアドレスは使えない)。一覧にする道具がある ([GoogleChat.md](GoogleChat.md)) |
+| 宛先 | オブジェクト ID か UPN | `users/数字` だけ (メールアドレスは使えない)。一覧にする道具がある ([Admin-GoogleChat.md](Admin-GoogleChat.md)) |
 | 文面 | Teams アプリのマニフェストのひな型に、値を当てはめる | 題とリンクを、そのまま本文にする |
 | 押して開くもの | Teams アプリのタブ | アプリの画面の URL (https) |
 | 利用者がすること | Teams アプリを入れる | Chat アプリをインストールして、DM を開く |
