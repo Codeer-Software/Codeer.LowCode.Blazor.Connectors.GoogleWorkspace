@@ -68,6 +68,16 @@ NuGet パッケージ:
   (コネクターの例外の文言と、ログには出る。開発時は、例外の文言も画面に出る)。`ExceptionHandlerUtils` に、上限の文言を足すか
 - 利用者の一覧の道具 (`Tools/ListChatUsers`) は、リポジトリを取ってきて動かす形。導入する人に渡しやすい形 (単体の実行ファイルなど) が要るか
 - 読み出しの失敗をログに出す Example の直し (`ExceptionHandlerUtils`) は、Starter のホストの写しに足したもの。ほかのコネクターの Example には入っていない
+- 読み出しの要求を減らすか。読み出し 1 回が、タブ 1 つにつき要求 2 つ (`spreadsheets.get` でタブの性質 → グリッド) で、読み出しの割り当て (1 分に 60 回。利用者の全員で分け合う) を早く使う。
+  読み書きのスコープなら、`spreadsheets.getByDataFilter` が、1 つの応答でタブの性質とセルを返す (実測。[VerifiedBehavior.md](VerifiedBehavior.md))。読むだけのスコープ (`AllowWrite=false`) では 403 なので、切り替えるなら `AllowWrite=true` の接続だけになる。
+  割り当てを何回ぶん使うか・応答の大きさは、見ていない (決める前に、実物での確かめが要る)
+- グリッドの読み出しに `prettyPrint=false` を付けるか。付けていないので、応答は整形された JSON で返る。付けると、応答が約 1/3 になる (実測。[VerifiedBehavior.md](VerifiedBehavior.md))。
+  モックを相手に測ると、5,000 行 × 20 列の読み出し 1 回のメモリの割り当てが、整形された JSON (14.3 MB) では約 69 MB、詰めた JSON (4.4 MB) では約 39 MB だった (実物では測っていない)
+- 楽観ロックの扱い。文書 ([GoogleSheets.md](GoogleSheets.md)・デザイナの `SpecDocs/GoogleSheets.md`・README) は「楽観ロックは無い・OptimisticLockingField は置かない」としているが、コネクターには `ExpectedVersion` の処理があり、
+  数値の列に OptimisticLockingField (`IncrementVersion`) を置くと、古い版の更新は断られて、何も書かれない (モックで見た。`.Test` に、この形のテストは無い)。
+  「使える」と書いてテストを足すか、使わせないなら `ExpectedVersion` のある更新を断るか。使えるとしても、防げるのはアプリの利用者どうしの上書きだけ (スプレッドシートの画面での編集は、版を進めない)。版のセルが空の行は、更新が通る
+- 15 桁を超える数の保存の扱い。書き込みは、有効桁が 15 桁を超える数 (`100/3` のような割り切れない計算の結果) を断る (`cannot be stored exactly`。何も書かない。`WriteTest` にテストがある)。
+  [GoogleSheets.md](GoogleSheets.md) には、読み出しの丸めしか書いていない。文書に書くだけにするか、丸めて書く形に変えるか
 
 ### 検証の環境の片付け
 
