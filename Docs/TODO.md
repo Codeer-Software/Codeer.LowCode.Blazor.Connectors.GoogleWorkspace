@@ -64,6 +64,9 @@ NuGet パッケージ:
     6 章の末尾の「変えていない項目も上書きされるか」は、書かなくてよい (チェックの 4 章。本体が画面の保存で送るのは、ふつうの値の項目では、変えた項目だけ。手元の本体のソースの読みで、1.4.1 との差は見ていない)
   - 実測が要る所 (結果の 7 章の 5 つ。見出しの上に空の行があるタブへの追加・セルを詰める編集での目印の動き、など)。7 章の 1 と 2 は、上の文書に書く内容が結果で決まるので、文書より先に行う (チェックの 6 章)
   - 錠の待ちに上限を付けるか (結果の 4 章の 6)
+- 表の自由な使われ方の点検 (依頼は [Reviews/GoogleWorkspace-Usage-Inspection-Request.md](Reviews/GoogleWorkspace-Usage-Inspection-Request.md)。まだ行っていない。公開の前に行う)。
+  依頼を書くときにモックで起こしたものに、黙って違う値になる・落ちる形がある: 日付の列に文字が 1 つ混ざると、日付が 5 桁の数で出る・数式が 1 つある列に入れた値が、追加で捨てられる・合計行が 1 件のレコードになる・行の削除が、右に置いた表の同じ行も消す。
+  コードを直すか、文書に書くかは、点検の結果を見て決める
 - Example の、行が上限 (`MaxRows`) ちょうどで断った追加の、本番の文言。いまは、Google が断った保存と同じ文言 (「入力した値の形式と、スプレッドシートのタブを確かめてください」) になり、上限のことが出ない
   (コネクターの例外の文言と、ログには出る。開発時は、例外の文言も画面に出る)。`ExceptionHandlerUtils` に、上限の文言を足すか
 - 利用者の一覧の道具 (`Tools/ListChatUsers`) は、リポジトリを取ってきて動かす形。導入する人に渡しやすい形 (単体の実行ファイルなど) が要るか
@@ -105,7 +108,7 @@ NuGet パッケージ:
 
 ## 2. NuGet の公開
 
-**揃うもの**: 1 が済んだこと (少なくとも Sheets の読み出しと書き込み)・同時編集と 429 の割り込みの総点検 (済み。結果は [Reviews/GoogleWorkspace-Inspection-Result.md](Reviews/GoogleWorkspace-Inspection-Result.md)。残りは、1 の「ほかに決めていないこと」)・CLAUDE.md の簡素化 (下) と、公開の判断。
+**揃うもの**: 1 が済んだこと (少なくとも Sheets の読み出しと書き込み)・同時編集と 429 の割り込みの総点検 (済み。結果は [Reviews/GoogleWorkspace-Inspection-Result.md](Reviews/GoogleWorkspace-Inspection-Result.md)。残りは、1 の「ほかに決めていないこと」)・表の自由な使われ方の点検 (まだ行っていない。公開の前に行う、と担当者が決めた。依頼は [Reviews/GoogleWorkspace-Usage-Inspection-Request.md](Reviews/GoogleWorkspace-Usage-Inspection-Request.md))・CLAUDE.md の簡素化 (下) と、公開の判断。
 
 **CLAUDE.md の簡素化** (総点検の後に行う、と担当者が決めた。総点検で設計の細部を使い、結果で記述も変わる見込みのため):
 
