@@ -40,6 +40,7 @@ Elaphos (Codeer.LowCode.Blazor) を Google Workspace につなぐコネクター
 | モックの使い方と、実物との違い | [GoogleWorkspaceMock.md](GoogleWorkspaceMock.md) |
 | 検証の環境の作り方・接続情報の置き方・実物のテストの流し方・片付け | [TestEnvironment.md](TestEnvironment.md) |
 | REQ-01 の項目ごとの扱い | [Details/Req01Status.md](Details/Req01Status.md) |
+| REQ-01 の実測用のブックに入れた値 (実測の基準) | [Details/Req01Rows.md](Details/Req01Rows.md) |
 | M365 のコネクターとの違いと使い分け | [ComparisonWithM365.md](ComparisonWithM365.md) |
 | リリース前のレビューの結果 (指摘の文書と、再現テスト) と、その返事 (項目ごとに、確かめたこと・直したこと・採らなかったこと。対応の経過は Details/WorkLog.md の 14) | [Reviews/](Reviews/)。返事は [Reviews/GoogleWorkspace-Review-Reply.md](Reviews/GoogleWorkspace-Review-Reply.md)。Details/WorkLog.md の「2 回目のレビュー」は、これより前の、作業の中で行ったレビューで、別のもの |
 | 公開の前の総点検の依頼 (同時編集と 429 の割り込み。レビューで見つかる項目の原因の分析も) | [Reviews/GoogleWorkspace-Inspection-Request.md](Reviews/GoogleWorkspace-Inspection-Request.md)。結果 (埋めた表・基準を破る所・文書に足す所。基準を破る所の A・B は直した。残りは [TODO.md](TODO.md) の 1) は [Reviews/GoogleWorkspace-Inspection-Result.md](Reviews/GoogleWorkspace-Inspection-Result.md)、再現テストは [Reviews/GoogleWorkspaceInspectionTests.cs](Reviews/GoogleWorkspaceInspectionTests.cs)。結果を別のセッションで確かめた記録 (A の直し方の案の変更・キーを変える更新の抜け・本体が画面の保存で送る項目) は [Reviews/GoogleWorkspace-Inspection-Check.md](Reviews/GoogleWorkspace-Inspection-Check.md) |

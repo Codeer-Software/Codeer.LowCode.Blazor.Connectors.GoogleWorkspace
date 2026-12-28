@@ -4,7 +4,7 @@ Google の API (トークン・Sheets・Chat) が実際にどう答えるかを�
 コネクターの作り ([CLAUDE.md](../CLAUDE.md) の設計) とモック ([GoogleWorkspaceMock.md](GoogleWorkspaceMock.md)) は、ここにある結果を前提にしています。
 機能を足す・要求の形を変えるときは、先にここを見て、無ければ実物で確かめてから作ります。
 
-- 確かめたのは、会社の Google Workspace の組織 1 つです (2026-12-17〜23)。相手は、検証用のブックと、Chat の利用者 (担当者と、検証用の利用者 1 人。この利用者は、アプリを入れていない対照。一度アプリを入れて、外した)・テスト用のスペースだけです。設定の違う組織では見ていません
+- 確かめたのは、会社の Google Workspace の組織 1 つです (2026-12-17〜25)。相手は、検証用のブックと、Chat の利用者 (担当者と、検証用の利用者 1 人。この利用者は、アプリを入れていない対照。一度アプリを入れて、外した)・テスト用のスペースだけです。設定の違う組織では見ていません
 - 送った要求と応答の細部は、[Details/TestResults.md](Details/TestResults.md) に、行った順であります。REQ-01 の項目の番号から引くときは [Details/Req01Status.md](Details/Req01Status.md)
 - まだ確かめていないことは [TODO.md](TODO.md) の 1 にあります
 - **新しく確かめたら、日付の見出しを足さずに、当てはまる章を今の結果に書き直します。** いつ・何を送ったかは Details/TestResults.md の末尾に、残す価値のある経過は [Details/WorkLog.md](Details/WorkLog.md) に書きます
