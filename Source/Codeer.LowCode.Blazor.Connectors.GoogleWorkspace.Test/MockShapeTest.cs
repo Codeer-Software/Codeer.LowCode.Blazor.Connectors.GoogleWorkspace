@@ -19,7 +19,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         const string Root = "/v4/spreadsheets/" + Book;
 
         //Zero: タブの ID が 0。値の無いセル・0・false・エラー・計算の結果が空の数式・書式だけのセルを持つ
-        //Lab: 目印を付けて書く行 (数式と書式のあるセル) / Tab 1: 引用符の要る名前 / Add・Gap・Half: 追記の位置
+        //Lab: 目印を付けて書く行 (数式と書式のあるセル) / Tab 1: 引用符の要る名前 / Add・Gap・Half: 追記の位置 / Err: 打ったエラーの文字 (数式でないエラーの値)
         const string Data = """
             {
               "spreadsheets": [
@@ -70,6 +70,10 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
                     {
                       "sheetId": 12, "title": "Arr",
                       "rows": [ [ "Key", "Num", "Twice" ], [ "r1", 1, { "formula": "=ARRAYFORMULA(IF(A2:A=\"\",,B2:B*2))", "value": 2 } ], [ "r2", 2, { "spill": 4 } ] ]
+                    },
+                    {
+                      "sheetId": 15, "title": "Err",
+                      "rows": [ [ "Key", "Typed" ], [ "e1", { "error": "#N/A" } ], [ "e2", { "error": "#DIV/0!" } ] ]
                     }
                   ]
                 }
@@ -208,6 +212,17 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             //ほかのエラーは message がある
             Assert.That(rows[4]!["values"]![3]!["effectiveValue"]!["errorValue"]!["type"]!.GetValue<string>(), Is.EqualTo("DIVIDE_BY_ZERO"));
             Assert.That(rows[4]!["values"]![3]!["effectiveValue"]!["errorValue"]!["message"], Is.Not.Null);
+        }
+
+        [Test]
+        public void 打ったエラーの文字は入力も実効値もエラーの値でmessageが無い()
+        {
+            //REQ-01 の 62 (書式が自動のセルに画面で打った・USER_ENTERED で書いたエラーの文字)。数式は無いが、入力 (userEnteredValue) はある (配列数式の流し込み先とは違う)。
+            //どの種類も type だけで、message は無い (数式のエラーは、N_A のほかは message がある)
+            var rows = Grid("'Err'!1:1000", "values(effectiveValue,effectiveFormat/numberFormat/type,userEnteredValue)")["data"]![0]!["rowData"]!.AsArray();
+
+            Assert.That(Text(rows[1]!["values"]![1]), Is.EqualTo("{\"userEnteredValue\":{\"errorValue\":{\"type\":\"N_A\"}},\"effectiveValue\":{\"errorValue\":{\"type\":\"N_A\"}}}"));
+            Assert.That(Text(rows[2]!["values"]![1]), Is.EqualTo("{\"userEnteredValue\":{\"errorValue\":{\"type\":\"DIVIDE_BY_ZERO\"}},\"effectiveValue\":{\"errorValue\":{\"type\":\"DIVIDE_BY_ZERO\"}}}"));
         }
 
         [Test]

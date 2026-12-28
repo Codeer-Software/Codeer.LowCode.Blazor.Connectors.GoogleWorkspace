@@ -82,10 +82,11 @@ dotnet build-server shutdown
     どちらもできないときは、`subst` の仮のドライブをルートにつないで、そのドライブのパスでビルドして流す (作業ツリーの写しをつないだ形で、DesignerTest が通った。終わったら `subst <ドライブ>: /D` で外す)
 - dotnet CLI は `MSBUILDDISABLENODEREUSE=1` と `-m:1`。終わったら `dotnet build-server shutdown`
 - ソース (`.cs`・`.csproj`・`.md`・`.json`) は CRLF・UTF-8
-- `.Test` は 340 件・3 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
+- `.Test` は 346 件・3 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
   - `SettingsTest`: 接続文字列の読み取りと誤り・鍵が文言に出ないこと・同じ設定で呼び直しても鍵のファイルを読み直さないこと・鍵のファイルを差し替えると別の接続になること
   - `ConnectionTest`: 偽物の HTTP (`FakeHandler`) で、JWT の形と署名・トークンの持ち回り・401 / 429 (1 分ごとの割り当ての形は、長めの間隔と案内の文言) / 5xx・書き込みを送り直さないこと・位置で書く要求は 429 で待つだけで同じ要求を送り直さないこと (持っているトークンが切れていたとき・401 のときも、取り直して送ることをしない)・リダイレクト。既定の送信が応答を gzip で求めて展開すること・展開できない gzip の応答を通信の失敗として扱うこと (ループバックのサーバー)
-  - `DefinitionTest`: 型の推定・見出しの誤り (見出しのセルがエラーのときは、そのセルを示す。見出しの最後のセルがエラーのときも)・メタ情報のファイル (書き出し・接続の情報を書かないこと・KeepType・読めないファイル)
+  - `DefinitionTest`: 型の推定・見出しの誤り (見出しのセルがエラーのときは、そのセルを示す。見出しの最後のセルがエラーのときも)・打ったエラーの文字のセル (数式の無いエラーの値。流し込み先と取り違えない)・
+    メタ情報のファイル (書き出し・接続の情報を書かないこと・KeepType・読めないファイル・知らない項目)
   - `ReadTest` / `WriteTest`: モック + 本物のコネクター + 本体の `ModuleDataIO` (`MockHarness`)。データはモックの `mock-data.json` (テストごとに作り直す)
   - `MockShapeTest`: モックの応答の形が、実物で見た形 (`Docs/Details/TestResults.md`) と同じこと。コネクターを通さずにモックへ要求を渡して JSON を見る。実測した範囲だけ (エラーとトークンの口は、モックが実物と同じ所だけ)
   - `GoogleChatNotifierTest`: モックの Chat API
@@ -228,7 +229,7 @@ dotnet build-server shutdown
 
 - `ServerFiles/googlesheets.<データソース名>.metadata.json`。`{Tables: [{Name, SheetId, Title, Key, Columns: [{Name, Type, ReadOnly, KeepType}]}]}`。Type は文字 (整数は不可)
 - `FromProject` (デザイナ)・`FromDeployedDesign` (Web アプリ。App.zip の日時と大きさで差し替えを知る)・`UpdateAsync` (前のファイルの KeepType を残し、書く内容を読み直して確かめてから書く。同じファイルの更新は直列)
-- 型・名前・重なり (列の名前・表の名前) の誤りは飛ばさずに例外。前のファイルが読めないときは、更新も同じ例外で止まる (直した型を黙って捨てない。文言は、ファイルを直すか、消して更新し直すよう案内する)。SheetId・Title・Key は手がかりで、実行には接続文字列の `Sheets` を使う
+- 型・名前・重なり (列の名前・表の名前) の誤りは飛ばさずに例外。知らない項目 (名前の打ち間違い・大文字小文字の違い。`"keepType"` など) も例外 (黙って無視すると、直した型が次の更新で推定に戻る)。前のファイルが読めないときは、更新も同じ例外で止まる (直した型を黙って捨てない。文言は、ファイルを直すか、消して更新し直すよう案内する)。SheetId・Title・Key は手がかりで、実行には接続文字列の `Sheets` を使う
 
 ## 設計: Google Chat の通知 (`GoogleChatNotifier`)
 
@@ -248,7 +249,8 @@ dotnet build-server shutdown
 - 題のひな型に入る値は文字として出す (`<` `>` は全角に・制御文字は空白に。表示名に `<users/数字>` や `<URL|文字>` を入れても、メンションやリンクにならない)。`GoogleChatNotifier` は `< >` のある題を断るので、変えずに渡すと、その人のメンションの通知が全部出なくなる
 - 投稿の ID (`RequestId`・`MessageId`) は呼ばれるたびに作る (Extras は 1 人につき 1 回だけ呼び、送り直さない。同じ人への 2 回目の通知を、送り直しとして捨てない)
 - 例外を投げず `PersonalNotifyResult` で返す。失敗の理由は理由のコードと短い説明だけ (宛先の値・鍵・Google の文言は入れない)。メンション以外の種類 (`Kind`) は送らずに `Failed`
-- 設定の誤り (題のひな型が空・リンクのひな型が https の URL にならない) は、作るときに `GoogleWorkspaceException`
+- 設定の誤り (題のひな型が空・題のひな型の決まった文に `<` `>` か改行以外の制御文字がある・リンクのひな型が https の URL にならない) は、作るときに `GoogleWorkspaceException`
+  (題のひな型の `<` `>` は、送るときに `GoogleChatNotifier` が断るので、作れると、どの通知も `InvalidTopic` で失敗する。`CreateTopicText` の返す文字は、送るときにしか分からない)
 
 ### 利用者の一覧 (`GoogleChatMembers`)
 

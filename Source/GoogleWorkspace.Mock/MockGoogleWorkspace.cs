@@ -596,6 +596,7 @@ namespace GoogleWorkspace.Mock
 
         //CellData (userEnteredValue・effectiveValue・effectiveFormat.numberFormat.type)。実測 (REQ-01 の 61〜63) の形:
         //numberValue の 0 と boolValue の false は入る。計算の結果が空の数式 (="") は effectiveValue が無い。エラーの N_A は message が無い (ほかの種類の message の文言は実物と違う)。
+        //数式でないエラーのセル (書式が自動のセルに打った・USER_ENTERED で書いたエラーの文字) は、userEnteredValue も effectiveValue も errorValue で、type だけ (message は無い)。
         //fields に書式があれば、値が無く書式だけのセルも返る。fields が userEnteredValue/formulaValue のとき、数式でないセルは userEnteredValue: {}
         static JsonObject GridCell(MockCell? cell, CellFields fields)
         {
@@ -615,6 +616,7 @@ namespace GoogleWorkspace.Mock
                 {
                     if (cell.Formula != null) o["userEnteredValue"] = new JsonObject { ["formulaValue"] = cell.Formula };
                     else if (fields.FormulaOnly) o["userEnteredValue"] = new JsonObject();
+                    else if (cell.Error != null) o["userEnteredValue"] = new JsonObject { ["errorValue"] = new JsonObject { ["type"] = ErrorType(cell.Error) } };
                     else if (cell.Value != null) o["userEnteredValue"] = Extended(cell.Value);
                 }
                 if (fields.EffectiveValue)
@@ -622,7 +624,8 @@ namespace GoogleWorkspace.Mock
                     if (cell.Error != null)
                     {
                         var error = new JsonObject { ["type"] = ErrorType(cell.Error) };
-                        if (cell.Error != "#N/A") error["message"] = "error";
+                        //打ったエラーの文字 (数式でも流し込み先でもない) には、message が無い
+                        if (cell.Error != "#N/A" && (cell.Formula != null || cell.Spill)) error["message"] = "error";
                         o["effectiveValue"] = new JsonObject { ["errorValue"] = error };
                     }
                     else if (cell.Value != null)

@@ -40,15 +40,21 @@ Microsoft 365 版 (SharePoint のリスト・Teams の通知) との違いと使
 2. サービスアカウントを作り、JSON の鍵を作る
 3. 使うスプレッドシートを、サービスアカウントのメールアドレスに共有する (読むだけなら閲覧者、書き込むなら編集者)
 
-データソースの設定 (`appsettings.json` と、デザイナの設定):
+データソースと接続文字列の設定 (`appsettings.json` と、デザイナの設定):
 
 ```json
 {
-  "Name": "Ledger",
-  "DataSourceType": "Connector",
-  "ConnectionString": "Provider=GoogleSheets;SpreadsheetId=<スプレッドシートの ID>;Sheets=Projects:101:ProjectId,Requests:102:OperationId;ServiceAccountKeyFile=C:\\secrets\\sa.json;AllowWrite=false"
+  "DataSources": [
+    { "Name": "Ledger", "DataSourceType": "Connector" }
+  ],
+  "ConnectionStrings": {
+    "Ledger": "Provider=GoogleSheets;SpreadsheetId=<スプレッドシートの ID>;Sheets=Projects:101:ProjectId,Requests:102:OperationId;ServiceAccountKeyFile=C:\\secrets\\sa.json;AllowWrite=false"
+  }
 }
 ```
+
+コネクターが読むのは、データソースの `ConnectionString` です。上は、このリポジトリの Example (Starter のホスト) の形で、ホストが `ConnectionStrings:<データソースの名前>` の値をデータソースの `ConnectionString` に入れます
+(データソースの項目の中に `ConnectionString` を書いても、Example のホストは上書きするので、使われません)。接続文字列は、環境変数 `ConnectionStrings__Ledger` でも渡せます。動かせる形は [Docs/Example.md](Docs/Example.md)。
 
 `Sheets` には、使うタブを `表名:タブの ID:キーの列の見出し` で並べます (キーにできるのは 1 列だけです。タブの ID は、タブを開いたときの URL の `#gid=` の後の数字)。
 既定は読むだけです。書き込むときは `AllowWrite=true` にします。

@@ -48,6 +48,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             WriteIndented = true,
             Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
             Converters = { new JsonStringEnumConverter(allowIntegerValues: false) },
+            //知らない項目 (名前の打ち間違い・大文字小文字の違い) は、黙って無視せずにエラーにする。無視すると、"keepType": true と書いた列の型が、次の更新で推定に戻る
+            UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         };
 
         static readonly ConcurrentDictionary<string, SemaphoreSlim> _updateLocks = new(StringComparer.OrdinalIgnoreCase);
@@ -179,6 +181,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
 
         /// <summary>
         /// ファイルを読む。手で直したファイルの null (要素・Columns) は無いものとして読む。
+        /// 知らない項目 (名前の打ち間違い・大文字小文字の違い) は、黙って無視せずにエラーにする。
         /// 型の名前の誤り・列名に使えない名前・重なる列名は、黙って飛ばさずにエラーにする (列を落とすと見出しの照合で別の列に値が入るため)。
         /// </summary>
         static Dictionary<string, List<SheetsColumnDefinition>> Parse(byte[] bytes, string fileName)
@@ -191,7 +194,9 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             catch (JsonException e)
             {
                 throw new GoogleWorkspaceException($"The Google Sheets metadata file '{fileName}' cannot be read ({e.Path}). " +
-                    "Type must be one of String, Number, Date, DateTime and Bool. Fix the file, or delete it and update the Google Sheets metadata again.", GoogleWorkspaceErrorKind.NotSupported);
+                    "The property names are case-sensitive, and only Tables, Name, SheetId, Title, Key, Columns, Type, ReadOnly and KeepType can be used. " +
+                    "Type must be one of String, Number, Date, DateTime and Bool. ReadOnly and KeepType must be true or false. " +
+                    "Fix the file, or delete it and update the Google Sheets metadata again.", GoogleWorkspaceErrorKind.NotSupported);
             }
             var tables = new Dictionary<string, List<SheetsColumnDefinition>>(StringComparer.Ordinal);
             foreach (var table in data?.Tables ?? new())

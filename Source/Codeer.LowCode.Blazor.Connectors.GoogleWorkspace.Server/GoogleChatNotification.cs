@@ -62,11 +62,17 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         public const string MessageTooLarge = "MessageTooLarge";
         /// <summary>本人と Chat アプリの DM が無い (本人が Chat アプリを開いていない)。</summary>
         public const string DirectMessageNotFound = "DirectMessageNotFound";
-        /// <summary>スペースが無い・Chat アプリがスペースに入っていない。</summary>
+        /// <summary>
+        /// Google Chat が 404 で「スペースが無い」と答えた。実物の Google Chat では見ていない: 無いスペースにも、Chat アプリの入っていないスペースにも、
+        /// 403 を返すので、どちらも <see cref="Forbidden"/> になる (実測)。
+        /// </summary>
         public const string SpaceNotFound = "SpaceNotFound";
         /// <summary>サービス アカウントでサインインできない。</summary>
         public const string Authentication = "Authentication";
-        /// <summary>権限が無い (Chat アプリの設定・組織の制限)。</summary>
+        /// <summary>
+        /// Google Chat が 403 で断った: スペースが無い・Chat アプリがスペースに入っていない・権限が無い (Chat アプリの設定・組織の制限)。
+        /// 理由のコードでは、この 3 つを見分けられない。
+        /// </summary>
         public const string Forbidden = "Forbidden";
         /// <summary>Google Chat が要求を断った (400 など)。</summary>
         public const string Rejected = "Rejected";

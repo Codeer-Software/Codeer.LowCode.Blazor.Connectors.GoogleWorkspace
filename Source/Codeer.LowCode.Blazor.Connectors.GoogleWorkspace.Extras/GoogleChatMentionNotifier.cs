@@ -36,6 +36,11 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Extras
             ArgumentNullException.ThrowIfNull(settings);
             if (settings.CreateTopicText == null && string.IsNullOrWhiteSpace(settings.TopicTextFormat))
                 throw new GoogleWorkspaceException($"{Owner}: {nameof(settings.TopicTextFormat)} is required.");
+            //ひな型の決まった文に、GoogleChatNotifier が断る文字 (< > と、改行以外の制御文字) があると、どの通知も、送るたびに InvalidTopic で失敗する。作るときに断る
+            //(ひな型に入る値の < > と制御文字は、AsPlainText が変える。CreateTopicText の返す文字は、送るときにしか分からない)
+            if (settings.CreateTopicText == null && settings.TopicTextFormat!.Any(c => (char.IsControl(c) && c != '\n') || c is '<' or '>'))
+                throw new GoogleWorkspaceException($"{Owner}: {nameof(settings.TopicTextFormat)} must not contain '<', '>' or a control character other than a line feed (\\n). " +
+                    "Google Chat reads '<' and '>' as a mention or a link, so the notifier refuses a topic text that contains them.");
             if (settings.CreateLink == null)
             {
                 //ひな型に値を入れた形が、https の URL になること (オリジンが許可されているかは、送るときに GoogleChatNotifier が確かめる)

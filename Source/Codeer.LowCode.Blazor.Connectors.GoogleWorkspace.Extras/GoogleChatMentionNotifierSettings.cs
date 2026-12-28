@@ -11,6 +11,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Extras
         /// <summary>
         /// 通知の題 (投稿の 1 行目) のひな型。{SenderName}・{ModuleName}・{RecordId}・{FieldName} が、送った人の表示名・元のレコードのモジュール名・レコードの Id・フィールド名に置き換わる。
         /// 入れる値は文字として出す (値の中の &lt; &gt; は全角に、制御文字は空白に変える。Chat のメンション・リンクの記法にしないため)。
+        /// ひな型の決まった文には、&lt; &gt; と、改行 (\n) 以外の制御文字 (\r も) を書けない (書くと、作るときに例外)。
         /// <see cref="CreateTopicText"/> があれば、そちらを使う。
         /// </summary>
         public string TopicTextFormat { get; set; } = "{SenderName} mentioned you in {ModuleName}.";

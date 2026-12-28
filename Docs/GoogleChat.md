@@ -124,8 +124,8 @@ var result = await notifier.SendAsync(new GoogleChatNotification(
 | `Status` | 意味 |
 |---|---|
 | `Sent` | 投稿できた (`MessageName` に投稿の名前) |
-| `Failed` | 送っていない。`ReasonCode` が理由。`Retryable` が true なら、後で同じ値で送り直してよい |
-| `Unknown` | 投稿されたか分からない。同じ `RequestId`・`MessageId` で送り直せば重なりません |
+| `Failed` | 投稿されていない (送る前の確かめで止めた・送る前に失敗した・Google が断った)。`ReasonCode` が理由。`Retryable` が true なら、後で同じ値で送り直してよい |
+| `Unknown` | 投稿されたか分からない (`ReasonCode` は `NotConfirmed` か `Canceled`)。同じ `RequestId`・`MessageId` で送り直せば重なりません |
 
 - 投稿をやり直すのは 429 (送りすぎ) だけで、`Retry-After` を待ちます (60 秒を超える指定は待たずに `Failed`・`Throttled`)。DM を引く要求と、投稿があるかを確かめる要求は、読むだけなので、5xx と通信の失敗でもやり直します (4 回まで)。
   `Retry-After` が無いときの間は 1 秒・2 秒・4 秒です。応答が 1 分ごとの割り当ての形 (スプレッドシートの API で実物に見た形) なら、4 秒・8 秒・16 秒になります (Chat の 429 が、その形で返るかは見ていません)
@@ -134,6 +134,8 @@ var result = await notifier.SendAsync(new GoogleChatNotification(
   400 で断られて投稿も無ければ `Failed` (`Rejected`)。`RequestId` も同じ送り直しは、Google が初めの投稿をそのまま返します (本文を変えても、初めの投稿のまま)
 - 無いスペースへ送ると `Failed` (`Forbidden`)。Google は、無いスペースに 404 でなく 403 を返すので、理由コードでは、Chat アプリのいないスペースと見分けられません (どちらも `Forbidden`。Google の文言は違い、アプリのいないスペースは `This Chat app is not a member of this space.` です。`SpaceNotFound` は 404 のときの理由で、実物では見ていません)。
   スペースの ID の形が合わないとき (設定の書き誤り) は `Failed` (`Rejected`)
+- 呼ぶ側が取り消したとき (`CancellationToken`) は、`ReasonCode` が `Canceled` で、どこで取り消したかで `Status` が変わります。DM を引いている間なら `Failed` (投稿は送っていない)、
+  投稿の要求の途中なら `Unknown` (投稿されたか分からない)。どちらも `Retryable` は true です
 
 `ReasonCode` (`GoogleChatReasonCodes`): `InvalidDestination`・`SpaceNotAllowed`・`LinkNotAllowed`・`InvalidTopic`・`InvalidMessageId`・`MessageTooLarge`・`DirectMessageNotFound`・`SpaceNotFound`・`Authentication`・`Forbidden`・`Rejected`・`Throttled`・`ServiceUnavailable`・`NotConfirmed`・`Canceled`。
 
@@ -213,7 +215,7 @@ public static class MentionNotifierTable
 
 | 項目 | 既定 | 内容 |
 |---|---|---|
-| `TopicTextFormat` | `{SenderName} mentioned you in {ModuleName}.` | 題 (投稿の 1 行目) のひな型。`{SenderName}`・`{ModuleName}`・`{RecordId}`・`{FieldName}` が、送った人の表示名・元のレコードのモジュール名・レコードの Id・フィールド名に置き換わります |
+| `TopicTextFormat` | `{SenderName} mentioned you in {ModuleName}.` | 題 (投稿の 1 行目) のひな型。`{SenderName}`・`{ModuleName}`・`{RecordId}`・`{FieldName}` が、送った人の表示名・元のレコードのモジュール名・レコードの Id・フィールド名に置き換わります。ひな型の決まった文には、`<` `>` と、改行 (`\n`) 以外の制御文字 (`\r` も) を書けません (作るときに例外。送るときに `GoogleChatNotifier` が断る文字なので、書けると、どの通知も `InvalidTopic` で失敗します) |
 | `UnknownSenderName` | `?` | 送った人の表示名が空のときに、代わりに入れる名前 |
 | `LinkFormat` | (なし。必須) | 投稿に付けるリンク (元のレコードの画面の URL) のひな型。例: `https://app.example.com/Main/{ModuleName}/{RecordId}`。`{ModuleName}`・`{RecordId}`・`{FieldName}` が、URL のパスの 1 区切りとしてエンコードした値に置き換わります |
 | `CreateTopicText` | (なし) | 題を自分で作る関数 (モジュールごとに言い方を変えるなど)。あれば `TopicTextFormat` の代わりに使います |

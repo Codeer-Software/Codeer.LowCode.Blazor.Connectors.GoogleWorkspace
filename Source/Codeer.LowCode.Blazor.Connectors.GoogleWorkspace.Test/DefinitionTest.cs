@@ -311,6 +311,44 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         [Test]
+        public void 打ったエラーの文字のセルは型の推定でセルを示して断る()
+        {
+            //書式が自動のセルに打った #N/A は、数式が無いのにエラーの値になる (実測)。入力はあるので、配列数式の流し込み先 (入力の無いセル) と取り違えない:
+            //取り違えると、列が読み取り専用になり、キーの空の行なら、まだ使っていない行として黙って飛ばす
+            _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(5, 4, MockHarness.Cell(new JsonObject { ["error"] = "#N/A" })));
+            var unkeyed = FindException(Assert.CatchAsync(() => _h.Connector.GetTableDefinitionAsync("Projects")))!;
+            Assert.That(unkeyed.Message, Does.Contain("row 5").And.Contain("'Amount'").And.Contain("is an error"));
+
+            _h.EditSheet(MockHarness.ProjectsSheet, s =>
+            {
+                s.SetCell(5, 4, null);
+                s.SetCell(3, 4, MockHarness.Cell(new JsonObject { ["error"] = "#DIV/0!" }));
+            });
+            var keyed = FindException(Assert.CatchAsync(() => _h.Connector.GetTableDefinitionAsync("Projects")))!;
+            Assert.That(keyed.Message, Does.Contain("row 3").And.Contain("'Amount'").And.Contain("is an error"));
+        }
+
+        //項目の名前の打ち間違いを黙って無視すると、"keepType": true と書いた列の型が、次の更新で推定に戻る (直した型が消える)
+        [TestCase("{\"Tables\":[{\"Name\":\"Projects\",\"Columns\":[{\"Name\":\"ProjectId\",\"Type\":\"String\",\"keepType\":true}]}]}", "keepType")]
+        [TestCase("{\"Tables\":[{\"Name\":\"Projects\",\"Columns\":[{\"Name\":\"ProjectId\",\"Type\":\"String\",\"KeepTypes\":true}]}]}", "KeepTypes")]
+        [TestCase("{\"Tables\":[{\"Name\":\"Projects\",\"columns\":[{\"Name\":\"ProjectId\",\"Type\":\"String\"}]}]}", "columns")]
+        [TestCase("{\"tables\":[{\"Name\":\"Projects\",\"Columns\":[{\"Name\":\"ProjectId\",\"Type\":\"String\"}]}]}", "tables")]
+        public async Task メタ情報のファイルの知らない項目はエラー(string content, string property)
+        {
+            await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project);
+            var (connector, _) = _h.CreateIO(MockHarness.ConnectionString(), GoogleSheetsMetadataFile.FromProject(_project));
+            File.WriteAllText(MetadataPath, content);
+
+            var read = FindException(Assert.CatchAsync(() => connector.GetTableDefinitionAsync("Projects")))!;
+            Assert.That(read.Message, Does.Contain("cannot be read").And.Contain(property).And.Contain("The property names are case-sensitive"));
+
+            //メタ情報の更新も止まり、ファイルは変わらない
+            var update = FindException(Assert.CatchAsync(() => GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project)))!;
+            Assert.That(update.Message, Does.Contain("cannot be read").And.Contain(property));
+            Assert.That(File.ReadAllText(MetadataPath), Is.EqualTo(content));
+        }
+
+        [Test]
         public async Task 読めないメタ情報のファイルはエラー()
         {
             Directory.CreateDirectory(Path.GetDirectoryName(MetadataPath)!);
@@ -321,6 +359,10 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
 
             File.WriteAllText(MetadataPath, "{\"Tables\":[{\"Name\":\"Projects\",\"Columns\":[{\"Name\":\"ProjectId\",\"Type\":0}]}]}");
             Assert.That(FindException(Assert.CatchAsync(() => connector.GetTableDefinitionAsync("Projects")))!.Message, Does.Contain("cannot be read"));
+
+            //真偽の項目に文字
+            File.WriteAllText(MetadataPath, "{\"Tables\":[{\"Name\":\"Projects\",\"Columns\":[{\"Name\":\"ProjectId\",\"Type\":\"String\",\"ReadOnly\":\"true\"}]}]}");
+            Assert.That(FindException(Assert.CatchAsync(() => connector.GetTableDefinitionAsync("Projects")))!.Message, Does.Contain("ReadOnly and KeepType must be true or false"));
 
             File.WriteAllText(MetadataPath, "{\"Tables\":[{\"Name\":\"Projects\",\"Columns\":[{\"Name\":\"ProjectId\",\"Type\":\"String\"},{\"Name\":\"ProjectId\",\"Type\":\"String\"}]}]}");
             Assert.That(FindException(Assert.CatchAsync(() => connector.GetTableDefinitionAsync("Projects")))!.Message, Does.Contain("invalid column"));

@@ -260,6 +260,11 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             {
                 (nameof(GoogleChatMentionNotifierSettings.TopicTextFormat), e => e.TopicTextFormat = " "),
                 (nameof(GoogleChatMentionNotifierSettings.TopicTextFormat), e => e.TopicTextFormat = null!),
+                //ひな型の決まった文の < > と、改行以外の制御文字 (送るたびに InvalidTopic になる)
+                (nameof(GoogleChatMentionNotifierSettings.TopicTextFormat), e => e.TopicTextFormat = "<b>{SenderName}</b> さんがメンションしました"),
+                (nameof(GoogleChatMentionNotifierSettings.TopicTextFormat), e => e.TopicTextFormat = "{SenderName} -> あなた"),
+                (nameof(GoogleChatMentionNotifierSettings.TopicTextFormat), e => e.TopicTextFormat = "{SenderName} さん\r\nメンションしました"),
+                (nameof(GoogleChatMentionNotifierSettings.TopicTextFormat), e => e.TopicTextFormat = "{SenderName}\tさん"),
                 (nameof(GoogleChatMentionNotifierSettings.LinkFormat), e => e.LinkFormat = string.Empty),
                 (nameof(GoogleChatMentionNotifierSettings.LinkFormat), e => e.LinkFormat = null!),
                 (nameof(GoogleChatMentionNotifierSettings.LinkFormat), e => e.LinkFormat = "/Main/{ModuleName}/{RecordId}"),
@@ -271,6 +276,9 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
                 var e = Assert.Throws<GoogleWorkspaceException>(() => Notifier(edit));
                 Assert.That(e!.Message, Does.StartWith("Google Chat mention notifier settings: " + name));
             }
+            //改行 (\n) は書ける。題を自分で作るとき (CreateTopicText) は、ひな型を見ない
+            Assert.DoesNotThrow(() => Notifier(e => e.TopicTextFormat = "{SenderName} さん\nメンションしました"));
+            Assert.DoesNotThrow(() => Notifier(e => { e.TopicTextFormat = "<b>"; e.CreateTopicText = _ => "題"; }));
             Assert.Throws<ArgumentNullException>(() => new GoogleChatMentionNotifier(null!, new GoogleChatMentionNotifierSettings()));
             Assert.Throws<ArgumentNullException>(() => new GoogleChatMentionNotifier(_chat, null!));
         }

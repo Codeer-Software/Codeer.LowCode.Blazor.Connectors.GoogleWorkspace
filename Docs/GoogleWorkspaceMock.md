@@ -37,7 +37,7 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
 表示名は、利用者が「利用者 A」「利用者 B」「利用者 C」(`...0003`。DM は無い)、スペースが「案件の連絡」(メンバーは A と C)・「総務」(人のメンバーなし)
 (`chat.users` と `chat.spaceDetails`。2026-12-22 に足した。書いていなければ、表示名もメンバーも無い)。
 
-セルの書き方: 文字・数値・真偽はそのまま。`{"value": 46376, "format": "DATE"}` (書式つきの数値。`DATE`・`DATE_TIME`・`TIME` など)、`{"formula": "=A1*2", "value": 10}` (数式)、`{"error": "#DIV/0!"}` (エラー値)、`{"format": "DATE"}` (値が無く書式だけのセル)、`{"spill": 30000}` (配列数式が流し込んだ値。入力の無いセル。起点は、同じ列の上にある、数式に `ARRAYFORMULA` を含むセル)。
+セルの書き方: 文字・数値・真偽はそのまま。`{"value": 46376, "format": "DATE"}` (書式つきの数値。`DATE`・`DATE_TIME`・`TIME` など)、`{"formula": "=A1*2", "value": 10}` (数式)、`{"error": "#DIV/0!"}` (エラー値。`formula` と一緒に書けば数式のエラー、`error` だけなら、打ったエラーの文字 = 数式の無いエラーの値)、`{"format": "DATE"}` (値が無く書式だけのセル)、`{"spill": 30000}` (配列数式が流し込んだ値。入力の無いセル。起点は、同じ列の上にある、数式に `ARRAYFORMULA` を含むセル)。
 
 ## 保護と目印の上限
 
@@ -84,7 +84,7 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
 | タブの一覧・グリッドの `properties.sheetId` | タブの ID が 0 でも入る。一覧の `index` も 0 で入る |
 | グリッドの `data[].startRow`・`startColumn` | 0 のとき無い。1 以上のとき入る |
 | グリッドの `properties.gridProperties` (`fields` に書いたとき) | `rowCount` は、範囲でなく、タブの全体の行数。`frozenRowCount` は、固定した行が無ければ項目ごと無い。タブより大きい範囲は、タブの大きさに切り詰めて返る |
-| グリッドのセル | `numberValue: 0`・`boolValue: false` は入る。計算の結果が空の数式 (`=""`) は `effectiveValue` が無い。エラーの `N_A` は `message` が無い |
+| グリッドのセル | `numberValue: 0`・`boolValue: false` は入る。計算の結果が空の数式 (`=""`) は `effectiveValue` が無い。エラーの `N_A` は `message` が無い。打ったエラーの文字 (書式が自動のセルに画面で打った・`USER_ENTERED` で書いた `#N/A` など) は、`userEnteredValue` も `effectiveValue` も `errorValue` で、どの種類も `type` だけ (`message` が無い) |
 | グリッドの `fields` | セルの項目は `fields` で求めたものだけ返す。書式 (`effectiveFormat`) を求めると、値が無く書式だけのセル (とその行) も返る。`userEnteredValue/formulaValue` を求めると、数式でないセルは `userEnteredValue: {}` |
 | 配列数式 (2026-12-18) | 起点のセルだけに `userEnteredValue.formulaValue` があり、流し込んだセルは `effectiveValue` だけ (`userEnteredValue` が無い。`fields` が `userEnteredValue` でも `userEnteredValue/formulaValue` でも)。流し込み先のセルに値か `""` が書かれると (`values:append`・`values:batchUpdate`・`values:batchUpdateByDataFilter`)、起点が `errorValue` の `REF` になり、流し込んだ値が消える。`null` (書かない) なら壊れない。`""` を書いたセルは、読んでも見えない |
 | `createDeveloperMetadata` の応答 | `replies[].createDeveloperMetadata.developerMetadata` (`metadataId`・`metadataKey`・`metadataValue`・`location`・`visibility`)。位置 `dimensionRange` の `sheetId` は、タブの ID が 0 のとき無い (`startIndex: 0` は入る)。応答の最上位に `commentUpdateState` |
@@ -127,6 +127,7 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
 - 配列数式は計算しません。流し込んだ値はデータに書いたものだけで、足した行には流し込まれません。壊れた配列数式 (`#REF!`) は、邪魔をしている値を消しても戻りません (実物は戻ります)。
   モックは、起点より下の同じ列の全部を流し込み先として扱います (実物は、数式の範囲と結果の大きさで決まります)。横に流し込む配列数式は、`spill` のセルを置けば読み出しの形だけ再現できます (書いたときに壊れる動きは無い)
 - 数値を指数表記で返しません (実物は、大きい値・小さい値を `1e+20`・`1.5e-10` の形で返します。2026-12-22 の実測)。数式は計算しないので、計算の結果の端数 (`0.30000000000000004`) は、データに書いたときだけ返ります
+- 打ったエラーの文字のセルを、`fields` が `userEnteredValue/formulaValue` で読んだときの形 (モックは、ほかの手で入れたセルと同じ `userEnteredValue: {}`) は、実物で見ていません (実物で見たのは、`userEnteredValue` の全体を求めたときの形)
 - 応答を gzip で返しません (実物は、`Accept-Encoding: gzip` を付けると gzip で返します。コネクターの既定の送信は付けます)
 - 引用符の要るタブの名前は「英数字と `_` 以外を含む名前」としています。実物は、空白を含む名前のほかに、セルの番地に見える名前 (`R2` など) にも引用符を付けます (2026-12-21 の実測。`'R2'!A3:F3`)。
   モックは付けません (`R2!A3:F3`)。コネクターは応答の `range` の `!` より後ろしか使わないので、動きには効きません
