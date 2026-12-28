@@ -54,16 +54,21 @@ $ErrorActionPreference = 'Stop'
 $exampleDirectory = Split-Path -Parent $PSScriptRoot
 $settingsPath = Join-Path $exampleDirectory 'Design/designer.settings.Development.json'
 
-#前に -Mock で起動した PowerShell で続けて実物につなぐときに、モック用の接続文字列と Chat の設定を残さない
+#前に -Mock で起動した PowerShell で続けて実物につなぐときに、モック用の接続文字列と Chat の設定を残さない。
+#消すのは、モック用の値のままのものだけ (その後に自分で入れた値は残す)
+$mockKeyPath = Join-Path (Join-Path ([System.IO.Path]::GetTempPath()) 'GoogleWorkspaceExample') 'mock-service-account.json'
 if ($env:GoogleWorkspaceExample__ChatMock) {
-    Remove-Item Env:ConnectionStrings__GoogleSheets, Env:GoogleChat__ServiceAccountKeyFile, Env:GoogleChat__ApiUrl, Env:GoogleChat__TokenUrl, Env:GoogleWorkspaceExample__ChatMock -ErrorAction Ignore
+    if ("$env:ConnectionStrings__GoogleSheets".Contains("ServiceAccountKeyFile=$mockKeyPath;")) { Remove-Item Env:ConnectionStrings__GoogleSheets -ErrorAction Ignore }
+    if ($env:GoogleChat__ServiceAccountKeyFile -eq $mockKeyPath) {
+        Remove-Item Env:GoogleChat__ServiceAccountKeyFile, Env:GoogleChat__ApiUrl, Env:GoogleChat__TokenUrl -ErrorAction Ignore
+    }
+    Remove-Item Env:GoogleWorkspaceExample__ChatMock -ErrorAction Ignore
 }
 
 if ($Mock) {
     #モックは鍵の形だけを見る (署名は確かめない)。使い捨ての鍵を一時フォルダに作る
-    $keyDirectory = Join-Path ([System.IO.Path]::GetTempPath()) 'GoogleWorkspaceExample'
-    New-Item -ItemType Directory -Force $keyDirectory | Out-Null
-    $keyPath = Join-Path $keyDirectory 'mock-service-account.json'
+    $keyPath = $mockKeyPath
+    New-Item -ItemType Directory -Force (Split-Path -Parent $keyPath) | Out-Null
     $rsa = [System.Security.Cryptography.RSA]::Create(2048)
     try {
         @{ type = 'service_account'; client_email = 'example@mock-project.iam.gserviceaccount.com'; private_key = $rsa.ExportPkcs8PrivateKeyPem() } |
