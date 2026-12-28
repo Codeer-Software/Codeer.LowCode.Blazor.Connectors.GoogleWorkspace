@@ -1077,7 +1077,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
 
             var result = await _h.UpdateAsync("Project", "000032", d => d.Fields["Status"] = new TextFieldData { Value = "完了" });
 
-            Assert.That(result.ExceptionMessage, Is.Not.Null);
+            //行が無いので、更新できなかった (本体が、ほかの人の変更として伝える)。成功にはならない
+            Assert.That(result.ExceptionMessage, Is.Not.Empty);
             Assert.That(_h.Rows(MockHarness.ProjectsSheet).Skip(1).Select(e => e[3]), Is.EqualTo(new object?[] { "進行中", "完了" }));
             Assert.That(_h.WriteRequests.Count(e => e.Path.EndsWith(":batchUpdateByDataFilter", StringComparison.Ordinal)), Is.EqualTo(1));
             Assert.That(_h.MarkerCount, Is.EqualTo(0));
@@ -1525,6 +1526,16 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(_h.Delays.Select(e => (int)e.TotalSeconds), Is.EqualTo(new[] { 4, 8, 16 }));
             Assert.That(_h.MarkerRequests.Count(e => e.Body.Contains("deleteDeveloperMetadata", StringComparison.Ordinal) && !e.Body.Contains("deleteDimension", StringComparison.Ordinal)), Is.EqualTo(1));
             Assert.That(_h.MarkerCount, Is.EqualTo(1));
+
+            //残った目印は、次の書き込みの、目印を付ける要求と一緒に外す (溜めない。要求は増えない)
+            _h.Mock.ClearFaults();
+            var before = _h.MarkerRequests.Count;
+            AssertSucceeded(await _h.UpdateAsync("Project", "000031", d => d.Fields["Status"] = new TextFieldData { Value = "完了" }));
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+            var create = _h.MarkerRequests.Skip(before).First();
+            Assert.That(create.Body, Does.Contain("deleteDeveloperMetadata").And.Contain("createDeveloperMetadata"));
+            //目印の要求は、ふだんの更新と同じ 3 つ (付ける・確かめる・外す)
+            Assert.That(_h.MarkerRequests.Count - before, Is.EqualTo(3));
         }
     }
 }

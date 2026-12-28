@@ -47,7 +47,7 @@ var users = members.GroupBy(e => e.UserResourceName, StringComparer.Ordinal)
         User = g.Key,
         DisplayName = g.Select(e => e.DisplayName).FirstOrDefault(e => e.Length != 0) ?? string.Empty,
         HasDirectMessage = g.Any(e => e.IsDirectMessage),
-        Spaces = g.Where(e => !e.IsDirectMessage).Select(e => e.SpaceDisplayName.Length != 0 ? e.SpaceDisplayName : e.SpaceName).Distinct(StringComparer.Ordinal).ToList(),
+        Spaces = g.Where(e => !e.IsDirectMessage).Select(e => e.SpaceDisplayName.Length != 0 ? $"{e.SpaceDisplayName} ({e.SpaceName})" : e.SpaceName).Distinct(StringComparer.Ordinal).ToList(),
     })
     .OrderBy(e => e.DisplayName, StringComparer.Ordinal).ThenBy(e => e.User, StringComparer.Ordinal)
     .ToList();

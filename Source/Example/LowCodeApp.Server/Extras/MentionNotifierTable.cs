@@ -11,11 +11,12 @@ namespace LowCodeApp.Server.Extras
     /// </summary>
     /// <remarks>
     /// 届け方はトークンを持ち回るので、名前ごとに 1 つを作って使い回す (呼ばれるたびに作らない)。
+    /// 作るのに失敗したとき (鍵のファイルが読めないなど) は、失敗を持ち続けずに、次に呼ばれたときに作り直す (PublicationOnly)。
     /// 届け方を足すときは <see cref="IPersonalNotifier"/> の実装を用意して、この switch に 1 行足す。
     /// </remarks>
     public static class MentionNotifierTable
     {
-        static readonly Lazy<IPersonalNotifier?> _googleChat = new(CreateGoogleChat);
+        static readonly Lazy<IPersonalNotifier?> _googleChat = new(CreateGoogleChat, LazyThreadSafetyMode.PublicationOnly);
 
         public static IPersonalNotifier? Create(string name) => name switch
         {

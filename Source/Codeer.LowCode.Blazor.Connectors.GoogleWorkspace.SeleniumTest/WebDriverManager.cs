@@ -98,16 +98,25 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest
 
         public static async Task StopAsync()
         {
-            if (_driver != null)
+            //ブラウザを閉じる所が例外になっても (ブラウザが先に落ちていたとき)、サーバーとモックは止める
+            try
             {
-                _driver.Quit();
-                _driver.Dispose();
-                _driver = null;
+                if (_driver != null)
+                {
+                    try { _driver.Quit(); }
+                    finally { _driver.Dispose(); _driver = null; }
+                }
             }
-            _server?.Dispose();
-            _server = null;
-            if (_mock != null) await _mock.DisposeAsync();
-            _mock = null;
+            finally
+            {
+                try { _server?.Dispose(); }
+                finally
+                {
+                    _server = null;
+                    if (_mock != null) await _mock.DisposeAsync();
+                    _mock = null;
+                }
+            }
         }
 
         /// <summary>ヘッドレスの Chrome。Selenium Manager がインストール済み Chrome に合う chromedriver を自動取得する。</summary>

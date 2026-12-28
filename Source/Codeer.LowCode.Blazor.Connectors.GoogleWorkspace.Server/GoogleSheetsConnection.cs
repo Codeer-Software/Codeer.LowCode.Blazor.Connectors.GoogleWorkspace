@@ -180,7 +180,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             if (!json.RootElement.TryGetProperty("sheets", out var sheets) || sheets.ValueKind != JsonValueKind.Array) return list;
             foreach (var sheet in sheets.EnumerateArray())
             {
-                if (!sheet.TryGetProperty("properties", out var p) || p.ValueKind != JsonValueKind.Object) continue;
+                if (sheet.ValueKind != JsonValueKind.Object || !sheet.TryGetProperty("properties", out var p) || p.ValueKind != JsonValueKind.Object) continue;
                 //既定値 (0) の項目は応答の JSON に入らないことがある (タブの ID 0)
                 var sheetId = p.TryGetProperty("sheetId", out var id) && id.ValueKind == JsonValueKind.Number && id.TryGetInt32(out var i) ? i : 0;
                 var title = p.TryGetProperty("title", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() ?? string.Empty : string.Empty;
@@ -355,13 +355,13 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                     }
                     if (value.TryGetProperty("numberValue", out _))
                     {
-                        var format = cell.TryGetProperty("effectiveFormat", out var f) && f.TryGetProperty("numberFormat", out var nf) && nf.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
+                        var format = cell.TryGetProperty("effectiveFormat", out var f) && f.ValueKind == JsonValueKind.Object && f.TryGetProperty("numberFormat", out var nf) && nf.ValueKind == JsonValueKind.Object && nf.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
                         type = NumberType(format);
                         //日付の書式でも、時刻のある値 (小数のあるシリアル値) は日時。日付の列にすると、その行が読めない
-                        if (type == SheetsColumnType.Date && value.GetProperty("numberValue").TryGetDecimal(out var serial) && serial != decimal.Truncate(serial)) type = SheetsColumnType.DateTime;
+                        if (type == SheetsColumnType.Date && value.GetProperty("numberValue") is { ValueKind: JsonValueKind.Number } number && number.TryGetDecimal(out var serial) && serial != decimal.Truncate(serial)) type = SheetsColumnType.DateTime;
                     }
                     else if (value.TryGetProperty("boolValue", out _)) type = SheetsColumnType.Bool;
-                    else if (value.TryGetProperty("stringValue", out var s) && s.GetString() is { Length: > 0 }) type = SheetsColumnType.String;
+                    else if (value.TryGetProperty("stringValue", out var s) && s.ValueKind == JsonValueKind.String && s.GetString() is { Length: > 0 }) type = SheetsColumnType.String;
                     if (type == null) continue;
                     hasValue = true;
                     (isUnused ? unusedTypes : types).Add(c, type.Value, Settings.HeaderRow + r);
@@ -740,6 +740,13 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         //目印がタブの上限まで溜まっているときの、Google の文言 (400 INVALID_ARGUMENT。実測。REQ-01 の 33)
         const string RowAnchorStorageFullMessage = "would exceed the allowed storage limit";
 
+        //外しそこねた目印の ID (この接続が付けたものだけ)。次に目印を付ける要求と一緒に外す (CreateRowAnchorAsync)。プロセスを止めると忘れる (残った目印は、文書の掃除の手順で消す)
+        readonly ConcurrentQueue<long> _leftAnchors = new();
+        const int MaxLeftAnchorsPerRequest = 50;
+
+        /// <summary>外しそこねた目印を覚える。次に目印を付ける要求と一緒に外す。</summary>
+        internal void RememberLeftAnchor(long metadataId) => _leftAnchors.Enqueue(metadataId);
+
         static JsonObject AnchorFilter(long metadataId)
             => new() { ["developerMetadataLookup"] = new JsonObject { ["metadataId"] = metadataId } };
 
@@ -762,10 +769,28 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                     },
                 },
             };
+            //前の書き込みで外しそこねた目印 (RememberLeftAnchor) を、同じ要求の先頭で外す (要求を増やさない。もう無い目印を指しても、何も起きない)
+            var left = new List<long>();
+            while (left.Count < MaxLeftAnchorsPerRequest && _leftAnchors.TryDequeue(out var leftId)) left.Add(leftId);
+            var requests = new JsonArray();
+            foreach (var leftId in left) requests.Add(new JsonObject { ["deleteDeveloperMetadata"] = new JsonObject { ["dataFilter"] = AnchorFilter(leftId) } });
+            requests.Add(request);
+            //失敗したら、外せたか分からないので、次の機会にもう一度外す (例外は、下の catch がそのまま扱う。いつも false)。
+            //要求そのものを断られたとき (400) だけは、覚え直さない (外す要求のせいで断られたのなら、この後の更新と削除が全部止まる)
+            bool KeepLeftAnchors(Exception e)
+            {
+                if (e is not GoogleWorkspaceException { Kind: GoogleWorkspaceErrorKind.InvalidRequest })
+                    foreach (var leftId in left) _leftAnchors.Enqueue(leftId);
+                return false;
+            }
             JsonDocument? json;
             try
             {
-                json = await _client.SendAsync(HttpMethod.Post, SpreadsheetUrl + ":batchUpdate", new JsonObject { ["requests"] = new JsonArray(request) }, false);
+                json = await _client.SendAsync(HttpMethod.Post, SpreadsheetUrl + ":batchUpdate", new JsonObject { ["requests"] = requests }, false);
+            }
+            catch (Exception e) when (KeepLeftAnchors(e))
+            {
+                throw;
             }
             catch (GoogleWorkspaceException e) when (e.Kind == GoogleWorkspaceErrorKind.WriteResultUnknown)
             {
@@ -785,9 +810,11 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             using var _ = json;
             if (json != null && json.RootElement.TryGetProperty("replies", out var replies) && replies.ValueKind == JsonValueKind.Array)
             {
+                //前に外しそこねた目印を外す要求を先に入れたときは、その応答 (deleteDeveloperMetadata) が先に並ぶ
                 foreach (var reply in replies.EnumerateArray())
                 {
-                    if (reply.TryGetProperty("createDeveloperMetadata", out var created) && created.TryGetProperty("developerMetadata", out var metadata) &&
+                    if (reply.ValueKind != JsonValueKind.Object || !reply.TryGetProperty("createDeveloperMetadata", out var created)) continue;
+                    if (created.ValueKind == JsonValueKind.Object && created.TryGetProperty("developerMetadata", out var metadata) && metadata.ValueKind == JsonValueKind.Object &&
                         metadata.TryGetProperty("metadataId", out var id) && id.ValueKind == JsonValueKind.Number && id.TryGetInt64(out var value)) return value;
                     break;
                 }
@@ -815,11 +842,11 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             using var json = await _client.SendAsync(HttpMethod.Post, SpreadsheetUrl + "/values:batchGetByDataFilter", body, true) ?? throw Unexpected($"the marked row of table '{table}'");
             if (!json.RootElement.TryGetProperty("valueRanges", out var ranges) || ranges.ValueKind != JsonValueKind.Array) return null;
             static bool IsFor(JsonElement entry, string filter)
-                => entry.TryGetProperty("dataFilters", out var f) && f.ValueKind == JsonValueKind.Array && f.EnumerateArray().Any(e => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(filter, out _));
+                => entry.ValueKind == JsonValueKind.Object && entry.TryGetProperty("dataFilters", out var f) && f.ValueKind == JsonValueKind.Array && f.EnumerateArray().Any(e => e.ValueKind == JsonValueKind.Object && e.TryGetProperty(filter, out _));
             static List<JsonElement> FirstRow(JsonElement valueRange)
-                => valueRange.TryGetProperty("values", out var v) && v.ValueKind == JsonValueKind.Array && v.EnumerateArray().FirstOrDefault() is { ValueKind: JsonValueKind.Array } first
+                => valueRange.ValueKind == JsonValueKind.Object && valueRange.TryGetProperty("values", out var v) && v.ValueKind == JsonValueKind.Array && v.EnumerateArray().FirstOrDefault() is { ValueKind: JsonValueKind.Array } first
                     ? first.EnumerateArray().Select(e => e.Clone()).ToList() : new();
-            var entries = ranges.EnumerateArray().Where(e => e.TryGetProperty("valueRange", out _)).ToList();
+            var entries = ranges.EnumerateArray().Where(e => e.ValueKind == JsonValueKind.Object && e.TryGetProperty("valueRange", out var range) && range.ValueKind == JsonValueKind.Object).ToList();
             List<JsonElement>? header = null;
             if (headerSheetId != null)
             {
@@ -925,7 +952,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                         if (n <= 0) return (0, 0, new());
                         //書いた行の、書いた後のセル。無ければ、どの行に書いたかを確かめられない (下の例外)
                         if (json.RootElement.TryGetProperty("responses", out var responses) && responses.ValueKind == JsonValueKind.Array && responses.GetArrayLength() == 1 &&
-                            responses[0].TryGetProperty("updatedData", out var data) && data.ValueKind == JsonValueKind.Object &&
+                            responses[0].ValueKind == JsonValueKind.Object && responses[0].TryGetProperty("updatedData", out var data) && data.ValueKind == JsonValueKind.Object &&
                             data.TryGetProperty("range", out var range) && range.ValueKind == JsonValueKind.String && FirstRowOf(range.GetString() ?? string.Empty) is { } rowNumber &&
                             data.TryGetProperty("values", out var values) && values.ValueKind == JsonValueKind.Array && values.GetArrayLength() == 1 && values[0].ValueKind == JsonValueKind.Array)
                             return (n, rowNumber, values[0].EnumerateArray().Select(e => e.Clone()).ToList());

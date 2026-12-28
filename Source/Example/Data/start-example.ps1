@@ -54,9 +54,9 @@ $ErrorActionPreference = 'Stop'
 $exampleDirectory = Split-Path -Parent $PSScriptRoot
 $settingsPath = Join-Path $exampleDirectory 'Design/designer.settings.Development.json'
 
-#前に -Mock で起動した PowerShell で続けて実物につなぐときに、モック用の Chat の設定を残さない
+#前に -Mock で起動した PowerShell で続けて実物につなぐときに、モック用の接続文字列と Chat の設定を残さない
 if ($env:GoogleWorkspaceExample__ChatMock) {
-    Remove-Item Env:GoogleChat__ServiceAccountKeyFile, Env:GoogleChat__ApiUrl, Env:GoogleChat__TokenUrl, Env:GoogleWorkspaceExample__ChatMock -ErrorAction Ignore
+    Remove-Item Env:ConnectionStrings__GoogleSheets, Env:GoogleChat__ServiceAccountKeyFile, Env:GoogleChat__ApiUrl, Env:GoogleChat__TokenUrl, Env:GoogleWorkspaceExample__ChatMock -ErrorAction Ignore
 }
 
 if ($Mock) {

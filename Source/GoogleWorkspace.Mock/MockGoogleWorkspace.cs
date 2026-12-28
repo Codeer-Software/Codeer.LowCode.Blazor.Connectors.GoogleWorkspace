@@ -786,9 +786,11 @@ namespace GoogleWorkspace.Mock
                     var c = firstColumn;
                     foreach (var value in row as JsonArray ?? new())
                     {
-                        if (value != null && sheet.ProtectedColumns.Contains(c - 1)) throw new MockError(400, ProtectedMessage);
+                        //null のセルは書かない (飛ばす。数えない)
+                        if (value == null) { c++; continue; }
+                        if (sheet.ProtectedColumns.Contains(c - 1)) throw new MockError(400, ProtectedMessage);
                         sheet.SetCell(r, c - 1, RawCell(value));
-                        if (value != null) sheet.BlockArrays(r, c - 1);
+                        sheet.BlockArrays(r, c - 1);
                         c++;
                         cellsUpdated++;
                     }

@@ -14,13 +14,28 @@ if (args.Length != 1)
 }
 
 var designDirectory = Path.GetFullPath(args[0]);
+//打ち間違えたフォルダーに、メタ情報のファイルを作らない
+if (!File.Exists(Path.Combine(designDirectory, "app.clprj")))
+{
+    Console.Error.WriteLine($"デザインのフォルダではありません (app.clprj がありません): {designDirectory}");
+    return 1;
+}
 var settingsPath = Path.Combine(designDirectory, "designer.settings.Development.json");
 string? connectionString = null;
 if (File.Exists(settingsPath))
 {
-    using var settings = JsonDocument.Parse(File.ReadAllText(settingsPath));
-    if (settings.RootElement.TryGetProperty("ConnectionStrings", out var connectionStrings) && connectionStrings.TryGetProperty(DataSourceName, out var value))
-        connectionString = value.GetString();
+    try
+    {
+        using var settings = JsonDocument.Parse(File.ReadAllText(settingsPath));
+        if (settings.RootElement.ValueKind == JsonValueKind.Object && settings.RootElement.TryGetProperty("ConnectionStrings", out var connectionStrings) &&
+            connectionStrings.ValueKind == JsonValueKind.Object && connectionStrings.TryGetProperty(DataSourceName, out var value) && value.ValueKind == JsonValueKind.String)
+            connectionString = value.GetString();
+    }
+    catch (JsonException)
+    {
+        Console.Error.WriteLine($"設定のファイルを JSON として読めません: {settingsPath}");
+        return 1;
+    }
 }
 if (string.IsNullOrWhiteSpace(connectionString)) connectionString = Environment.GetEnvironmentVariable("ConnectionStrings__" + DataSourceName);
 if (string.IsNullOrWhiteSpace(connectionString))

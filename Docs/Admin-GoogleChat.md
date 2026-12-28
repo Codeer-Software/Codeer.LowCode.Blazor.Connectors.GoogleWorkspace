@@ -144,8 +144,8 @@ dotnet run --project Source/Example/Tools/ListChatUsers -- <サービスアカ�
 
 ```text
 利用者	表示名	DM	スペース
-users/100000000000000000001	利用者 A	あり	案件の連絡
-users/100000000000000000003	利用者 C	なし	案件の連絡
+users/100000000000000000001	利用者 A	あり	案件の連絡 (spaces/AAAAexample01)
+users/100000000000000000003	利用者 C	なし	案件の連絡 (spaces/AAAAexample01)
 ```
 
 - 出るのは、Chat アプリをインストールして DM を開いた人 (DM が「あり」) と、Chat アプリのいるスペースのメンバーです。どちらでもない人は出ません

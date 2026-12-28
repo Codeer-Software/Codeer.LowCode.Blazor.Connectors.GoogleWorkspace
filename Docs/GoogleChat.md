@@ -115,7 +115,7 @@ var members = await new GoogleChatMembers(settings).ListAsync();
   Chat アプリの入っている DM と、Chat アプリのいるスペースの、人のメンバーが出ます。メールアドレスは出ません (Google が返しません)
 - 設定で使うのは、鍵・`TimeoutSeconds`・`ApiUrl`・`TokenUrl` だけです (`AllowedSpaces`・`AllowedLinkOrigins` は要りません)。読むだけで、投稿はしません
 - 失敗は `GoogleWorkspaceException` です
-- 画面なしの道具が、Example にあります (`Source/Example/Tools/ListChatUsers`。利用者ごとに 1 行にまとめた、タブ区切りの一覧を出します)。
+- 画面なしの道具が、Example にあります (`Source/Example/Tools/ListChatUsers`。利用者ごとに 1 行にまとめた、タブ区切りの一覧を出します。スペースの列には、表示名と、`AllowedSpaces` に書く名前 `spaces/...` が出ます)。
   使い方と、一覧に出る人・出ない人は、[Admin-GoogleChat.md](Admin-GoogleChat.md) の「利用者の `users/数字` を調べる」にあります
 
 ## 制限

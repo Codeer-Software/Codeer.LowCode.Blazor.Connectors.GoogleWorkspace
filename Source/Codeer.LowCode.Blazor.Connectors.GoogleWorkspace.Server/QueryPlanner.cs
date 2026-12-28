@@ -372,6 +372,20 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             {
                 if (having.MeasureIndex < 0 || plan.Measures.Count <= having.MeasureIndex) throw new GoogleWorkspaceException("The aggregation filters by a measure that is not in the query.");
             }
+            //並びは、並べ替えの中で例外にすると、List.Sort が InvalidOperationException に包む (行が 1 つ以下だと、黙って通る)。ここで確かめる
+            foreach (var order in query.OrderBy)
+            {
+                var (index, count) = order switch
+                {
+                    ConnectorMeasureOrder e => (e.MeasureIndex, plan.Measures.Count),
+                    ConnectorGroupValueOrder e => (e.GroupIndex, plan.Groups.Count),
+                    ConnectorGroupDisplayOrder e => (e.GroupIndex, plan.Groups.Count),
+                    ConnectorGroupEmptyLastOrder e => (e.GroupIndex, plan.Groups.Count),
+                    ConnectorGroupListOrder e => (e.GroupIndex, plan.Groups.Count),
+                    _ => throw NotSupported($"The order '{order.GetType().Name}' of an aggregation"),
+                };
+                if (index < 0 || count <= index) throw new GoogleWorkspaceException("The aggregation is ordered by a group or a measure that is not in the query.");
+            }
             (plan.Where, plan.IsEmpty) = await WhereAsync(query.Source.Where, scope, getDefinition);
 
             if (query.WithinGroupsOf is { } within)

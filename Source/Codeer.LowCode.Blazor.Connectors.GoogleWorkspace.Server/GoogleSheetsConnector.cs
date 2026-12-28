@@ -334,18 +334,17 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         }
 
         //目印を消す。消せなくても書き込みの結果は変えない (目印は値ではなく読み書きに影響しない。次の書き込みは新しい目印を使う)。
-        //429 で断られ続けて終わるとき (isThrottled) は、1 回だけ送る: 同じ割り当てに掛かって待つと、エラーを返すまでの時間と、錠を持つ時間が倍になる (断られたら、目印が残るだけ)
+        //429 で断られ続けて終わるとき (isThrottled) は、1 回だけ送る: 同じ割り当てに掛かって待つと、エラーを返すまでの時間と、錠を持つ時間が倍になる
         async Task DeleteAnchorAsync(long anchor, bool isThrottled)
         {
             try
             {
                 await _connection.DeleteRowAnchorAsync(anchor, isThrottled);
             }
-            catch (GoogleWorkspaceException)
+            catch (Exception e) when (e is GoogleWorkspaceException or HttpRequestException)
             {
-            }
-            catch (HttpRequestException)
-            {
+                //残った目印は、次に目印を付ける要求と一緒に外す (溜まると、タブの上限で、更新と削除が止まる)
+                _connection.RememberLeftAnchor(anchor);
             }
         }
 

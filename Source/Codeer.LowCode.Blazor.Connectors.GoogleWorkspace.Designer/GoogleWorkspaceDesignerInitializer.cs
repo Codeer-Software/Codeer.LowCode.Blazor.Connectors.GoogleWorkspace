@@ -75,6 +75,18 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Designer
                 var settings = ReadSettings(dataSource, out var error);
                 if (error != null) { result.Add(CreateSettingsError(dataSource.Name, error)); continue; }
                 if (settings == null) continue;
+                //メタ情報のファイルが読めないと、表の定義が 1 つも取れない。「メタ情報が無い」より先に、読めない理由を出す
+                List<GoogleSheetsFieldProblem> problems;
+                try
+                {
+                    problems = GoogleSheetsMetadataFile.FromProject(directory).FindFieldProblems(dataSource.Name, modules).ToList();
+                }
+                catch (GoogleWorkspaceException e)
+                {
+                    //文言が、直し方を案内する
+                    result.Add(new AppSettingsDesignCheckInfo { Message = e.Message });
+                    continue;
+                }
                 if (environment.GetDbInfo(dataSource.Name).Count == 0)
                 {
                     result.Add(new AppSettingsDesignCheckInfo
@@ -85,15 +97,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Designer
                     });
                     continue;
                 }
-                try
-                {
-                    result.AddRange(GoogleSheetsMetadataFile.FromProject(directory).FindFieldProblems(dataSource.Name, modules).Select(CreateFieldProblem));
-                }
-                catch (GoogleWorkspaceException e)
-                {
-                    //メタ情報のファイルが読めない (文言が、直し方を案内する)
-                    result.Add(new AppSettingsDesignCheckInfo { Message = e.Message });
-                }
+                result.AddRange(problems.Select(CreateFieldProblem));
             }
             return result;
         }
@@ -272,14 +276,28 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Designer
                     environment.ShowToast(IsJapanese ? "Google スプレッドシートのデータソースがありません。" : "There is no Google Sheets data source.", false);
                     return;
                 }
+                //データソースごとに更新する。途中のデータソースが失敗しても、先に書き終えたファイルの分は、表の定義を読み直して、知らせを出す
                 var results = new List<GoogleSheetsMetadataUpdateResult>();
-                foreach (var connection in connections) results.Add(await GoogleSheetsMetadataFile.UpdateAsync(connection, directory));
+                Exception? failure = null;
+                foreach (var connection in connections)
+                {
+                    try
+                    {
+                        results.Add(await GoogleSheetsMetadataFile.UpdateAsync(connection, directory));
+                    }
+                    catch (Exception e)
+                    {
+                        failure ??= e;
+                    }
+                }
 
-                environment.RefreshDatabase();
-                environment.ShowToast(IsJapanese ? "Google スプレッドシートのメタ情報を更新しました。" : "Google Sheets metadata has been updated.", true);
+                if (results.Count != 0) environment.RefreshDatabase();
+                if (failure == null)
+                    environment.ShowToast(IsJapanese ? "Google スプレッドシートのメタ情報を更新しました。" : "Google Sheets metadata has been updated.", true);
                 //型か読み取り専用が変わった列と、型を決められずに文字にした列は、トーストでなく、閉じるまで残る窓で知らせる (知らないうちに、列の扱いが変わるため)
                 if (CreateUpdateMessage(results) is { } message)
                     MessageWindow.Show(message, IsJapanese ? "メタ情報の更新" : "Metadata update");
+                if (failure != null) MessageWindow.Show(failure.Message, "Error");
             }
             catch (Exception e)
             {

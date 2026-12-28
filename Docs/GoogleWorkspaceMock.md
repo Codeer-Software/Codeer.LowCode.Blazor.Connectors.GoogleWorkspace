@@ -120,6 +120,7 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
 実物で見たが、モックでは作っていない所と、実物で見ていない所です。
 
 - `batchUpdate` の途中の要求が断られたとき、実物は前の要求も行いません (行の削除の後ろに、断られる要求を置いて確かめました。2026-12-22)。モックは順に行い、断られた所で止まります (前の要求は戻しません)。コネクターの送る組み合わせでは、結果は同じです
+- トークンは、期限で切れません (`expires_in` を返すだけ。使えなくするのは `RevokeTokens`)。トークンの口は、JWT のスコープを見ません (どのスコープでも出します。`aud` は、末尾が `/token` であることだけ)。スコープの誤りは、モックのテストでは見つかりません (`ConnectionTest` が、偽物の HTTP で JWT のスコープを見ています)
 - `POST .../developerMetadata:search` は受け付けません (コネクターは使いません。実物は、合う目印が無ければ `{}` を返します)
 - グリッドの `fields` は、セルの 3 つの項目 (`effectiveValue`・`effectiveFormat`・`userEnteredValue`) を求めたかどうかしか見ません。ほかの項目 (`formattedValue`・`numberFormat.pattern` など) は返しません。タブの一覧は `fields` に関わらず同じ項目を返します
 - エラーの `message` の文言は実物と違います (実物は `Function DIVIDE parameter 2 cannot be zero.` のような文)。実物で見たエラーの種類は `DIVIDE_BY_ZERO`・`N_A`・`REF`・`VALUE`・`NAME`・`NUM`・`ERROR`・`NULL_VALUE` です (`LOADING` は見ていません)

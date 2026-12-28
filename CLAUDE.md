@@ -179,8 +179,10 @@ dotnet build-server shutdown
   3. `values:batchUpdateByDataFilter` (`RAW`・A 列からの 1 行・書かない列は null) で目印の行に書く。応答が `spreadsheetId` だけ (目印の行が消された。実測) か、書いたセルが 0 なら IsUpdated=false。応答から分からなければ `WriteResultUnknown`。
      要求に `includeValuesInResponse` (`responseValueRenderOption` は、確かめと同じ `FORMULA`) を付けて、応答の `updatedData` (目印の行の全体の、書いた後の値。`null` を送って書かなかったセルも入る。実測) の、行のキーを見比べる
      (キーを変える更新なら、新しいキー)。違えば、目印の行に来ていた別のレコードに書いたので `WriteResultUnknown` (版の履歴から戻すよう伝える。下の「制限」)。応答に `updatedData` が無いときも `WriteResultUnknown`
-  4. `deleteDeveloperMetadata` で目印を外す (失敗は無視。目印が残るだけ)。書く要求・消す要求が 429 で断られ続けて終わるときは、外す要求を 1 回だけ送る
-     (429 でも待たない。同じ割り当てに掛かって待つと、エラーを返すまでの時間と、錠を持つ時間が倍になる。`GoogleClient.SendWriteOnceAsync`)
+  4. `deleteDeveloperMetadata` で目印を外す (失敗しても、書き込みの結果は変えない)。書く要求・消す要求が 429 で断られ続けて終わるときは、外す要求を 1 回だけ送る
+     (429 でも待たない。同じ割り当てに掛かって待つと、エラーを返すまでの時間と、錠を持つ時間が倍になる。`GoogleClient.SendWriteOnceAsync`)。
+     外しそこねた目印は、接続が ID を覚えておき (`RememberLeftAnchor`)、次に目印を付ける要求 (`CreateRowAnchorAsync`) の `batchUpdate` の先頭に、ID で外す要求を入れて外す (1 回に 50 個まで。要求は増えない)。
+     その要求が失敗したら覚え直すが、400 で断られたときだけは捨てる (外す要求のせいなら、この後の更新と削除が全部止まる)。プロセスを止めると忘れる。この形は、モックだけで確かめた
 - 削除: 目印を付ける → 確かめる (目印の今の行番号を読む) → 1 つの `batchUpdate` に 3 つの要求を入れて消す (`GoogleSheetsConnection.DeleteAnchoredRowAsync`):
   1. その行にある目印を外す (`deleteDeveloperMetadata`。ID と位置 (`metadataLocation` + `EXACT_LOCATION`) の両方で指す。その行に無ければ何もしない)
   2. 同じ `metadataId` の目印を、その行に付け直す (目印が別の行に残っていれば、ID の重なりで 400 = 行が動いていたら、要求の全体が行われない)
@@ -302,6 +304,8 @@ dotnet build-server shutdown
 | `Setup(DesignerEnvironment)` | `base.OnStartup(e)` の後 | メニュー Tools > Google スプレッドシートのメタ情報を更新 (型か読み取り専用が変わった列・型を決められずに文字にした列があれば、窓で知らせる)・デザインチェックの案内 (メタ情報が無い・接続文字列の誤り・列の定義とフィールドの食い違い) |
 | `CreateConnectors(dataSources)` | `IDbAccessorFactory` の実装 | 接続ごとの `new GoogleSheetsConnector(connection, GoogleSheetsMetadataFile.FromProject(プロジェクトのフォルダ))` |
 
+- メタ情報の更新は、データソースごとに行う。途中のデータソースが失敗しても、先に書き終えた分は、表の定義を読み直して知らせを出し、その後に、最初の失敗の文言を窓で出す (成功のトーストは出さない)
+- デザインチェックは、メタ情報のファイルが読めないとき、「メタ情報が無い」の案内より先に、読めない理由を出す (読めないと、表の定義が 1 つも取れない)
 - メタ情報の更新は、終わりのトーストの後に、前のメタ情報から型か読み取り専用が変わった列と、型を決められずに文字にした列を、閉じるまで残る窓 (`MessageWindow`) で知らせる (それぞれ 20 列まで並べ、残りは数だけ。知らせる列が無ければ、トーストだけ)
 - デザインチェックの、列の定義とフィールドの食い違い (`GoogleSheetsMetadataFile.FindFieldProblems`) は、`FieldDesignCheckInfo` (位置は、モジュール・フィールド・`DbColumn`) で出す。
   指摘のコードは `GoogleSheetsDesignCheck:1` (型の食い違い)・`GoogleSheetsDesignCheck:2` (読み取り専用の列の入力できるフィールド)。デザインのファイルの抑止の設定 (`SuppressedDesignChecks`) が指すので、番号は変えない・欠番は使い回さない。
