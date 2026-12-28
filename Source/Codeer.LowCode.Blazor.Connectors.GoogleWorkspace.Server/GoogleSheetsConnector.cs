@@ -130,7 +130,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             {
                 //足す要求が 429 で断られたら (何も書かれていない)、待った後に、タブの読み直しからやり直す。
                 //足す要求は、タブの名前と列の位置で書く先が決まるので、待っている間にタブの名前・見出し・行が変わっていると、同じ要求は別の所に書く。
-                //送る前にトークンを取り直したとき・401 で断られたときも、同じ (トークンの口で待つことがある。何も書かれていない)
+                //送る前にトークンが切れていたとき・401 で断られたときも、同じ (取り直して、そのまま送ることは、しない。何も書かれていない)
                 for (var attempt = 1; ; attempt++)
                 {
                     var sheet = await _connection.ReadTableAsync(definition);
@@ -175,7 +175,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 {
                     //書く要求が 429 で断られたら (何も書かれていない)、待った後に、タブの読み直しからやり直す (目印は付けたまま。行と一緒に動く)。
                     //書く要求は A 列からの位置で書くので、待っている間に列が挿し込まれると、同じ要求は別の列に書く。行の値 (版・条件) も、待っている間に変わる。
-                    //送る前にトークンを取り直したとき・401 で断られたときも、同じ
+                    //送る前にトークンが切れていたとき・401 で断られたときも、同じ
                     for (var attempt = 1; ; attempt++)
                     {
                         var session = new ReadSession(_connection);
@@ -248,7 +248,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 {
                     //消す要求が 429 で断られたら (何も消えていない)、待った後に、タブの読み直しからやり直す (目印は付けたまま)。
                     //消す要求は行番号で消すので、待っている間に目印の行が消されると、同じ要求は、詰まってその番号に来た別の行を消す。
-                    //送る前にトークンを取り直したとき・401 で断られたときも、同じ
+                    //送る前にトークンが切れていたとき・401 で断られたときも、同じ
                     for (var attempt = 1; ; attempt++)
                     {
                         var sheet = await _connection.ReadTableAsync(definition);
@@ -272,7 +272,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                             throw new GoogleWorkspaceException($"The rows of table '{definition.Name}' were moved while deleting. Nothing was deleted. Try again.",
                                 GoogleWorkspaceErrorKind.Conflict, e.StatusCode, e.ErrorStatus, e);
                         }
-                        //429 で断られて待った・トークンを取り直した (何も消えていない)
+                        //429 で断られて待った・トークンが使えなかった (何も消えていない)
                         if (wasAnchoredRow == null) continue;
                         //行を消した (付け直した目印は、行と一緒に消えている)
                         deleted = true;

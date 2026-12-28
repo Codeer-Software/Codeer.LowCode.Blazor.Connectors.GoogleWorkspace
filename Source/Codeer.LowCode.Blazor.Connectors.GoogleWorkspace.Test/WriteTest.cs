@@ -278,6 +278,28 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         [Test]
+        public async Task 保存の途中で最後の列が消されて右にあった数式の見出しの列が詰まってきたら書かない()
+        {
+            //表の右 (定義の外) に、見出しが数式の列がある。確かめの前に、定義の最後の列 (DueDate) が消されると、その列が DueDate の位置に来る
+            _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(1, 6, MockHarness.Cell(new JsonObject { ["formula"] = "={\"Total\";ARRAYFORMULA(E2:E*2)}", ["value"] = "Total" })));
+            EditAfterCheck(":batchGetByDataFilter", s =>
+            {
+                foreach (var row in s.Rows)
+                    if (5 < row.Count) row.RemoveAt(5);
+            });
+
+            var result = await _h.UpdateAsync("Project", "000032", d => d.Fields["DueDate"] = new DateFieldData { Value = new DateOnly(2027, 3, 1) });
+
+            var e = FindException(result.Exception)!;
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.Conflict));
+            Assert.That(e.Message, Does.Contain("column 'DueDate'").And.Contain("is a formula").And.Contain("Nothing was written"));
+            Assert.That(_h.WriteRequests, Is.Empty);
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+            //詰まってきた列 (F 列) には、何も書かれていない
+            Assert.That(_h.Mock.GetSheet(MockHarness.SpreadsheetId, MockHarness.ProjectsSheet).Cell(3, 5)?.Value, Is.Null);
+        }
+
+        [Test]
         public async Task 定義を作った後に書ける列の見出しを数式に変えた表は書かずに定義を作り直す()
         {
             //見出しを数式に変えた (列は同じ) のか、見出しが数式の列が挿し込まれた (列がずれた) のかは、数式の文字からは見分けられないので、どちらでも書かない。
@@ -1088,7 +1110,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(_h.MarkerCount, Is.EqualTo(0));
         }
 
-        // ---- トークンの取り直し (位置で書く要求の前。429 の待ちと同じく、待った後に、同じ要求をそのまま送らない)
+        // ---- トークンの取り直し (位置で書く要求は、トークンが切れていた・401 で断られたとき、取り直して送らずに、タブの読み直しからやり直す。
+        //      トークンの口で待つのは、その読み出し。429 の待ちと同じく、待った後に、同じ要求をそのまま送らない)
 
         //取り直しのトークンの要求を 1 回 503 で断り、コネクターが待っている間に、ほかの人がタブを変えた形 (待つ時間は進めない)
         void EditDuringTokenWait(Action edit)
@@ -1148,9 +1171,9 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
 
         [TestCase(true)]
         [TestCase(false)]
-        public async Task 更新の書く要求の前にトークンを取り直したら確かめ直してから書く(bool expired)
+        public async Task 更新の書く要求の前にトークンが切れたら確かめ直してから書く(bool expired)
         {
-            //expired: 確かめの後に、トークンの期限が切れた (書く要求は、送る前に取り直す)。そうでなければ、書く要求が 401 で断られた
+            //expired: 確かめの後に、トークンの期限が切れた (書く要求は、送らずに戻る)。そうでなければ、書く要求が 401 で断られた
             if (expired) ExpireTokenAt(IsCheckRequest);
             else RevokeTokenAt(IsUpdateRequest);
             //表の定義を先に作っておく (下で数える読み出しに、定義を作る読み出しを混ぜない)
@@ -1219,6 +1242,37 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
 
             Assert.That(_h.Rows(MockHarness.ProjectsSheet).Skip(1).Select(e => e[0]), Is.EqualTo(new object?[] { "000031", "000032", "000033", "000034" }));
             Assert.That(_h.Rows(MockHarness.RequestsSheet), Has.Count.EqualTo(3));
+        }
+
+        [Test]
+        public async Task トークンの寿命が5分より短くても更新できる()
+        {
+            //ふつうの要求は、期限の 5 分前でトークンを取り直すので、寿命が 5 分以下のトークンは、要求のたびに取り直す。
+            //位置で書く要求が、同じ見方で「期限切れなら送らずに戻る」と、取ったばかりのトークンでも送れず、書き込みがいつも通らない (本当の期限で見る)
+            _h.Mock.TokenLifetimeSeconds = 200;
+
+            AssertSucceeded(await _h.UpdateAsync("Project", "000032", d => d.Fields["Status"] = new TextFieldData { Value = "完了" }));
+
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet)[2][3], Is.EqualTo("完了"));
+            Assert.That(_h.Mock.Requests.Count(IsUpdateRequest), Is.EqualTo(1));
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+        }
+
+        [Test]
+        public async Task 足す要求が401で断られ続けたら4回で打ち切ってエラー()
+        {
+            //401 のたびに、タブの読み直しからやり直す。回数は、429 のやり直しと同じ上限
+            _h.Mock.BeforeHandle = (request, mock) =>
+            {
+                if (IsAppendRequest(request)) mock.RevokeTokens();
+            };
+
+            var result = await _h.AddAsync("Project", "000034", FillProject);
+
+            Assert.That(FindException(result.Exception)!.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.Authentication));
+            Assert.That(result.ExceptionMessage, Does.Contain("401"));
+            Assert.That(_h.Mock.Requests.Count(IsAppendRequest), Is.EqualTo(4));
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet), Has.Count.EqualTo(4));
         }
 
         [Test]

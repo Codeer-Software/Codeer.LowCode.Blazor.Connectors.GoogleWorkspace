@@ -50,14 +50,6 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
 
         static bool IsToken(FakeRequest request) => request.Uri.Host == TokenHost;
 
-        //位置で書く要求 (行を足す・行に書く・行を消す) は、送る前にトークンを取り直すと、送らずに戻る。
-        //コネクターは、いつも読んでから書く (トークンを持っている) ので、その要求だけを送るテストでも、先にトークンを取っておく
-        static GoogleSheetsConnection SignedIn(GoogleSheetsConnection connection)
-        {
-            connection.SignInAsync().GetAwaiter().GetResult();
-            return connection;
-        }
-
         static FakeHandler Fake(Func<FakeRequest, int, HttpResponseMessage> api)
         {
             var apiIndex = 0;
@@ -209,7 +201,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             //行を消す・行に書く・行を足す要求は、書く先が、先に読んだ位置で決まる。待っている間にタブが変わると、同じ要求は別の所に書くので、
             //待った後は、呼ぶ側 (コネクター) が確かめ直してから送り直す
             var fake = Fake((_, _) => FakeHandler.Json((HttpStatusCode)429, QuotaJson(kind: "Write")));
-            var connection = SignedIn(Create(fake, true));
+            var connection = Create(fake, true);
 
             Assert.That(await connection.DeleteAnchoredRowAsync(101, 1, 2), Is.Null);
             Assert.That(await connection.UpdateAnchoredRowAsync("Projects", 1, new JsonArray("x")), Is.Null);
@@ -230,52 +222,64 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
 
         const string UpdatedJson = "{\"spreadsheetId\":\"sheet-1\",\"totalUpdatedCells\":1}";
 
+        static bool IsRowWrite(FakeRequest request) => request.Method == HttpMethod.Post && !IsToken(request);
+
         [Test]
-        public async Task 位置で書く要求は送る前にトークンを取り直したら送らない()
+        public async Task 位置で書く要求は持っているトークンが切れていたら取りに行かずに戻る()
         {
             //トークンの口が失敗すると、取り直しで待つ (数秒〜数分)。待った後に、確かめ直さずに送ると、429 で待った後に同じ要求を送り直すのと同じ形になる。
-            //取り直したら、送らずに戻り、呼ぶ側 (コネクター) が確かめ直してから送り直す
-            var fake = Fake((_, _) => FakeHandler.Json(HttpStatusCode.OK, UpdatedJson));
-            var connection = SignedIn(Create(fake, true));
+            //切れていたら、取りに行かずに戻り、呼ぶ側 (コネクター) が確かめ直してから送り直す (取り直すのは、その読み出し)
+            var fake = Fake((request, _) => FakeHandler.Json(HttpStatusCode.OK, IsRowWrite(request) ? UpdatedJson : SheetsJson));
+            var connection = Create(fake, true);
+            await connection.GetSheetsAsync();
 
-            _now = _now.AddMinutes(56);
+            //持ち回りの期限 (本当の期限の 5 分前) を過ぎても、本当の期限までは、持っているトークンで送る (取り直さない)
+            _now = _now.AddMinutes(57);
+            Assert.That(await connection.UpdateAnchoredRowAsync("Projects", 1, new JsonArray("x")), Is.EqualTo(1));
+            Assert.That(connection.TokenRequestCount, Is.EqualTo(1));
+
+            //本当の期限を過ぎたら、送らずに戻る
+            _now = _now.AddMinutes(4);
             Assert.That(await connection.UpdateAnchoredRowAsync("Projects", 1, new JsonArray("x")), Is.Null);
-            Assert.That(connection.TokenRequestCount, Is.EqualTo(2));
-            Assert.That(fake.Requests.Count(r => !IsToken(r)), Is.EqualTo(0));
+            Assert.That(await connection.DeleteAnchoredRowAsync(101, 1, 2), Is.Null);
+            Assert.That(await connection.AppendAsync("Projects", "Projects", new JsonArray("x")), Is.False);
+            Assert.That(fake.Requests.Count(IsRowWrite), Is.EqualTo(1));
+            Assert.That(connection.TokenRequestCount, Is.EqualTo(1));
             Assert.That(_delays, Is.Empty);
 
-            //取り直したトークンを持っているので、次は送る
-            Assert.That(await connection.UpdateAnchoredRowAsync("Projects", 1, new JsonArray("x"), attempt: 2), Is.EqualTo(1));
-            Assert.That(fake.Requests.Count(r => !IsToken(r)), Is.EqualTo(1));
-
             //回数を使い切っていたら、送らずに、何も書いていないことを伝える
-            _now = _now.AddMinutes(56);
             var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => connection.UpdateAnchoredRowAsync("Projects", 1, new JsonArray("x"), attempt: 4))!;
             Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.ServiceUnavailable));
             Assert.That(e.Message, Does.Contain("the write was not sent").And.Contain("Nothing was written"));
-            Assert.That(fake.Requests.Count(r => !IsToken(r)), Is.EqualTo(1));
             AssertNoSecret(e);
+
+            //読み出しが取り直した後は、送る
+            await connection.GetSheetsAsync();
+            Assert.That(await connection.UpdateAnchoredRowAsync("Projects", 1, new JsonArray("x"), attempt: 2), Is.EqualTo(1));
+            Assert.That(connection.TokenRequestCount, Is.EqualTo(2));
         }
 
         [Test]
         public async Task 位置で書く要求の401はトークンを捨てるだけで同じ要求を送り直さない()
         {
             //ふつうの要求は、401 のとき、トークンを取り直して同じ要求を送り直す。位置で書く要求は、取り直しの間にタブが変わると別の所に書くので、送り直さない
-            var fake = Fake((_, _) => FakeHandler.Error(HttpStatusCode.Unauthorized, "expired", "UNAUTHENTICATED"));
-            var connection = SignedIn(Create(fake, true));
+            var fake = Fake((request, _) => IsRowWrite(request) ? FakeHandler.Error(HttpStatusCode.Unauthorized, "expired", "UNAUTHENTICATED") : FakeHandler.Json(HttpStatusCode.OK, SheetsJson));
+            var connection = Create(fake, true);
+            await connection.GetSheetsAsync();
+            int Writes() => fake.Requests.Count(IsRowWrite);
 
             Assert.That(await connection.DeleteAnchoredRowAsync(101, 1, 2), Is.Null);
+            //トークンを捨てたので、次の位置で書く要求は、送らずに戻る (取りにも行かない)
             Assert.That(await connection.AppendAsync("Projects", "Projects", new JsonArray("x")), Is.False);
-
-            //送ったのは 1 回だけ。2 つ目は、捨てたトークンを取り直した所で、送らずに戻っている
-            Assert.That(fake.Requests.Count(r => !IsToken(r)), Is.EqualTo(1));
-            Assert.That(connection.TokenRequestCount, Is.EqualTo(2));
+            Assert.That(Writes(), Is.EqualTo(1));
+            Assert.That(connection.TokenRequestCount, Is.EqualTo(1));
             Assert.That(_delays, Is.Empty);
 
             //回数を使い切っていたら、ふつうの 401 のエラー (取り直して送り直すことは、しない)
+            await connection.GetSheetsAsync();
             var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => connection.UpdateAnchoredRowAsync("Projects", 1, new JsonArray("x"), attempt: 4))!;
             Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.Authentication));
-            Assert.That(fake.Requests.Count(r => !IsToken(r)), Is.EqualTo(2));
+            Assert.That(Writes(), Is.EqualTo(2));
             Assert.That(connection.TokenRequestCount, Is.EqualTo(2));
         }
 
@@ -338,7 +342,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         {
             var fake = Fake((_, _) => FakeHandler.Error(HttpStatusCode.ServiceUnavailable, "down", "UNAVAILABLE"));
 
-            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => SignedIn(Create(fake, true)).DeleteAnchoredRowAsync(101, 1, 2))!;
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(fake, true).DeleteAnchoredRowAsync(101, 1, 2))!;
             Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.WriteResultUnknown));
             Assert.That(fake.Requests.Count(r => !IsToken(r)), Is.EqualTo(1));
         }
@@ -348,7 +352,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         {
             var fake = Fake((_, _) => throw new HttpRequestException("reset"));
 
-            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => SignedIn(Create(fake, true)).DeleteAnchoredRowAsync(101, 1, 2))!;
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(fake, true).DeleteAnchoredRowAsync(101, 1, 2))!;
             Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.WriteResultUnknown));
             Assert.That(fake.Requests.Count(r => !IsToken(r)), Is.EqualTo(1));
         }
@@ -358,7 +362,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         {
             var fake = Fake((_, _) => throw new HttpRequestException(HttpRequestError.ConnectionError, "refused"));
 
-            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => SignedIn(Create(fake, true)).DeleteAnchoredRowAsync(101, 1, 2))!;
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(fake, true).DeleteAnchoredRowAsync(101, 1, 2))!;
             Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.ServiceUnavailable));
         }
 
@@ -369,7 +373,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         public async Task 行を消す要求は目印を外して付け直してから消す形で外した目印が無ければfalse()
         {
             var fake = Fake((_, i) => FakeHandler.Json(HttpStatusCode.OK, i == 0 ? DeletedAnchoredRowJson : "{\"replies\":[{\"deleteDeveloperMetadata\":{}},{\"createDeveloperMetadata\":{}},{}]}"));
-            var connection = SignedIn(Create(fake, true));
+            var connection = Create(fake, true);
 
             Assert.That(await connection.DeleteAnchoredRowAsync(101, 77, 6), Is.True);
             //目印がもう無かった (ほかの人が同じ行を消した) ときは、外した目印が無い
@@ -393,7 +397,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         {
             var fake = Fake((_, _) => FakeHandler.Json(HttpStatusCode.OK, "{}"));
 
-            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => SignedIn(Create(fake, true)).DeleteAnchoredRowAsync(101, 1, 2))!;
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(fake, true).DeleteAnchoredRowAsync(101, 1, 2))!;
 
             Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.WriteResultUnknown));
         }
@@ -405,7 +409,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         {
             var fake = Fake((_, _) => FakeHandler.Json(HttpStatusCode.OK, response));
 
-            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => SignedIn(Create(fake, true)).UpdateAnchoredRowAsync("Projects", 77, new JsonArray("x")))!;
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(fake, true).UpdateAnchoredRowAsync("Projects", 77, new JsonArray("x")))!;
 
             Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.WriteResultUnknown));
         }
@@ -416,7 +420,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             //実測の形: 200 で spreadsheetId だけ
             var fake = Fake((_, _) => FakeHandler.Json(HttpStatusCode.OK, "{\"spreadsheetId\":\"sheet-1\"}"));
 
-            Assert.That(await SignedIn(Create(fake, true)).UpdateAnchoredRowAsync("Projects", 77, new JsonArray("x")), Is.EqualTo(0));
+            Assert.That(await Create(fake, true).UpdateAnchoredRowAsync("Projects", 77, new JsonArray("x")), Is.EqualTo(0));
         }
 
         [Test]
@@ -548,7 +552,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             var (app, url, paths) = await StartBrokenGzipServerAsync();
             await using var _ = app;
 
-            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => SignedIn(CreateForLoopback(url, true)).DeleteAnchoredRowAsync(101, 1, 2))!;
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => CreateForLoopback(url, true).DeleteAnchoredRowAsync(101, 1, 2))!;
 
             Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.WriteResultUnknown));
             Assert.That(paths.Count(p => p != "/token"), Is.EqualTo(1));

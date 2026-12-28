@@ -65,9 +65,6 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// <summary>取ったトークンの数 (テスト用)。</summary>
         internal int TokenRequestCount => _client.TokenRequestCount;
 
-        /// <summary>トークンを取っておく (位置で書く要求だけを送るテスト用)。</summary>
-        internal Task SignInAsync() => _client.SignInAsync();
-
         public GoogleSheetsConnection(GoogleSheetsConnectionSettings settings)
             : this(settings, null)
         {
@@ -678,7 +675,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// <summary>
         /// 行を 1 つ足す (values:append・RAW・INSERT_ROWS)。値は見出しの全部の列 (左から順)。
         /// 応答の updatedRows が 1 でなければ結果不明 (WriteResultUnknown)。送り直さない。
-        /// 戻り値が false なら、何も書かれていない: 429 で断られて待った・送る前にトークンを取り直した・401 で断られた (<see cref="GoogleClient.SendPositionalWriteAsync"/>)。
+        /// 戻り値が false なら、何も書かれていない: 429 で断られて待った・送る前にトークンが使えなくなっていた・401 で断られた (<see cref="GoogleClient.SendPositionalWriteAsync"/>)。
         /// 書く先はタブの名前と列の位置で決まるので、同じ要求を送り直さない: 呼ぶ側が、タブを読み直して (名前・見出し・キーの重なり・行数)、attempt を 1 つ増やして呼び直す。
         /// </summary>
         internal async Task<bool> AppendAsync(string table, string title, JsonArray row, int attempt = 1)
@@ -855,7 +852,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// 目印の付いた行に値を書く (values:batchUpdateByDataFilter・RAW)。row は A 列からの値で、null のセルは書かない (Sheets API は null を飛ばす)。
         /// 行の位置を指すのは目印なので、確かめてから書くまでの間に行が並べ替え・挿入・削除されても、別の行には書かない。書いたセルの数を返す (目印の行が無くなっていれば 0)。
         /// 応答から書けたかが分からなければ WriteResultUnknown (「行が無かった」にすると、書けているのに失敗と伝えることになる)。
-        /// 戻り値が null なら、何も書かれていない: 429 で断られて待った・送る前にトークンを取り直した・401 で断られた (<see cref="GoogleClient.SendPositionalWriteAsync"/>)。
+        /// 戻り値が null なら、何も書かれていない: 429 で断られて待った・送る前にトークンが使えなくなっていた・401 で断られた (<see cref="GoogleClient.SendPositionalWriteAsync"/>)。
         /// 値は A 列からの位置で書くので、同じ要求を送り直さない: 呼ぶ側が、見出し・キー・書くセルを確かめ直して、attempt を 1 つ増やして呼び直す。
         /// </summary>
         internal async Task<int?> UpdateAnchoredRowAsync(string table, long metadataId, JsonArray row, int attempt = 1)
@@ -905,7 +902,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// appendRow なら、3 の前に、タブの下に空の行を 1 つ足す (固定していない行が 1 つも残らない削除は、Google が 400 で断る。実測)。
         /// 戻り値は、1 が目印を外したか (= 消した行が、目印の行だったか)。false は、目印がもう無かった (ほかの人が、同じ時に目印の行を消した) ので、
         /// 詰まってその番号に来た別の行を消したこと (目印が無いと 2 が通るので、これは防げない。気づけるだけ)。
-        /// 戻り値が null なら、何も消えていない: 429 で断られて待った・送る前にトークンを取り直した・401 で断られた (<see cref="GoogleClient.SendPositionalWriteAsync"/>)。
+        /// 戻り値が null なら、何も消えていない: 429 で断られて待った・送る前にトークンが使えなくなっていた・401 で断られた (<see cref="GoogleClient.SendPositionalWriteAsync"/>)。
         /// 行は番号で消すので、同じ要求を送り直さない (待っている間に目印の行が消されると、2 が通って、詰まってその番号に来た行を消す):
         /// 呼ぶ側が、目印の今の位置を読み直して、attempt を 1 つ増やして呼び直す。
         /// </summary>

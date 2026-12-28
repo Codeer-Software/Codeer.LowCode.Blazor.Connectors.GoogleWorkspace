@@ -10,6 +10,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test;
 // 総点検の結果のチェック (Docs/Reviews/GoogleWorkspace-Inspection-Check.md) で使ったテスト。対象は 7b31819。
 // .Test のプロジェクトに置けば、そのまま流せる (Google には接続しない)。
 // 今のコードでは、1 件目だけが失敗する。モックで通ることは、実物の Google で確かめたことにはならない。
+// その後 (2026-12-28): A と B を直したので、直した後のコードでは、4 件とも通る。1・3・4 件目と同じ形のテストは、WriteTest に移してある。
 [TestFixture]
 public class GoogleWorkspaceInspectionCheckTests
 {

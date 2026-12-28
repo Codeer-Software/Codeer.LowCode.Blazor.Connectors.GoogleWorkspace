@@ -67,22 +67,21 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
 
         // ---------------------------------------------------------------- トークン
 
-        //IsRenewed は、持っていたトークンをすぐに返せなかったとき (トークンの口へ取りに行った・ほかの要求が取っているのを待った)。
         //トークンの口が失敗すると、ここで待つ (やり直しの間・Retry-After・通信の時間切れ)
-        async Task<(string Token, bool IsRenewed)> GetTokenAsync(CancellationToken cancellationToken)
+        async Task<string> GetTokenAsync(CancellationToken cancellationToken)
         {
             //401 の後の取り消し (InvalidateToken) が別のスレッドから入るので、1 回だけ読んで判定する
             var cached = _token;
-            if (cached != null && Now() < _tokenExpires) return (cached, false);
+            if (cached != null && Now() < _tokenExpires) return cached;
             await _tokenLock.WaitAsync(cancellationToken);
             try
             {
                 cached = _token;
-                if (cached != null && Now() < _tokenExpires) return (cached, true);
+                if (cached != null && Now() < _tokenExpires) return cached;
                 var (token, expiresIn) = await RequestTokenAsync(cancellationToken);
                 _token = token;
                 _tokenExpires = Now() + TimeSpan.FromSeconds(expiresIn) - TokenMargin;
-                return (token, true);
+                return token;
             }
             finally
             {
@@ -90,8 +89,15 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             }
         }
 
-        /// <summary>トークンを取っておく (使えるトークンを持っていれば、何もしない)。位置で書く要求だけを送るテスト用 (コネクターは、いつも読んでから書くので、要らない)。</summary>
-        internal async Task SignInAsync(CancellationToken cancellationToken = default) => await GetTokenAsync(cancellationToken);
+        //位置で書く要求 (SendPositionalWriteAsync) が使うトークン。null は、持っているトークンが使えない (本当の期限が切れた・401 で捨てられた)。
+        //トークンの口へは、取りに行かない: 口が失敗するとそこで待ち、待った後に、確かめ直さずに書くことになる (取り直すのは、呼ぶ側の確かめ直しの読み出し)。
+        //持ち回りの期限 (本当の期限の TokenMargin 前) を過ぎていても、本当の期限までは使う: 直前の確かめは、このトークンで通っている。
+        //持ち回りの期限で見ると、寿命が TokenMargin 以下のトークンは、取ったばかりでも使えず、書き込みがいつも通らない
+        string? GetHeldToken()
+        {
+            var held = _token;
+            return held != null && Now() < _tokenExpires + TokenMargin ? held : null;
+        }
 
         void InvalidateToken(string token)
         {
@@ -181,9 +187,10 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// 確かめてから時間が経った後に、確かめ直さずに送らない: 待っている間にほかの人がタブを編集すると、同じ要求が別の所に書くため。
         /// 次の 3 つのときは、MustRecheck = true で戻る (何も書かれていない)。呼ぶ側は、書く先を確かめ直して、attempt を 1 つ増やして呼び直す。
         /// - 429 (絞られた = 処理されていない): ふつうの送信と同じ時間を待ってから戻る。同じ要求を送り直さない
-        /// - 送る前に、トークンを取り直した (期限が切れていた。トークンの口が失敗すると、そこで待つ): 取った後に、送らずに戻る
+        /// - 送る前に、持っているトークンが使えなくなっていた (期限が切れた・ほかの要求が 401 で捨てた): トークンの口へ取りに行かずに (口が失敗すると、そこで待つ)、送らずに戻る
         /// - 401 (トークンが期限切れ・取り消し = 処理されていない): トークンを捨てて戻る。取り直して同じ要求を送り直すことは、しない (取り直すのは、確かめ直しの読み出し)
-        /// 回数 (attempt) を使い切ったら、429 と 401 は、ふつうの送信と同じ例外。トークンの取り直しは、送らずに「何も書いていない」の例外。ほかの失敗の扱いは、ふつうの書き込みと同じ。
+        /// 回数 (attempt) を使い切ったら、429 と 401 は、ふつうの送信と同じ例外。トークンが使えないときは、送らずに「何も書いていない」の例外。ほかの失敗の扱いは、ふつうの書き込みと同じ。
+        /// まだ一度もトークンを取っていない接続では、ふつうに取って送る (この接続で先に読んだ位置が無いので、確かめ直すものが無い。コネクターは、いつも読んでから書く)。
         /// </summary>
         /// <param name="attempt">何回目か (1 始まり)。待つ時間と、やり直しの上限を決める。</param>
         internal Task<(bool MustRecheck, JsonDocument? Json)> SendPositionalWriteAsync(HttpMethod method, string url, JsonNode body, int attempt, CancellationToken cancellationToken = default)
@@ -199,14 +206,14 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             var tokenRefreshed = false;
             for (var attempt = firstAttempt; ; attempt++)
             {
-                var (token, isTokenRenewed) = await GetTokenAsync(cancellationToken);
-                //位置で書く要求は、トークンを取り直した後に、そのまま送らない (トークンの口で待っている間に、タブが変わっていることがある)
-                if (isTokenRenewed && !resend)
-                {
-                    if (attempt < MaxAttempts) return (true, null);
-                    throw new GoogleWorkspaceException($"{_service}: the access token had to be renewed just before the write and the retries were used up, so the write was not sent. Nothing was written. Try again.",
+                string token;
+                if (resend || _tokenExpires == default) token = await GetTokenAsync(cancellationToken);
+                //位置で書く要求は、持っているトークンで送る。使えなくなっていたら、送らずに戻る (GetHeldToken)
+                else if (GetHeldToken() is { } held) token = held;
+                else if (attempt < MaxAttempts) return (true, null);
+                else
+                    throw new GoogleWorkspaceException($"{_service}: the access token expired just before the write and the retries were used up, so the write was not sent. Nothing was written. Try again.",
                         GoogleWorkspaceErrorKind.ServiceUnavailable);
-                }
                 HttpResponseMessage response;
                 using (var request = new HttpRequestMessage(method, absolute))
                 {
