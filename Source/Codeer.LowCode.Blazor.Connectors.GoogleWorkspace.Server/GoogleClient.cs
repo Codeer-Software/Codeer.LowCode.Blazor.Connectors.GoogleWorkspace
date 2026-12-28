@@ -67,26 +67,31 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
 
         // ---------------------------------------------------------------- トークン
 
-        async Task<string> GetTokenAsync(CancellationToken cancellationToken)
+        //IsRenewed は、持っていたトークンをすぐに返せなかったとき (トークンの口へ取りに行った・ほかの要求が取っているのを待った)。
+        //トークンの口が失敗すると、ここで待つ (やり直しの間・Retry-After・通信の時間切れ)
+        async Task<(string Token, bool IsRenewed)> GetTokenAsync(CancellationToken cancellationToken)
         {
             //401 の後の取り消し (InvalidateToken) が別のスレッドから入るので、1 回だけ読んで判定する
             var cached = _token;
-            if (cached != null && Now() < _tokenExpires) return cached;
+            if (cached != null && Now() < _tokenExpires) return (cached, false);
             await _tokenLock.WaitAsync(cancellationToken);
             try
             {
                 cached = _token;
-                if (cached != null && Now() < _tokenExpires) return cached;
+                if (cached != null && Now() < _tokenExpires) return (cached, true);
                 var (token, expiresIn) = await RequestTokenAsync(cancellationToken);
                 _token = token;
                 _tokenExpires = Now() + TimeSpan.FromSeconds(expiresIn) - TokenMargin;
-                return token;
+                return (token, true);
             }
             finally
             {
                 _tokenLock.Release();
             }
         }
+
+        /// <summary>トークンを取っておく (使えるトークンを持っていれば、何もしない)。位置で書く要求だけを送るテスト用 (コネクターは、いつも読んでから書くので、要らない)。</summary>
+        internal async Task SignInAsync(CancellationToken cancellationToken = default) => await GetTokenAsync(cancellationToken);
 
         void InvalidateToken(string token)
         {
@@ -165,22 +170,27 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// 書き込みは 429 (絞られた = 処理されていない) だけやり直す。
         /// 1 分ごとの割り当ての 429 (Sheets API は Retry-After を付けない。実測) は、間隔を長くして待つ (<see cref="GetQuotaBackoff"/>)。送ったあと応答を受け取れなかった・5xx・3xx は「結果不明」。
         /// つながる前の失敗 (名前の解決・接続・TLS) とトークンの取得の失敗は何も送られていないので、書き込みでも「結果不明」にしない。
-        /// 401 はトークンを取り直して 1 回だけ送り直す。本文の無い POST は作らない (空の JSON を付ける。.NET が切断の後に黙って送り直すのを止める)。
+        /// 401 はトークンを取り直して 1 回だけ送り直す (位置で書く要求は、送り直さない。<see cref="SendPositionalWriteAsync"/>)。
+        /// 本文の無い POST は作らない (空の JSON を付ける。.NET が切断の後に黙って送り直すのを止める)。
         /// </summary>
         internal async Task<JsonDocument?> SendAsync(HttpMethod method, string url, JsonNode? body, bool isRead, CancellationToken cancellationToken = default)
             => (await SendAsync(method, url, body, isRead, 1, true, cancellationToken)).Json;
 
         /// <summary>
         /// 書く先が、先に読んだ位置 (行番号・列の並び・タブの名前) で決まる書き込みを、1 回送る。
-        /// 429 (絞られた = 処理されていない) のとき、同じ要求を送り直さない: 待っている間にほかの人がタブを編集すると、同じ要求が別の所に書くため。
-        /// ふつうの送信と同じ時間を待ってから IsThrottled = true で戻るので、呼ぶ側は、書く先を確かめ直して、attempt を 1 つ増やして呼び直す。
-        /// 回数 (attempt) を使い切ったら、ふつうの送信と同じ 429 の例外。ほかの失敗の扱いは、ふつうの書き込みと同じ。
+        /// 確かめてから時間が経った後に、確かめ直さずに送らない: 待っている間にほかの人がタブを編集すると、同じ要求が別の所に書くため。
+        /// 次の 3 つのときは、MustRecheck = true で戻る (何も書かれていない)。呼ぶ側は、書く先を確かめ直して、attempt を 1 つ増やして呼び直す。
+        /// - 429 (絞られた = 処理されていない): ふつうの送信と同じ時間を待ってから戻る。同じ要求を送り直さない
+        /// - 送る前に、トークンを取り直した (期限が切れていた。トークンの口が失敗すると、そこで待つ): 取った後に、送らずに戻る
+        /// - 401 (トークンが期限切れ・取り消し = 処理されていない): トークンを捨てて戻る。取り直して同じ要求を送り直すことは、しない (取り直すのは、確かめ直しの読み出し)
+        /// 回数 (attempt) を使い切ったら、429 と 401 は、ふつうの送信と同じ例外。トークンの取り直しは、送らずに「何も書いていない」の例外。ほかの失敗の扱いは、ふつうの書き込みと同じ。
         /// </summary>
         /// <param name="attempt">何回目か (1 始まり)。待つ時間と、やり直しの上限を決める。</param>
-        internal Task<(bool IsThrottled, JsonDocument? Json)> SendPositionalWriteAsync(HttpMethod method, string url, JsonNode body, int attempt, CancellationToken cancellationToken = default)
+        internal Task<(bool MustRecheck, JsonDocument? Json)> SendPositionalWriteAsync(HttpMethod method, string url, JsonNode body, int attempt, CancellationToken cancellationToken = default)
             => SendAsync(method, url, body, false, attempt, false, cancellationToken);
 
-        async Task<(bool IsThrottled, JsonDocument? Json)> SendAsync(HttpMethod method, string url, JsonNode? body, bool isRead, int firstAttempt, bool resendThrottled, CancellationToken cancellationToken)
+        //resend が false なら、位置で書く要求 (SendPositionalWriteAsync)
+        async Task<(bool MustRecheck, JsonDocument? Json)> SendAsync(HttpMethod method, string url, JsonNode? body, bool isRead, int firstAttempt, bool resend, CancellationToken cancellationToken)
         {
             if (url.Contains("://", StringComparison.Ordinal)) throw new InvalidOperationException("The URL must be relative to the API URL.");
             var absolute = _apiBase + url;
@@ -189,7 +199,14 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             var tokenRefreshed = false;
             for (var attempt = firstAttempt; ; attempt++)
             {
-                var token = await GetTokenAsync(cancellationToken);
+                var (token, isTokenRenewed) = await GetTokenAsync(cancellationToken);
+                //位置で書く要求は、トークンを取り直した後に、そのまま送らない (トークンの口で待っている間に、タブが変わっていることがある)
+                if (isTokenRenewed && !resend)
+                {
+                    if (attempt < MaxAttempts) return (true, null);
+                    throw new GoogleWorkspaceException($"{_service}: the access token had to be renewed just before the write and the retries were used up, so the write was not sent. Nothing was written. Try again.",
+                        GoogleWorkspaceErrorKind.ServiceUnavailable);
+                }
                 HttpResponseMessage response;
                 using (var request = new HttpRequestMessage(method, absolute))
                 {
@@ -224,8 +241,15 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 using (response)
                 {
                     var status = (int)response.StatusCode;
-                    //トークンが期限切れ・取り消し (処理されていない)。取り直して 1 回だけ送り直す
-                    if (status == 401 && !tokenRefreshed)
+                    //トークンが期限切れ・取り消し (処理されていない)。
+                    //位置で書く要求は、取り直した後に同じ要求を送り直さない (取り直しの間に、タブが変わっていることがある)。回数を使い切っていれば、下で 401 の例外にする
+                    if (status == 401 && !resend)
+                    {
+                        InvalidateToken(token);
+                        if (attempt < MaxAttempts) return (true, null);
+                    }
+                    //ほかの要求は、取り直して 1 回だけ送り直す
+                    else if (status == 401 && !tokenRefreshed)
                     {
                         tokenRefreshed = true;
                         InvalidateToken(token);
@@ -250,7 +274,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                         {
                             await Delay(wait, cancellationToken);
                             //位置で書く要求は、待った後に同じ要求を送らない (呼ぶ側が、確かめ直してから送り直す)
-                            if (isThrottled && !resendThrottled) return (true, null);
+                            if (isThrottled && !resend) return (true, null);
                             continue;
                         }
                     }

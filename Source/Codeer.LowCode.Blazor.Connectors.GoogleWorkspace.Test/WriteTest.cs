@@ -248,6 +248,87 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(_h.Rows(MockHarness.ProjectsSheet).Single(r => (string?)r[0] == "000032")[3], Is.EqualTo("完了"));
         }
 
+        //定義の最後の列 (DueDate) の前に、見出しが数式の列 (見出しのセルに配列数式を書く形) を挿し込む
+        static void InsertFormulaHeaderColumnBeforeDueDate(MockSheet sheet)
+        {
+            foreach (var row in sheet.Rows) row.Insert(5, null);
+            sheet.SetCell(1, 5, MockHarness.Cell(new JsonObject { ["formula"] = "={\"Total\";ARRAYFORMULA(E2:E*2)}", ["value"] = "Total" }));
+        }
+
+        [Test]
+        public async Task 保存の途中で最後の列の前に数式の見出しの列が挿し込まれたら書かない()
+        {
+            //見出しのセルが数式の列は、名前を見比べられないので飛ばすが、飛ばすのは、定義で読み取り専用の列だけ。
+            //どの列でも飛ばすと、定義の最後の列の位置に数式の見出しが来たときに、右へずれた DueDate に気づかずに、DueDate の値を挿し込まれた列に書く
+            EditAfterCheck(":batchGetByDataFilter", InsertFormulaHeaderColumnBeforeDueDate);
+
+            var result = await _h.UpdateAsync("Project", "000032", d => d.Fields["DueDate"] = new DateFieldData { Value = new DateOnly(2027, 3, 1) });
+
+            var e = FindException(result.Exception)!;
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.Conflict));
+            Assert.That(e.Message, Does.Contain("column 'DueDate'").And.Contain("is a formula").And.Contain("Nothing was written"));
+            Assert.That(_h.WriteRequests, Is.Empty);
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+            //挿し込まれた列 (F 列) には何も書かれず、DueDate (G 列) も元のまま
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet)[2].Skip(5), Is.EqualTo(new object?[] { null, 46397m }));
+
+            //スプレッドシートから作った定義は捨てられ、次の保存で作り直される (挿し込まれた列は読み取り専用の列になり、DueDate は G 列に書く)
+            AssertSucceeded(await _h.UpdateAsync("Project", "000032", d => d.Fields["DueDate"] = new DateFieldData { Value = new DateOnly(2027, 3, 1) }));
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet)[2].Skip(5), Is.EqualTo(new object?[] { null, 46447m }));
+        }
+
+        [Test]
+        public async Task 定義を作った後に書ける列の見出しを数式に変えた表は書かずに定義を作り直す()
+        {
+            //見出しを数式に変えた (列は同じ) のか、見出しが数式の列が挿し込まれた (列がずれた) のかは、数式の文字からは見分けられないので、どちらでも書かない。
+            //読み出しは、計算した後の値で見出しを見比べるので、通る
+            Assert.That(await _h.ListAsync("Project", null), Has.Count.EqualTo(3));
+            _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(1, 5, MockHarness.Cell(new JsonObject { ["formula"] = "=\"DueDate\"", ["value"] = "DueDate" })));
+            Assert.That(await _h.ListAsync("Project", null), Has.Count.EqualTo(3));
+
+            var result = await _h.UpdateAsync("Project", "000032", d => d.Fields["Status"] = new TextFieldData { Value = "完了" });
+
+            var e = FindException(result.Exception)!;
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.Conflict));
+            Assert.That(e.Message, Does.Contain("column 'DueDate'").And.Contain("is a formula").And.Contain("reads the columns again"));
+            Assert.That(_h.WriteRequests, Is.Empty);
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+
+            //作り直した定義では、DueDate は読み取り専用の列 (見出しのセルが数式)。ほかの列の更新は通る
+            AssertSucceeded(await _h.UpdateAsync("Project", "000032", d => d.Fields["Status"] = new TextFieldData { Value = "完了" }));
+            Assert.That((await _h.Connection.GetTableDefinitionAsync("Projects")).FindColumn("DueDate")!.IsReadOnly, Is.True);
+        }
+
+        [Test]
+        public async Task メタ情報を作った後に書ける列の見出しを数式に変えた表は書かずにメタ情報の更新を案内する()
+        {
+            var project = Path.Combine(Path.GetTempPath(), "clb-gs-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(project);
+            try
+            {
+                await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, project);
+                var (_, io) = _h.CreateIO(MockHarness.ConnectionString(), GoogleSheetsMetadataFile.FromProject(project));
+                _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(1, 5, MockHarness.Cell(new JsonObject { ["formula"] = "=\"DueDate\"", ["value"] = "DueDate" })));
+
+                var result = await _h.UpdateAsync("Project", "000032", d => d.Fields["Status"] = new TextFieldData { Value = "完了" }, io);
+
+                var e = FindException(result.Exception)!;
+                Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.Conflict));
+                Assert.That(e.Message, Does.Contain("column 'DueDate'").And.Contain("is a formula").And.Contain("update the Google Sheets metadata"));
+                Assert.That(_h.WriteRequests, Is.Empty);
+                Assert.That(_h.MarkerCount, Is.EqualTo(0));
+
+                //メタ情報を更新すると、その列は読み取り専用になり、ほかの列の更新が通る
+                await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, project);
+                (_, io) = _h.CreateIO(MockHarness.ConnectionString(), GoogleSheetsMetadataFile.FromProject(project));
+                AssertSucceeded(await _h.UpdateAsync("Project", "000032", d => d.Fields["Status"] = new TextFieldData { Value = "完了" }, io));
+            }
+            finally
+            {
+                Directory.Delete(project, true);
+            }
+        }
+
         [Test]
         public async Task 目印を付ける前に行がずれていたら書かない()
         {
@@ -997,6 +1078,155 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         public async Task 更新の目印を付ける要求が429で待っている間に行が消されても別の行に書かない()
         {
             EditDuringQuotaWait(":batchUpdate", () => _h.EditSheet(MockHarness.ProjectsSheet, s => s.Rows.RemoveAt(2)));
+
+            var result = await _h.UpdateAsync("Project", "000032", d => d.Fields["Status"] = new TextFieldData { Value = "保留" });
+
+            Assert.That(FindException(result.Exception)!.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.Conflict));
+            Assert.That(result.ExceptionMessage, Does.Contain("were moved while writing").And.Contain("Nothing was written"));
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet).Skip(1).Select(e => e[3]), Is.EqualTo(new object?[] { "進行中", "完了" }));
+            Assert.That(_h.WriteRequests, Is.Empty);
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+        }
+
+        // ---- トークンの取り直し (位置で書く要求の前。429 の待ちと同じく、待った後に、同じ要求をそのまま送らない)
+
+        //取り直しのトークンの要求を 1 回 503 で断り、コネクターが待っている間に、ほかの人がタブを変えた形 (待つ時間は進めない)
+        void EditDuringTokenWait(Action edit)
+        {
+            //1 回目のトークンの要求 (最初の読み出しの前) は通す
+            _h.Mock.AddFault(new MockFault { Method = "POST", PathContains = "/token", Status = 503, Skip = 1 });
+            var done = false;
+            _h.Connection.Delay = (delay, _) =>
+            {
+                lock (_h.Delays) _h.Delays.Add(delay);
+                if (!done)
+                {
+                    done = true;
+                    edit();
+                }
+                return Task.CompletedTask;
+            };
+        }
+
+        //at の要求を受けた時に、コネクターの時計を 2 時間進める (持っているトークンの期限が切れ、次の要求の前にトークンを取り直す)
+        void ExpireTokenAt(Func<MockRequest, bool> at)
+        {
+            var now = DateTimeOffset.UtcNow;
+            _h.Connection.Now = () => now;
+            var expired = false;
+            _h.Mock.BeforeHandle = (request, _) =>
+            {
+                if (expired || !at(request)) return;
+                expired = true;
+                now += TimeSpan.FromHours(2);
+            };
+        }
+
+        //at の要求が 401 で断られる (その要求を受けた時に、モックが出したトークンを全部取り消す)
+        void RevokeTokenAt(Func<MockRequest, bool> at)
+        {
+            var revoked = false;
+            _h.Mock.BeforeHandle = (request, mock) =>
+            {
+                if (revoked || !at(request)) return;
+                revoked = true;
+                mock.RevokeTokens();
+            };
+        }
+
+        static bool IsCheckRequest(MockRequest request) => request.Path.EndsWith(":batchGetByDataFilter", StringComparison.Ordinal);
+        static bool IsUpdateRequest(MockRequest request) => request.Path.EndsWith(":batchUpdateByDataFilter", StringComparison.Ordinal);
+        static bool IsDeleteRowRequest(MockRequest request) => request.Body.Contains("deleteDimension", StringComparison.Ordinal);
+        static bool IsAppendRequest(MockRequest request) => request.Path.EndsWith(":append", StringComparison.Ordinal);
+        static bool IsGridRead(MockRequest request) => request.Method == "GET" && request.Query.ContainsKey("ranges");
+
+        void InsertColumnBeforeName() => _h.EditSheet(MockHarness.ProjectsSheet, s =>
+        {
+            foreach (var row in s.Rows) row.Insert(1, null);
+            s.SetCell(1, 1, MockHarness.Cell("NewColumn"));
+        });
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task 更新の書く要求の前にトークンを取り直したら確かめ直してから書く(bool expired)
+        {
+            //expired: 確かめの後に、トークンの期限が切れた (書く要求は、送る前に取り直す)。そうでなければ、書く要求が 401 で断られた
+            if (expired) ExpireTokenAt(IsCheckRequest);
+            else RevokeTokenAt(IsUpdateRequest);
+            //表の定義を先に作っておく (下で数える読み出しに、定義を作る読み出しを混ぜない)
+            await _h.Connection.GetTableDefinitionAsync("Projects");
+            var before = _h.Mock.Requests.Count;
+
+            AssertSucceeded(await _h.UpdateAsync("Project", "000032", d => d.Fields["Status"] = new TextFieldData { Value = "完了" }));
+
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet)[2][3], Is.EqualTo("完了"));
+            //タブの読み出し・確かめを、もう 1 回行ってから書いている。目印は 1 つを使い回して、外してある
+            var requests = _h.Mock.Requests.Skip(before).ToList();
+            Assert.That(requests.Count(IsGridRead), Is.EqualTo(2));
+            Assert.That(requests.Count(IsCheckRequest), Is.EqualTo(2));
+            Assert.That(requests.Count(IsUpdateRequest), Is.EqualTo(expired ? 1 : 2));
+            Assert.That(requests.Count(e => e.Body.Contains("createDeveloperMetadata", StringComparison.Ordinal)), Is.EqualTo(1));
+            Assert.That(_h.Connection.TokenRequestCount, Is.EqualTo(2));
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task 更新がトークンの取り直しで待っている間に列が挿し込まれたら書かない(bool expired)
+        {
+            //待った後に、確かめ直さずに書く要求を送ると、Status の値が、1 つ左の Owner の列に入る
+            if (expired) ExpireTokenAt(IsCheckRequest);
+            else RevokeTokenAt(IsUpdateRequest);
+            EditDuringTokenWait(InsertColumnBeforeName);
+
+            var result = await _h.UpdateAsync("Project", "000032", d => d.Fields["Status"] = new TextFieldData { Value = "完了" });
+
+            Assert.That(result.ExceptionMessage, Does.Contain("header row"));
+            //Owner (D 列に動いた) も Status (E 列) も元のまま
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet)[2].Skip(3).Take(2), Is.EqualTo(new object?[] { "U01", "進行中" }));
+            Assert.That(_h.Mock.Requests.Count(IsUpdateRequest), Is.EqualTo(expired ? 0 : 1));
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+        }
+
+        [TestCase(true)]
+        [TestCase(false)]
+        public async Task 削除がトークンの取り直しで待っている間にほかの人が同じ行を消しても別の行を消さない(bool expired)
+        {
+            //待った後に、同じ要求 (行番号で消す) を送ると、詰まって同じ番号に来た 000033 を消す
+            if (expired) ExpireTokenAt(IsCheckRequest);
+            else RevokeTokenAt(IsDeleteRowRequest);
+            EditDuringTokenWait(() => _h.EditSheet(MockHarness.ProjectsSheet, s => s.Rows.RemoveAt(2)));
+
+            AssertSucceeded(await _h.DeleteAsync("Project", "000032"));
+
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet).Skip(1).Select(e => e[0]), Is.EqualTo(new object?[] { "000031", "000033" }));
+            Assert.That(_h.Mock.Requests.Count(IsDeleteRowRequest), Is.EqualTo(expired ? 0 : 1));
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+        }
+
+        [Test]
+        public async Task 追加がトークンの取り直しで待っている間にタブの名前が入れ替わっても別のタブに足さない()
+        {
+            //足す要求は、タブを名前で指す。待った後に同じ要求を送ると、元の名前を付けられた別のタブ (102) に行が入る
+            RevokeTokenAt(IsAppendRequest);
+            EditDuringTokenWait(() =>
+            {
+                _h.EditSheet(MockHarness.ProjectsSheet, s => s.Title = "Projects_Old");
+                _h.EditSheet(MockHarness.RequestsSheet, s => s.Title = "Projects");
+            });
+
+            AssertSucceeded(await _h.AddAsync("Project", "000034", FillProject));
+
+            Assert.That(_h.Rows(MockHarness.ProjectsSheet).Skip(1).Select(e => e[0]), Is.EqualTo(new object?[] { "000031", "000032", "000033", "000034" }));
+            Assert.That(_h.Rows(MockHarness.RequestsSheet), Has.Count.EqualTo(3));
+        }
+
+        [Test]
+        public async Task 更新の目印を付ける要求が401で断られて取り直しを待つ間に行が消されても別の行に書かない()
+        {
+            //目印を付ける要求は、401 の後も、同じ要求 (行番号) を送り直す (429 のときと同じ)。目印は別の行に付くが、次の確かめ (キーの見比べ) で止まる
+            RevokeTokenAt(request => request.Body.Contains("createDeveloperMetadata", StringComparison.Ordinal));
+            EditDuringTokenWait(() => _h.EditSheet(MockHarness.ProjectsSheet, s => s.Rows.RemoveAt(2)));
 
             var result = await _h.UpdateAsync("Project", "000032", d => d.Fields["Status"] = new TextFieldData { Value = "保留" });
 

@@ -15,6 +15,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test;
 // - GoogleWorkspaceInspectionViolationTests: 基準を破る形のうち、直せるもの。守られてほしい結果を確かめるので、今のコードでは失敗する (6 件)
 // - GoogleWorkspaceInspectionBehaviorTests: 表の根拠にした、今の動き。今のコードで通る (防げない残りと、約束の範囲の動きの記録も、ここに入れた。コメントに「防げない残り」「依頼の疑問」と書いてあるもの)
 // モックで通ることは、実物の Google で確かめたことにはならない。
+// その後 (2026-12-28): A (トークンの取り直しの待ち) と B (数式の見出しの列) を直したので、直した後のコードでは、32 件とも通る。同じ形のテストは、WriteTest・ConnectionTest に移してある。
 
 /// <summary>
 /// 基準を破る形の再現。今のコードでは 6 件とも失敗する。

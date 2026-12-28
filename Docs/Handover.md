@@ -20,7 +20,7 @@ Elaphos (Codeer.LowCode.Blazor) を Google Workspace につなぐコネクター
 | Designer (メニュー・デザインチェック・AI 用の仕様) | 実装済み |
 | モック (`GoogleWorkspace.Mock`) | 実装済み。単独でも動く |
 | Example (`Source/Example`) | Web アプリ + デザイナ + サンプルのデザイン + 道具 2 つ |
-| テスト (`.Test`) | 324 件、全部通る (3 秒ほど)。ほかに、実物を相手にする `Live/` が 6 件 (環境変数が無ければ Ignore) |
+| テスト (`.Test`) | 337 件、全部通る (3 秒ほど)。ほかに、実物を相手にする `Live/` が 6 件 (環境変数が無ければ Ignore) |
 | SeleniumTest・DesignerTest | 20 件 (1 分半ほど)・7 件 (40 秒ほど)。全部通る |
 | 実物の Google | 読み書き・Chat の投稿・メンションの通知・Example の画面を、会社の Google Workspace の組織で確かめた ([VerifiedBehavior.md](VerifiedBehavior.md))。残りは [TODO.md](TODO.md) の 1 |
 | 検証の環境 | 使える状態で残してある。片付けるのも、検証のためにもらった特権管理者の権限を返すのも、リリースの後 ([TODO.md](TODO.md) の 1 の終わり) |
@@ -42,7 +42,7 @@ Elaphos (Codeer.LowCode.Blazor) を Google Workspace につなぐコネクター
 | REQ-01 の項目ごとの扱い | [Details/Req01Status.md](Details/Req01Status.md) |
 | M365 のコネクターとの違いと使い分け | [ComparisonWithM365.md](ComparisonWithM365.md) |
 | リリース前のレビューの結果 (指摘の文書と、再現テスト) と、その返事 (項目ごとに、確かめたこと・直したこと・採らなかったこと。対応の経過は Details/WorkLog.md の 14) | [Reviews/](Reviews/)。返事は [Reviews/GoogleWorkspace-Review-Reply.md](Reviews/GoogleWorkspace-Review-Reply.md)。Details/WorkLog.md の「2 回目のレビュー」は、これより前の、作業の中で行ったレビューで、別のもの |
-| 公開の前の総点検の依頼 (同時編集と 429 の割り込み。レビューで見つかる項目の原因の分析も) | [Reviews/GoogleWorkspace-Inspection-Request.md](Reviews/GoogleWorkspace-Inspection-Request.md)。結果 (埋めた表・基準を破る所・文書に足す所。直すかは決めていない) は [Reviews/GoogleWorkspace-Inspection-Result.md](Reviews/GoogleWorkspace-Inspection-Result.md)、再現テストは [Reviews/GoogleWorkspaceInspectionTests.cs](Reviews/GoogleWorkspaceInspectionTests.cs)。結果を別のセッションで確かめた記録 (直しの前に読む。直し方の案の変更も) は [Reviews/GoogleWorkspace-Inspection-Check.md](Reviews/GoogleWorkspace-Inspection-Check.md) |
+| 公開の前の総点検の依頼 (同時編集と 429 の割り込み。レビューで見つかる項目の原因の分析も) | [Reviews/GoogleWorkspace-Inspection-Request.md](Reviews/GoogleWorkspace-Inspection-Request.md)。結果 (埋めた表・基準を破る所・文書に足す所。基準を破る所の A・B は直した。残りは [TODO.md](TODO.md) の 1) は [Reviews/GoogleWorkspace-Inspection-Result.md](Reviews/GoogleWorkspace-Inspection-Result.md)、再現テストは [Reviews/GoogleWorkspaceInspectionTests.cs](Reviews/GoogleWorkspaceInspectionTests.cs)。結果を別のセッションで確かめた記録 (直しの前に読む。直し方の案の変更も) は [Reviews/GoogleWorkspace-Inspection-Check.md](Reviews/GoogleWorkspace-Inspection-Check.md) |
 | デザイナの AI に渡す仕様 (スプレッドシートのモジュールの設計のしかた) | `Source/Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Designer/SpecDocs/GoogleSheets.md` |
 
 **呼び方**: 利用者向けの文書 (README・GoogleSheets.md・Example.md・デザイナの AI に渡す仕様) と CLAUDE.md では、Google の画面と同じ「スプレッドシート」と書きます。
