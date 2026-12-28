@@ -117,7 +117,8 @@ namespace LowCodeApp.Server.Infrastructure
 
         const string RejectedByGoogleSheetsText = "Google スプレッドシートに保存できませんでした。入力した値の形式と、スプレッドシートのタブ (見出し・数式の列・セルの値) を確かめてください。";
 
-        const string ConflictText = "Google スプレッドシートに保存できませんでした。ほかの行とキーが重なっているか、保存の途中でほかの人が行か列を動かしました。この行は書き込んでいません。キーを確かめるか、再読み込みしてからやり直してください。";
+        //終わりの 1 文は、やり直しても直らない形のため (書ける列の見出しのセルを数式に変えた表は、メタ情報を更新するまで、更新がいつも Conflict になる。原因はログに出る)
+        const string ConflictText = "Google スプレッドシートに保存できませんでした。ほかの行とキーが重なっているか、保存の途中でほかの人が行か列を動かしました。この行は書き込んでいません。キーを確かめるか、再読み込みしてからやり直してください。何度やり直しても同じときは、管理者に連絡してください。";
 
         static bool IsRejectedByGoogleSheets(Exception? ex) => Find(ex, GoogleWorkspaceErrorKind.InvalidRequest);
 
