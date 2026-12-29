@@ -5,7 +5,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
     /// <summary>Google Workspace (Google Sheets・Google Chat の API) との連携の失敗の種類。</summary>
     public enum GoogleWorkspaceErrorKind
     {
-        /// <summary>設定の誤り・このコネクターが扱えない操作。</summary>
+        /// <summary>設定の誤り・このコネクターが扱えない操作。メタ情報のファイルを読めない・書けないとき (中身の誤り・ほかのプログラムが開いている・読み取り専用) も、これ。</summary>
         NotSupported,
         /// <summary>認証に失敗した (サービス アカウントの鍵が違う / 無効。401・トークンの取得の失敗)。</summary>
         Authentication,

@@ -739,6 +739,22 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(e.Message, Does.Contain("is not a number ('abc')"));
         }
 
+        //持ち主が、見出しの上に行 (表題の行・空の行) を挿し込むと、列は変わっていないのに、見出しの行が定義と違うことになる。
+        //「メタ情報を更新して」「見出しの行に列の名前を書いて」だけでは、直らないか、悪くする (挿し込まれた行を見出しにした定義ができる) ので、上の行と HeaderRow を言う
+        [Test]
+        public async Task 見出しの上に行を挿し込まれたときは上の行とHeaderRowを案内する()
+        {
+            Assert.That(await _h.ListAsync("Project", null), Has.Count.EqualTo(3));
+            _h.EditSheet(MockHarness.ProjectsSheet, s => s.Rows.Insert(0, new()));
+
+            var changed = FindException(Assert.CatchAsync(() => _h.ListAsync("Project", null)))!;
+            Assert.That(changed.Message, Does.Contain("header row (row 1)").And.Contain("rows were inserted above the header row").And.Contain("HeaderRow of the connection string"));
+
+            //定義を作り直す次の読み出しは、見出しの行が空
+            var missing = FindException(Assert.CatchAsync(() => _h.ListAsync("Project", null)))!;
+            Assert.That(missing.Message, Does.Contain("has no header row (row 1 is empty)").And.Contain("rows were inserted above the header row").And.Contain("HeaderRow of the connection string"));
+        }
+
         //絵文字を途中で切る数式 (LEFT・MID) の結果は、片割れのサロゲート。エスケープで届くと、.NET は文字に直せない (GetString が InvalidOperationException)
         [TestCase(SheetsColumnType.String)]
         [TestCase(SheetsColumnType.Number)]

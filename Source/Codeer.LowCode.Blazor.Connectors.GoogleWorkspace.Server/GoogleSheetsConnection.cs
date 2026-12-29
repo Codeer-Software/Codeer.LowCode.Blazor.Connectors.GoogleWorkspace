@@ -514,11 +514,14 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         GoogleWorkspaceException HeaderChanged(SheetsTableDefinition definition)
         {
             var isInferred = DiscardInferredDefinition(definition);
+            //列は変わっていなくて、見出しの上に行 (表題の行など) を挿し込まれただけのときも、ここに来る。そのままメタ情報を更新すると、挿し込まれた行を見出しとして定義を作るので、先に確かめるよう伝える
+            var row = Settings.HeaderRow.ToString(CultureInfo.InvariantCulture);
+            var moved = $" If rows were inserted above the header row (the column names are no longer in row {row}), remove them, or change HeaderRow of the connection string, instead.";
             return isInferred
-                ? new($"{Owner}: the header row of the tab of table '{definition.Name}' is different from the columns the connector read from the spreadsheet before " +
-                    "(a column was added, removed, renamed or moved). The connector reads the columns again on the next read. Try again.", GoogleWorkspaceErrorKind.InvalidRequest)
-                : new($"{Owner}: the header row of the tab of table '{definition.Name}' is different from the Google Sheets metadata " +
-                    "(a column was added, removed, renamed or moved). Update the Google Sheets metadata in the designer (and deploy the design again).", GoogleWorkspaceErrorKind.InvalidRequest);
+                ? new($"{Owner}: the header row (row {row}) of the tab of table '{definition.Name}' is different from the columns the connector read from the spreadsheet before " +
+                    "(a column was added, removed, renamed or moved). The connector reads the columns again on the next read. Try again." + moved, GoogleWorkspaceErrorKind.InvalidRequest)
+                : new($"{Owner}: the header row (row {row}) of the tab of table '{definition.Name}' is different from the Google Sheets metadata " +
+                    "(a column was added, removed, renamed or moved). Update the Google Sheets metadata in the designer (and deploy the design again)." + moved, GoogleWorkspaceErrorKind.InvalidRequest);
         }
 
         //スプレッドシートから作った定義なら捨てる (次に呼ばれたときに作り直す)。メタ情報のファイルの定義なら false。
@@ -550,8 +553,24 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 GoogleWorkspaceErrorKind.Conflict);
         }
 
+        /// <summary>
+        /// 書く前の確かめで、定義では書ける列のセルに、数式があったとき (定義を作った後に、数式を入れられた)。定義を作り直すと、その列は読み取り専用になる。
+        /// スプレッドシートから作った定義は、ここで捨てて、次の読み出しで作り直す (捨てないと、アプリを起動し直すまで、同じセルの更新が毎回ここで止まる)。
+        /// </summary>
+        internal GoogleWorkspaceException FormulaInWritableCell(SheetsTableDefinition definition, int rowNumber, string column)
+        {
+            var isInferred = DiscardInferredDefinition(definition);
+            return new($"The cell of row {rowNumber.ToString(CultureInfo.InvariantCulture)}, column '{column}' of table '{definition.Name}' has a formula, so it is not overwritten. Nothing was written. " +
+                (isInferred
+                    ? "The connector reads the columns again on the next read (the column becomes read-only)."
+                    : "Update the Google Sheets metadata (the column becomes read-only)."),
+                GoogleWorkspaceErrorKind.InvalidRequest);
+        }
+
+        //見出しの行 (HeaderRow) が空のとき。見出しの上に行を挿し込まれて、見出しが下へずれたときも、ここに来る
         GoogleWorkspaceException HeaderMissing(string table)
-            => new($"{Owner}: the tab of table '{table}' has no header row (row {Settings.HeaderRow.ToString(CultureInfo.InvariantCulture)}). Write the column names in the header row.", GoogleWorkspaceErrorKind.InvalidRequest);
+            => new($"{Owner}: the tab of table '{table}' has no header row (row {Settings.HeaderRow.ToString(CultureInfo.InvariantCulture)} is empty). Write the column names in that row. " +
+                "If rows were inserted above the header row, remove them, or change HeaderRow of the connection string to the row of the column names.", GoogleWorkspaceErrorKind.InvalidRequest);
 
         // ---------------------------------------------------------------- 読み出し
 

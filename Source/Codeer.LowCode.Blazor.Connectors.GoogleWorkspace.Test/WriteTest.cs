@@ -749,6 +749,35 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             var result = await _h.UpdateAsync("Project", "000031", d => d.Fields["Amount"] = new NumberFieldData { Value = 1m });
             Assert.That(result.ExceptionMessage, Does.Contain("formula"));
             Assert.That(_h.WriteRequests, Is.Empty);
+
+            //メタ情報のファイルを使わない構成では、メタ情報の更新を案内しない (更新するものが無い)。定義を捨てて、次の読み出しで作り直す (その列は読み取り専用になる)
+            var e = FindException(result.Exception)!;
+            Assert.That(e.Message, Does.Contain("Nothing was written").And.Contain("reads the columns again").And.Not.Contain("Update the Google Sheets metadata"));
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+            Assert.That((await _h.Connection.GetTableDefinitionAsync("Projects")).FindColumn("Amount")!.IsReadOnly, Is.True);
+        }
+
+        [Test]
+        public async Task メタ情報を作った後に数式になったセルは上書きせずにメタ情報の更新を案内する()
+        {
+            var project = Path.Combine(Path.GetTempPath(), "clb-gs-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(project);
+            try
+            {
+                await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, project);
+                var (_, io) = _h.CreateIO(MockHarness.ConnectionString(), GoogleSheetsMetadataFile.FromProject(project));
+                _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(2, 4, MockHarness.Cell(new JsonObject { ["formula"] = "=SUM(1,2)", ["value"] = 3 })));
+
+                var result = await _h.UpdateAsync("Project", "000031", d => d.Fields["Amount"] = new NumberFieldData { Value = 1m }, io);
+
+                var e = FindException(result.Exception)!;
+                Assert.That(e.Message, Does.Contain("has a formula").And.Contain("Nothing was written").And.Contain("Update the Google Sheets metadata").And.Not.Contain("reads the columns again"));
+                Assert.That(_h.WriteRequests, Is.Empty);
+            }
+            finally
+            {
+                Directory.Delete(project, true);
+            }
         }
 
         [Test]

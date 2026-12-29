@@ -129,6 +129,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// 送る前の確かめ (宛先の形・許可したスペース・リンク・本文の大きさ・ID の形) に合わなければ Failed。DM が無ければ Failed (DirectMessageNotFound。共有のスペースへ回さない)。
         /// 429 は待ってやり直す。投稿を送ったあと応答を受け取れなかった・5xx なら、messageId で投稿を読んで確かめ、あれば Sent、無い / 確かめられなければ Unknown。
         /// 400 で断られたときも投稿を読む (同じ MessageId の投稿が既にあると、実物は 400 を返す)。あれば Sent、無ければ Failed (Rejected)。
+        /// 成功 (2xx) でも、応答に投稿の名前が無ければ (途中のプロキシが返した別の本文など)、送れたことにせずに、同じに投稿を読んで確かめる。
+        /// DM を引く応答にスペースの名前が無ければ、Failed (ServiceUnavailable。後で送り直してよい)。
         /// 無いスペース・Chat アプリのいないスペースは、実物では 404 でなく 403 なので Failed (Forbidden)。スペースの ID の形が合わなければ Failed (Rejected)。
         /// </summary>
         public async Task<GoogleChatNotificationResult> SendAsync(GoogleChatNotification notification, CancellationToken cancellationToken = default)

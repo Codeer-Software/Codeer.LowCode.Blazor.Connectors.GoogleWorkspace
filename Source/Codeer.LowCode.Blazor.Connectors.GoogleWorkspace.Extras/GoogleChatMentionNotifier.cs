@@ -61,7 +61,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Extras
         /// 通知を 1 つ送る。失敗しても例外を投げずに結果で返す (取り消したときも、結果で返す: 送る前なら失敗、投稿の要求の途中なら、届いたか分からない)。
         /// 絞られたとき (429) は <see cref="GoogleChatNotifier"/> が待って送り直すので、返るまでに分の単位で掛かることがある。
         /// 失敗の理由 (<see cref="PersonalNotifyResult.Message"/>) は、理由のコード (<see cref="GoogleChatReasonCodes"/>) と説明だけ (宛先・鍵・トークンは入らない)。
-        /// ホストが渡した、題とリンクを作る口が例外を投げたときだけは、その例外の文言が入る (ホストのコードの文言)。
+        /// 題とリンクを作る所が例外を投げたときだけは、その例外の文言が入る (ホストが渡した口なら、ホストのコードの文言。既定のリンクの組み立てなら、.NET の URL の誤りの文言)。
         /// </summary>
         public async Task<PersonalNotifyResult> SendAsync(PersonalNotification notification, CancellationToken cancellationToken)
         {
@@ -107,9 +107,9 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Extras
         static string Describe(string? reasonCode) => reasonCode switch
         {
             GoogleChatReasonCodes.InvalidDestination => $"{reasonCode} (the recipient address must be the resource name of the Google Chat user, users/<number>. An email address cannot be used.)",
-            GoogleChatReasonCodes.DirectMessageNotFound => $"{reasonCode} (the recipient has no direct message with the Chat app. The recipient must open the Chat app in Google Chat first.)",
+            GoogleChatReasonCodes.DirectMessageNotFound => $"{reasonCode} (the recipient has no direct message with the Chat app. The recipient must open the Chat app in Google Chat first. If the recipient has done so, check that the address is the users/<number> of the recipient.)",
             GoogleChatReasonCodes.LinkNotAllowed => $"{reasonCode} (the link must be https and its origin must be in AllowedLinkOrigins of the Google Chat settings.)",
-            GoogleChatReasonCodes.InvalidTopic => $"{reasonCode} (the topic text is empty, or contains '<', '>' or a control character.)",
+            GoogleChatReasonCodes.InvalidTopic => $"{reasonCode} (the topic text is empty, or contains '<', '>' or a control character other than a line break.)",
             null or "" => "failed.",
             _ => reasonCode,
         };

@@ -84,9 +84,9 @@ dotnet build-server shutdown
     どちらもできないときは、`subst` の仮のドライブをルートにつないで、そのドライブのパスでビルドして流す (作業ツリーの写しをつないだ形で、DesignerTest が通った。終わったら `subst <ドライブ>: /D` で外す)
 - dotnet CLI は `MSBUILDDISABLENODEREUSE=1` と `-m:1`。終わったら `dotnet build-server shutdown`
 - ソース (`.cs`・`.csproj`・`.md`・`.json`) は CRLF・UTF-8
-- `.Test` は 399 件・3 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore。`SettingsTest` のシンボリック リンクの 1 件は、リンクを作れない PC = 開発者モードでも管理者でもない Windows では Ignore)
+- `.Test` は 402 件・3 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore。`SettingsTest` のシンボリック リンクの 1 件は、リンクを作れない PC = 開発者モードでも管理者でもない Windows では Ignore。`DefinitionTest` の読み取り専用のファイルの 1 件は、Windows 以外では Ignore)
   - `SettingsTest`: 接続文字列の読み取りと誤り・鍵が文言に出ないこと (鍵のファイルの項目に鍵の中身を書いた取り違えで、内側の例外にも入らないこと。名前に `private_key` のある鍵のファイルは読めること)・同じ設定で呼び直しても鍵のファイルを読み直さないこと・鍵のファイルを差し替えると別の接続になること (ファイルがシンボリック リンクのときも。リンクを、日時と大きさの同じ別のファイルへ付け替えたときも)
-  - `ConnectionTest`: 偽物の HTTP (`FakeHandler`) で、JWT の形と署名・トークンの持ち回り・401 / 429 (1 分ごとの割り当ての形は、長めの間隔と案内の文言) / 5xx・書き込みを送り直さないこと・位置で書く要求は 429 で待つだけで同じ要求を送り直さないこと (持っているトークンが切れていたとき・401 のときも、取り直して送ることをしない)・リダイレクト。既定の送信が応答を gzip で求めて展開すること・展開できない gzip の応答を通信の失敗として扱うこと (ループバックのサーバー)。.NET の知らない charset の応答でも、HTTP の状態で分類すること
+  - `ConnectionTest`: 偽物の HTTP (`FakeHandler`) で、JWT の形と署名・トークンの持ち回り・401 / 429 (1 分ごとの割り当ての形は、長めの間隔と案内の文言) / 5xx・書き込みを送り直さないこと・位置で書く要求は 429 で待つだけで同じ要求を送り直さないこと (持っているトークンが切れていたとき・401 のときも、取り直して送ることをしない)・リダイレクト。既定の送信が応答を gzip で求めて展開すること・展開できない gzip の応答を通信の失敗として扱うこと (ループバックのサーバー)。.NET の知らない charset の応答でも、HTTP の状態で分類すること。文字に直せないセル (片割れのサロゲート) のある表は、型の推定は通り、読み出しは行と列を示して断ること
   - `DefinitionTest`: 型の推定・見出しの誤り (見出しのセルがエラーのときは、そのセルを示す。見出しの最後のセルがエラーのときも)・打ったエラーの文字のセル (数式の無いエラーの値。流し込み先と取り違えない)・
     メタ情報のファイル (書き出し・接続の情報を書かないこと・KeepType・読めないファイル・知らない項目・ファイルの読み書きの失敗 (ほかのプログラムが開いている・読み取り専用・書きかけの App.zip) がコネクターの例外になること・更新の結果の、型と読み取り専用が変わった列と、型を決められずに文字にした列)
   - `FieldProblemTest`: 列の定義とフィールドの食い違い (`GoogleSheetsMetadataFile.FindFieldProblems`。手で書いたメタ情報のファイルと、手で作ったモジュール。型の合わない組み合わせの保存が失敗することだけ、モックで)
@@ -142,6 +142,8 @@ dotnet build-server shutdown
   行数を引いてからグリッドを読むまでの間に行を挿し込まれると、最後の行が範囲の外に出て、応答から欠けるため (実測)。3 回読んでも増え続けていたら `Conflict`。
   行が減っていたときは、Google が範囲をタブの大きさに切り詰めて返す (実測) ので、読み直さない。タイトル・行数・固定した行の数は、グリッドの応答のものを使う
 - 定義の列が、見出しの行の A 列から同じ並びで無ければ例外 (メタ情報の更新を案内。定義の範囲の中の列の追加・削除・名前の変更・入れ替え)。
+  見出しの上に行 (表題の行・空の行) を挿し込まれただけのときも、同じ例外になるので、文言は、上の行を消すか `HeaderRow` を直すことも案内する
+  (そのままメタ情報を更新すると、挿し込まれた行を見出しにした定義ができる。見出しの行が空のときの文言 `HeaderMissing` も同じ)。
   定義より右に足された列は通す (読まない・書かない。メタ情報を更新するまで、アプリからは見えない。列は位置で読み、追加と更新は定義の列の数だけを A 列から書くので、どの処理にも影響しない)。
   メタ情報のファイルを使わない構成 (`GoogleSheetsConnector` の `metadataFile` が null) では、スプレッドシートから作った定義 (`GoogleSheetsConnection._definitions`) を捨てて、次の読み出しで作り直す
   (その読み出しは例外で終える: 同じ要求の中で、読んだ後に定義を替えない。文言は、読み直しの案内。右に列を足されただけのときは、定義と違うことにならないので、作り直さない。
@@ -175,7 +177,8 @@ dotnet build-server shutdown
   1. 目印を付ける: `createDeveloperMetadata` (key `codeer.lowcode.row`・value は GUID・`PROJECT`・位置は行の `dimensionRange`)。結果不明は「何も書いていない」`ServiceUnavailable` に変える
   2. 目印の行と見出しの行を、1 つの `values:batchGetByDataFilter` (`FORMULA`。目印のフィルターと、見出しの行の `gridRange` のフィルター) で読み、
      見出しが定義の列の並びのままであること (違えば `Conflict`「columns … were changed」。書く要求は A 列からの位置で書くので、タブを読んだ後に列が挿し込まれると、値が別の列に入る)・
-     キーが同じこと (違えば `Conflict`「moved」)・書くセルが数式でないことを確かめる。
+     キーが同じこと (違えば `Conflict`「moved」)・書くセルが数式でないことを確かめる
+     (数式なら `InvalidRequest` で書かない。`GoogleSheetsConnection.FormulaInWritableCell`: スプレッドシートから作った定義は、そこで捨てて、次の読み出しで作り直す = その列は読み取り専用になる。メタ情報のファイルの定義なら、文言でメタ情報の更新を案内する)。
      応答の要素の順は決まっていない (実測) ので、応答に写るフィルター (`dataFilters`) で見分ける。見出しのセルが数式の列は、数式の文字が返るので見比べない。
      見比べないのは、定義で読み取り専用の列だけ (`FindChangedHeader`。見出しのセルが数式の列は、定義を作るときに、いつも読み取り専用になる)。定義では書ける列の位置に数式の見出しがあれば、`Conflict`「is a formula」で書かない
      (その列の見出しを数式に変えたのか、見出しが数式の列が挿し込まれて列がずれたのかを、数式の文字からは見分けられない。どの列でも通すと、定義の最後の列の前に、見出しが数式の列が入ったときに、最後の列の値をその列に書く)。
@@ -243,7 +246,7 @@ dotnet build-server shutdown
 
 ### 接続 (`GoogleClient`)
 
-- トークン: JWT (iss・scope・aud = トークンの URL・iat・exp = 1 時間) を jwt-bearer で送る。期限の 5 分前まで持ち回る。トークンの口の 429・5xx・通信の失敗は 4 回までやり直す (`Retry-After` が 60 秒を超えたら待たない)。スコープは Sheets が `spreadsheets.readonly` (AllowWrite=false) / `spreadsheets`、Chat が `chat.bot`
+- トークン: JWT (iss・scope・aud = トークンの URL・iat・exp = 1 時間) を jwt-bearer で送る。期限の 5 分前まで持ち回る。トークンの口の 429・5xx・通信の失敗は 4 回までやり直す (`Retry-After` が 60 秒を超えたら待たない)。それでも 429・5xx なら `ServiceUnavailable` (文言は、後でやり直す案内。鍵を確かめる案内は、断られた `Authentication` のときだけ)。スコープは Sheets が `spreadsheets.readonly` (AllowWrite=false) / `spreadsheets`、Chat が `chat.bot`
 - やり直しを待つ間も、呼ぶ側の取り消し (`CancellationToken`) が効く (受け取るのは Chat の口だけ。本体の `IDataSourceConnector` には取り消しの口が無い)
 - 401 は 1 回だけトークンを取り直して、同じ要求を送り直す (位置で書く要求は、送り直さない。上の「書き込み」)。読み出しは 429・500 / 502 / 503 / 504・通信の失敗をやり直す (4 回まで。`Retry-After` が 60 秒を超えたら待たない)。書き込みは 429 だけ (位置で書く要求は、待つだけで、同じ要求を送り直さない。上の「書き込み」)
   実物の Sheets の 429 には `Retry-After` が無い。待つ時間は、自前の間隔になる: ふつうは 1・2・4 秒 + ゆらぎ (`GetBackoff`)。
@@ -273,8 +276,9 @@ dotnet build-server shutdown
     一覧のレイアウト・スクリプトでの切り替え・権限は見ない。追加も更新もしないモジュール (`CanCreate`・`CanUpdate` が両方 false) と、どの詳細のレイアウトにも置いていないフィールドは見ない
   - 見ないもの: ほかのデータソースのモジュール・ファイルに無い表と列 (無いことは、本体のデザインチェックが知らせる)・リンク越しのフィールド (名前に `.` がある。列は、相手のモジュールの表のもの)。ファイルが無ければ空。ファイルが読めなければ例外
 - 型・名前・重なり (列の名前・表の名前) の誤りは飛ばさずに例外 (`Name` の無い表も)。知らない項目 (名前の打ち間違い・大文字小文字の違い。`"keepType"` など) も例外 (黙って無視すると、直した型が次の更新で推定に戻る)。前のファイルが読めないときは、更新も同じ例外で止まる (直した型を黙って捨てない。文言は、ファイルを直すか、消して更新し直すよう案内する)。SheetId・Title・Key は手がかりで、実行には接続文字列の `Sheets` を使う
-- ファイル (Web アプリでは App.zip) の読み書きの失敗 (ほかのプログラムが開いている・権限が無い・読み取り専用・コピーの途中の zip。`IOException`・`UnauthorizedAccessException`・`InvalidDataException`) は、
-  `GoogleWorkspaceException` (`NotSupported`) にする (`GoogleSheetsMetadataFile.Access`。呼ぶ側 = デザイナのデザインチェックと `Tools/UpdateMetadata` は、この型だけを受ける)。文言はファイルの名前までで、パスは内側の例外に残る
+- ファイル (Web アプリでは App.zip) の読み書きの失敗 (ほかのプログラムが開いている・権限が無い・読み取り専用・コピーの途中の zip。`IOException`・`UnauthorizedAccessException`・`InvalidDataException` など) は、
+  `GoogleWorkspaceException` (`NotSupported`) にする (`GoogleSheetsMetadataFile.Access`。呼ぶ側 = デザイナのデザインチェックと `Tools/UpdateMetadata` は、この型だけを受ける)。文言はファイルの名前までで、パスは内側の例外に残る。
+  App.zip から読めなかったときの文言は、やり直しと、続くならデプロイのし直しを案内する (差し替えている途中の要求でも、ここに来る)
 
 ## 設計: Google Chat の通知 (`GoogleChatNotifier`)
 
@@ -295,7 +299,7 @@ dotnet build-server shutdown
 - 本文は、題 (`TopicTextFormat`。`{SenderName}`・`{ModuleName}`・`{RecordId}`・`{FieldName}`) とリンク (`LinkFormat`。必須・https。値は URL のパスの 1 区切りとしてエンコード)。ホストが自分で作る口 (`CreateTopicText`・`CreateLink`) もある
 - 題のひな型に入る値は文字として出す (`<` `>` は全角に・制御文字は空白に。表示名に `<users/数字>` や `<URL|文字>` を入れても、メンションやリンクにならない)。`GoogleChatNotifier` は `< >` のある題を断るので、変えずに渡すと、その人のメンションの通知が全部出なくなる
 - 投稿の ID (`RequestId`・`MessageId`) は呼ばれるたびに作る (Extras は 1 人につき 1 回だけ呼び、送り直さない。同じ人への 2 回目の通知を、送り直しとして捨てない)
-- 例外を投げず `PersonalNotifyResult` で返す。失敗の理由は理由のコードと短い説明だけ (宛先の値・鍵・Google の文言は入れない)。メンション以外の種類 (`Kind`) は送らずに `Failed`
+- 例外を投げず `PersonalNotifyResult` で返す。失敗の理由は理由のコードと短い説明だけ (宛先の値・鍵・Google の文言は入れない。題とリンクを作る所 = ホストの渡した口か、既定のリンクの組み立て、が例外を投げたときだけは、その例外の文言が入る)。メンション以外の種類 (`Kind`) は送らずに `Failed`
 - 設定の誤り (題のひな型が空・題のひな型の決まった文に `<` `>` か改行以外の制御文字がある・リンクのひな型が https の URL にならない) は、作るときに `GoogleWorkspaceException`
   (題のひな型の `<` `>` は、送るときに `GoogleChatNotifier` が断るので、作れると、どの通知も `InvalidTopic` で失敗する。`CreateTopicText` の返す文字は、送るときにしか分からない)
 

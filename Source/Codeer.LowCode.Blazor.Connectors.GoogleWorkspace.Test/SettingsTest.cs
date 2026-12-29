@@ -168,6 +168,10 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
                 Assert.That(e2.ToString(), Does.Not.Contain(TestKeys.KeyFragment[..16]));
             }
 
+            //パスを書いていても、ここに来る形がある (設定の JSON に、パスの \\ をエスケープせずに書いて、\\t が制御文字になった)。文言は、その直し方も言う
+            var escaped = Invalid(Base(("ServiceAccountEmail", null), ("PrivateKey", null), ("ServiceAccountKeyFile", "C:\\keys\temp\\key.json")));
+            Assert.That(escaped.Message, Does.Contain("must be the path of the JSON key file").And.Contain("control character").And.Contain("write a backslash of a path as \\\\"));
+
             //ふつうのパスの失敗は、原因を調べる手がかりに、内側の例外を残す
             var missing = Path.Combine(Path.GetTempPath(), "clb-google-test-" + Guid.NewGuid().ToString("N") + ".json");
             var e3 = Invalid(Base(("ServiceAccountEmail", null), ("PrivateKey", null), ("ServiceAccountKeyFile", missing)));

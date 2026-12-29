@@ -304,7 +304,15 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Designer
                 //型か読み取り専用が変わった列と、型を決められずに文字にした列は、トーストでなく、閉じるまで残る窓で知らせる (知らないうちに、列の扱いが変わるため)
                 if (CreateUpdateMessage(results) is { } message)
                     MessageWindow.Show(message, IsJapanese ? "メタ情報の更新" : "Metadata update");
-                if (failure != null) MessageWindow.Show(failure.Message, IsJapanese ? "エラー" : "Error");
+                if (failure != null)
+                {
+                    //書き終えたデータソースがあれば、それも伝える (知らせる列が無いと、エラーの窓だけになり、ファイルを書き換えたことが分からない)
+                    var updated = results.Count == 0 ? string.Empty
+                        : (IsJapanese
+                            ? $"次のデータソースのメタ情報は更新しました: {string.Join(", ", results.Select(e => e.DataSourceName))}\r\n\r\n更新できなかったデータソースがあります:\r\n"
+                            : $"The metadata of these data sources has been updated: {string.Join(", ", results.Select(e => e.DataSourceName))}\r\n\r\nA data source could not be updated:\r\n");
+                    MessageWindow.Show(updated + failure.Message, IsJapanese ? "エラー" : "Error");
+                }
             }
             catch (Exception e)
             {

@@ -246,7 +246,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             using (new FileStream(MetadataPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
             {
                 var e = Assert.Throws<GoogleWorkspaceException>(() => GoogleSheetsMetadataFile.FromProject(_project).FindFieldProblems("GS", []))!;
-                Assert.That(e.Message, Does.Contain("googlesheets.GS.metadata.json").And.Contain("could not be read").And.Not.Contain(_project));
+                Assert.That(e.Message, Does.Contain("googlesheets.GS.metadata.json").And.Contain("could not be read").And.Not.Contain(_project).And.Not.Contain("App.zip"));
                 Assert.That(e.InnerException, Is.InstanceOf<IOException>());
 
                 Assert.That(Assert.ThrowsAsync<GoogleWorkspaceException>(() => connector.GetTableDefinitionAsync("Projects"))!.Message, Does.Contain("could not be read"));
@@ -260,6 +260,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         [Test]
         public async Task 読み取り専用のメタ情報のファイルは書けないと伝える()
         {
+            //Windows 以外では、読み取り専用のファイルも置き換えられる (置き換えは、フォルダーの権限だけを見る) ので、失敗を起こせない
+            if (!OperatingSystem.IsWindows()) Assert.Ignore("読み取り専用のファイルへの書き込みが失敗するのは、Windows だけです。");
             await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project);
             var before = File.ReadAllBytes(MetadataPath);
             File.SetAttributes(MetadataPath, FileAttributes.ReadOnly);

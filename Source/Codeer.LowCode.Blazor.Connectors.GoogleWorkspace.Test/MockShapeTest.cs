@@ -826,8 +826,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(_status, Is.EqualTo(400));
             Assert.That(_mock.GetSheet(Book, 7).Title, Is.EqualTo(title));
             Assert.That(_mock.DeveloperMetadataCount(Book), Is.EqualTo(1));
-            ReadMarked(id);
-            Assert.That(_status, Is.EqualTo(200));
+            //同じ ID の目印が、同じ行に付いたまま (合う目印が無いと、応答は spreadsheetId だけ)
+            Assert.That(ReadMarked(id)!["valueRanges"]![0]!["valueRange"]!["range"]!.GetValue<string>(), Does.EndWith("!A2:Z2"));
         }
 
         [Test]

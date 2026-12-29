@@ -1,4 +1,5 @@
 ﻿#Requires -Version 7.0
+
 <#
 .SYNOPSIS
     サンプルアプリ (Source/Example) を起動する。
@@ -133,8 +134,12 @@ $stampPath = Join-Path $serverProject 'obj/demo-build-commit.txt'
 #git が無い・リポジトリでない (ZIP で取った) ときは、コミットを見比べない (ビルドし直すのは -Rebuild のときだけ)
 $commit = ''
 if (Get-Command git -ErrorAction Ignore) {
-    $commit = [string](& git -C $exampleDirectory rev-parse HEAD 2>$null)
-    if ($LASTEXITCODE -ne 0) { $commit = '' }
+    #PowerShell 7.0・7.1 は、外のコマンドが標準エラーに書くと (リポジトリでないとき)、例外にする。それも、見比べない扱いにする
+    try {
+        $commit = [string](& git -C $exampleDirectory rev-parse HEAD 2>$null)
+        if ($LASTEXITCODE -ne 0) { $commit = '' }
+    }
+    catch { $commit = '' }
 }
 #空のファイル (書いている途中で止まった) は、Get-Content が何も返さない (メソッドを呼ぶとエラーになるので、文字に埋めてから整える)
 $builtCommit = if (Test-Path $stampPath) { "$(Get-Content -Raw $stampPath)".Trim() } else { '' }

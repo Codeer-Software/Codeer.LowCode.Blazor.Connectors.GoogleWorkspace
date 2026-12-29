@@ -84,8 +84,9 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         {
             //鍵の中身は、文言にも内側の例外にも入れない (ファイルを読みに行かない)
             if (IsKeyContent(path))
-                throw new GoogleWorkspaceException($"{owner}: ServiceAccountKeyFile must be the path of the JSON key file, not the content of the key " +
-                    "(to write the key itself, use ServiceAccountEmail and PrivateKey).");
+                throw new GoogleWorkspaceException($"{owner}: ServiceAccountKeyFile must be the path of the JSON key file, but the value is not a usable path: " +
+                    "it looks like the content of a key (it starts with '{', has -----BEGIN, or is very long), or it has a control character " +
+                    "(in a JSON settings file, write a backslash of a path as \\\\ or use /). To write the key itself, use ServiceAccountEmail and PrivateKey.");
             byte[] bytes;
             try
             {

@@ -381,8 +381,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 if (!text.StartsWith('=')) continue;
                 //タブを読んだときの値と同じ文字なら、数式でなく、文字として入っている値
                 if (readRow != null && readRow.TryGetValue(name, out var readValue) && readValue is string readText && string.Equals(readText, text, StringComparison.Ordinal)) continue;
-                throw new GoogleWorkspaceException($"The cell of row {rowNumber.ToString(CultureInfo.InvariantCulture)}, column '{name}' of table '{definition.Name}' has a formula, so it is not overwritten. " +
-                    "Update the Google Sheets metadata (the column becomes read-only).", GoogleWorkspaceErrorKind.InvalidRequest);
+                throw _connection.FormulaInWritableCell(definition, rowNumber, name);
             }
             return rowNumber;
         }

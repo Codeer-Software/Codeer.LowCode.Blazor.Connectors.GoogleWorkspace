@@ -596,7 +596,27 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             var token = new FakeHandler((_, _) => Html(HttpStatusCode.BadGateway));
             e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(token).GetSheetsAsync())!;
             Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.ServiceUnavailable));
-            Assert.That(e.Message, Does.Contain("could not sign in"));
+            //待てば直る失敗に、鍵を確かめる案内を付けない
+            Assert.That(e.Message, Does.Contain("could not sign in").And.Contain("Try again later").And.Not.Contain("private key"));
+        }
+
+        //絵文字を途中で切る数式の結果のような、.NET が文字に直せない文字 (片割れのサロゲートのエスケープ) が、応答にあるとき。モックは、この形を返せない
+        [Test]
+        public async Task 文字に直せないセルのある表は型の推定は通り読み出しは行と列を示して断る()
+        {
+            //手で入れた値のセル (userEnteredValue がある。無いと、配列数式の流し込み先に見える)
+            static string Cell(string text) => "{\"effectiveValue\":{\"stringValue\":\"" + text + "\"},\"userEnteredValue\":{\"stringValue\":\"" + text + "\"}}";
+            var grid = "{\"sheets\":[{\"properties\":{\"sheetId\":101,\"title\":\"Projects\",\"gridProperties\":{\"rowCount\":3,\"frozenRowCount\":1}},\"data\":[{\"rowData\":[" +
+                "{\"values\":[" + Cell("ProjectId") + "," + Cell("Name") + "]}," +
+                "{\"values\":[" + Cell("P1") + "," + Cell("ab\\ud83d") + "]}]}]}]}";
+            var connection = Create(Fake((_, _) => FakeHandler.Json(HttpStatusCode.OK, grid)));
+
+            var definition = await connection.GetTableDefinitionAsync("Projects");
+            Assert.That(definition.FindColumn("Name")!.Type, Is.EqualTo(SheetsColumnType.String));
+
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => connection.ReadTableAsync(definition))!;
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.InvalidRequest));
+            Assert.That(e.Message, Does.Contain("row 2").And.Contain("column 'Name'").And.Contain("cannot be read"));
         }
 
         [Test]
@@ -623,7 +643,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
 
             var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(fake).GetSheetsAsync())!;
             Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.Authentication));
-            Assert.That(e.Message, Does.Contain("Invalid JWT Signature").And.Contain("invalid_grant"));
+            Assert.That(e.Message, Does.Contain("Invalid JWT Signature").And.Contain("invalid_grant").And.Contain("Check the service account e-mail address and private key"));
             Assert.That(e.ErrorStatus, Is.EqualTo("invalid_grant"));
             Assert.That(fake.Requests.Where(r => !IsToken(r)), Is.Empty);
             AssertNoSecret(e);

@@ -103,7 +103,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             await updateLock.WaitAsync();
             try
             {
-                var bytes = Access(fileName, false, () => DesignDataFileManager.ReadProjectServerFile(projectDirectory, fileName));
+                var bytes = Access(fileName, false, false, () => DesignDataFileManager.ReadProjectServerFile(projectDirectory, fileName));
                 //読めない前のファイルを、黙って捨てない (直した型の KeepType が消える)。Parse の文言が、直すか消すかを案内する
                 var previous = bytes == null ? new() : Parse(bytes, fileName);
                 var notes = new List<GoogleSheetsTypeNote>();
@@ -117,7 +117,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 var written = Parse(content, fileName);
                 if (written.Count != tables.Count || written.Values.Sum(e => e.Count) != tables.Sum(e => e.SheetColumns.Count()))
                     throw new GoogleWorkspaceException($"The Google Sheets metadata file '{fileName}' could not be written correctly.");
-                Access(fileName, true, () => { DesignDataFileManager.WriteProjectServerFile(projectDirectory, fileName, content); return true; });
+                Access(fileName, true, false, () => { DesignDataFileManager.WriteProjectServerFile(projectDirectory, fileName, content); return true; });
                 //列は見出しの順のまま、表を名前の順にする (安定な並べ替え)
                 return new GoogleSheetsMetadataUpdateResult(connection.Settings.Name, GoogleSheetsColumnChange.Find(previous, tables), notes.OrderBy(e => e.Table, StringComparer.Ordinal).ToList());
             }
@@ -188,11 +188,12 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         public IReadOnlyList<GoogleSheetsFieldProblem> FindFieldProblems(string dataSourceName, IEnumerable<ModuleDesign> modules)
             => GoogleSheetsFieldProblem.Find(Load(dataSourceName), dataSourceName, modules);
 
-        //App.zip の名前は本体の配置の決まり (DesignDataFileManager が読む <フォルダ>/App.zip)
         //ファイルの読み書きの失敗 (ほかのプロセスが開いている・権限が無い・読み取り専用・コピーの途中の App.zip) を、コネクターの例外にする
         //(呼ぶ側は GoogleWorkspaceException だけを受ける。デザイナのデザインチェックは、ほかの例外を受ける所が無い)。
         //文言にパスは入れない (内側の例外には、.NET の文言のまま残る)。失敗しても、前に読んだ内容は覚えたままで、次の呼び出しで読み直す
-        static T Access<T>(string fileName, bool isWrite, Func<T> access)
+        T Access<T>(string fileName, bool isWrite, Func<T> access) => Access(fileName, isWrite, _isDeployedDesign, access);
+
+        static T Access<T>(string fileName, bool isWrite, bool isDeployedDesign, Func<T> access)
         {
             try
             {
@@ -202,11 +203,14 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             {
                 throw new GoogleWorkspaceException(isWrite
                     ? $"The Google Sheets metadata file '{fileName}' could not be written (the file is read-only or in use by another program, or the folder cannot be accessed)."
-                    : $"The Google Sheets metadata file '{fileName}' could not be read (the file, or App.zip of the deployed design, is in use by another program, is being copied, or cannot be accessed). Try again.",
+                    : isDeployedDesign
+                        ? $"The Google Sheets metadata file '{fileName}' could not be read from App.zip of the deployed design (App.zip is being copied, is in use by another program, is broken, or cannot be accessed). Try again; if this continues, deploy the design again."
+                        : $"The Google Sheets metadata file '{fileName}' could not be read (the file is in use by another program, or cannot be accessed). Try again.",
                     GoogleWorkspaceErrorKind.NotSupported, e);
             }
         }
 
+        //App.zip の名前は本体の配置の決まり (DesignDataFileManager が読む <フォルダ>/App.zip)
         (bool Exists, DateTime LastWriteTimeUtc, long Length) ZipStamp()
         {
             var zip = new FileInfo(Path.Combine(_directory, "App.zip"));
@@ -234,7 +238,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             }
             catch (JsonException e)
             {
-                throw new GoogleWorkspaceException($"The Google Sheets metadata file '{fileName}' cannot be read ({e.Path}). " +
+                throw new GoogleWorkspaceException($"The Google Sheets metadata file '{fileName}' cannot be read{(string.IsNullOrEmpty(e.Path) ? string.Empty : " (" + e.Path + ")")}. " +
                     "The property names are case-sensitive, and only Tables, Name, SheetId, Title, Key, Columns, Type, ReadOnly and KeepType can be used. " +
                     "Type must be one of String, Number, Date, DateTime and Bool. ReadOnly and KeepType must be true or false. " +
                     "Fix the file, or delete it and update the Google Sheets metadata again.", GoogleWorkspaceErrorKind.NotSupported);
