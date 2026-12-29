@@ -663,7 +663,6 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(notFound).GetSheetsAsync())!.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.NotFound));
         }
 
-        //API の要求と同じ: 言われた時間より早く送り直さない
         //Google のトークンの口の断りには、error がある。無い応答 (TokenUrl の誤りの 404・途中のプロキシのページ) に、鍵を確かめる案内を付けない
         [Test]
         public void トークンの口の応答がGoogleのものでなければ鍵でなくTokenUrlを案内する()
@@ -677,6 +676,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             AssertNoSecret(e);
         }
 
+        //API の要求と同じ: 言われた時間より早く送り直さない
         [Test]
         public void トークンの口のRetryAfterが長すぎれば待たずにエラー()
         {

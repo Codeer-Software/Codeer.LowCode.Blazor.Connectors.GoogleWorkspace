@@ -130,9 +130,9 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             {
                 var key = definition.FindColumn(binding.KeyColumn)
                     ?? throw new GoogleWorkspaceException($"Google Sheets data source '{dataSourceName}': the key column '{binding.KeyColumn}' of table '{name}' is not in the header row of the tab. " +
-                        "Check Sheets of the connection string, or update the Google Sheets metadata. " +
+                        "Check Sheets of the connection string (if the design has a Google Sheets metadata file, also update the Google Sheets metadata). " +
                         //見出しの上に題の行を挿し込まれたタブでは、題の行を見出しとして読むので、ここに来る
-                        "If rows were inserted above the header row of the tab, remove them, or change HeaderRow of the connection string, first.", GoogleWorkspaceErrorKind.NotFound);
+                        "If rows were inserted above the header row of the tab, remove them, or change HeaderRow of the connection string, before that.", GoogleWorkspaceErrorKind.NotFound);
                 if (key.IsReadOnly)
                     throw new GoogleWorkspaceException($"Google Sheets data source '{dataSourceName}': the key column '{binding.KeyColumn}' of table '{name}' has formulas. A key column must hold plain values.");
             }

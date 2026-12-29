@@ -247,7 +247,8 @@ dotnet build-server shutdown
 ### 接続 (`GoogleClient`)
 
 - トークン: JWT (iss・scope・aud = トークンの URL・iat・exp = 1 時間) を jwt-bearer で送る。期限の 5 分前まで持ち回る。トークンの口の 429・5xx・通信の失敗は 4 回までやり直す (`Retry-After` が 60 秒を超えたら待たない)。それでも 429・5xx なら `ServiceUnavailable` (文言は、後でやり直す案内)。
-  ほかの失敗は `Authentication`。鍵を確かめる案内は、Google が断ったとき (応答に `error` がある) だけで、`error` の無い応答 (`TokenUrl` の誤りの 404・途中のプロキシのページ・200 で `access_token` の無い応答) には、`TokenUrl` と途中のプロキシを確かめる案内を付ける。スコープは Sheets が `spreadsheets.readonly` (AllowWrite=false) / `spreadsheets`、Chat が `chat.bot`
+  ほかの失敗は `Authentication`。鍵を確かめる案内は、Google が断ったとき (応答に `error` がある) だけで、`error` も `access_token` も無い応答 (`TokenUrl` の誤りの 404・途中のプロキシのページ) には、`TokenUrl` と途中のプロキシを確かめる案内を付ける
+  (Google が、`error` なしで `access_token` を返さないのは、スコープの綴りを誤った JWT への、200 で `id_token` だけの応答。実測。スコープはコードの定数なので、設定からは起きない)。スコープは Sheets が `spreadsheets.readonly` (AllowWrite=false) / `spreadsheets`、Chat が `chat.bot`
 - やり直しを待つ間も、呼ぶ側の取り消し (`CancellationToken`) が効く (受け取るのは Chat の口だけ。本体の `IDataSourceConnector` には取り消しの口が無い)
 - 401 は 1 回だけトークンを取り直して、同じ要求を送り直す (位置で書く要求は、送り直さない。上の「書き込み」)。読み出しは 429・500 / 502 / 503 / 504・通信の失敗をやり直す (4 回まで。`Retry-After` が 60 秒を超えたら待たない)。書き込みは 429 だけ (位置で書く要求は、待つだけで、同じ要求を送り直さない。上の「書き込み」)
   実物の Sheets の 429 には `Retry-After` が無い。待つ時間は、自前の間隔になる: ふつうは 1・2・4 秒 + ゆらぎ (`GetBackoff`)。

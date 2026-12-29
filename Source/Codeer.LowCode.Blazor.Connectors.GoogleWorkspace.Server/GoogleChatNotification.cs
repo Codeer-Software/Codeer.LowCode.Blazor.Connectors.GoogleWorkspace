@@ -82,7 +82,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         public const string ServiceUnavailable = "ServiceUnavailable";
         /// <summary>
         /// 送ったが、投稿があるかを確かめられなかった (応答を受け取れなかった・Google の側の障害・成功の応答に投稿の名前が無かった・400 か 409 で断られた、の後に、投稿を読んでも分からなかった。
-        /// 409 の後は、投稿が無いと分かったときも、これ)。
+        /// 投稿を読んで、無いと分かったときも、これ。400 で断られた後だけは、無いと分かれば <see cref="Rejected"/>)。
         /// </summary>
         public const string NotConfirmed = "NotConfirmed";
         /// <summary>呼び出し側が取り消した。</summary>
