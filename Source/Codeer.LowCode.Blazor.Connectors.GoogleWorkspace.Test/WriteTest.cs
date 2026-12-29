@@ -773,6 +773,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
                 var e = FindException(result.Exception)!;
                 Assert.That(e.Message, Does.Contain("has a formula").And.Contain("Nothing was written").And.Contain("Update the Google Sheets metadata").And.Not.Contain("reads the columns again"));
                 Assert.That(_h.WriteRequests, Is.Empty);
+                Assert.That(_h.MarkerCount, Is.EqualTo(0));
             }
             finally
             {

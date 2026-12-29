@@ -261,6 +261,9 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.DesignerTest
             var message = designer.WaitForMessageWindowAndClose(Timeout);
             TestContext.WriteLine("更新のエラー: " + message);
             Assert.That(message, Does.Contain("Broken").And.Contain("SpreadsheetId"));
+            //更新できたデータソースと、できなかったデータソースの名前も出る
+            Assert.That(message, Does.Contain("更新しました: " + DataSource).Or.Contain("has been updated: " + DataSource));
+            Assert.That(message, Does.Contain("更新できませんでした: Broken").Or.Contain("could not be updated: Broken"));
             Assert.That(designer.GetOtherVisibleWindows(), Is.Empty);
 
             //正しいデータソースは、更新されている

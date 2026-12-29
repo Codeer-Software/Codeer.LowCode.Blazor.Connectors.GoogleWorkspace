@@ -28,7 +28,9 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// デザイナは <see cref="GoogleSheetsMetadataFile.FromProject"/>、Web アプリは <see cref="GoogleSheetsMetadataFile.FromDeployedDesign"/>。
         /// null なら表ごとに最初の 1 回、スプレッドシートから作る。作った定義は接続が持ち、読み出しで見出しの行が定義と違うと分かったときに捨てる
         /// (その読み出しは例外で終わり、次の読み出しで作り直す。定義より右に列が足されただけのときは、定義と違うことにならないので、作り直さない。
-        /// 足された列は、アプリを起動し直すか、見出しの変更で定義を作り直すまで、表の定義に出ない)。
+        /// 足された列は、アプリを起動し直すか、定義を作り直すまで、表の定義に出ない)。
+        /// 更新の前の確かめで、書ける列の見出しのセルか、書くセルが数式だと分かったときも、定義を捨てる (その更新は例外で終わる。
+        /// 作り直した定義では、その列は列ごと読み取り専用になり、ほかの行のその列の更新は断られ、追加はその列を書かない。アプリを起動し直したときと同じ)。
         /// </param>
         public GoogleSheetsConnector(GoogleSheetsConnection connection, GoogleSheetsMetadataFile? metadataFile = null)
         {

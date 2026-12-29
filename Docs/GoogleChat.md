@@ -177,9 +177,11 @@ new MentionApi(SystemConfig.Instance.Mail, MailSenderTable.Create, null, Mention
 //届け方の対応表 (別のファイル。Example は Extras/MentionNotifierTable.cs)
 public static class MentionNotifierTable
 {
+    //作るのに失敗したとき (鍵のファイルが読めないなど) は、失敗を持ち続けずに、次に呼ばれたときに作り直す (PublicationOnly)
     static readonly Lazy<IPersonalNotifier> _googleChat = new(() => new GoogleChatMentionNotifier(
         new GoogleChatNotifier(/* GoogleChatSettings。上の「設定」 */),
-        new GoogleChatMentionNotifierSettings { LinkFormat = "https://app.example.com/Main/{ModuleName}/{RecordId}" }));
+        new GoogleChatMentionNotifierSettings { LinkFormat = "https://app.example.com/Main/{ModuleName}/{RecordId}" }),
+        LazyThreadSafetyMode.PublicationOnly);
 
     public static IPersonalNotifier? Create(string name) => name switch
     {
@@ -216,7 +218,7 @@ public static class MentionNotifierTable
 | `Failed` | 送れなかった。宛先が `users/数字` でない (`InvalidDestination`)・その人が Chat アプリとの DM を開いていない (`DirectMessageNotFound`)・リンクが許可したオリジンでない (`LinkNotAllowed`)・メンション以外の種類の通知、など |
 | `Unknown` | 送ったが応答を受け取れず、投稿があるかも確かめられなかった (`NotConfirmed`)。投稿の要求の途中で取り消された (`Canceled`) |
 
-- ログの行は `Mention notification by 'GoogleChat' to user '<ユーザーの Id>' failed: Failed: Google Chat: DirectMessageNotFound (…)` の形です。理由は、理由のコード (上の「結果」の表) と短い説明だけで、**宛先の値・鍵・トークン・Google の文言は入りません** (題とリンクを自分の関数で作る設定にして、その関数が例外を投げたときだけは、その例外の文言が入ります)
+- ログの行は `Mention notification by 'GoogleChat' to user '<ユーザーの Id>' failed: Failed: Google Chat: DirectMessageNotFound (…)` の形です。理由は、理由のコード (上の「結果」の表) と短い説明だけで、**宛先の値・鍵・トークン・Google の文言は入りません** (題とリンクを作る所が例外を投げたときだけは、その例外の文言が入ります。自分の関数で作る設定なら、その関数の例外の文言です)
 - 投稿の ID は、呼ばれるたびに新しく作ります (Extras は 1 人につき 1 回だけ呼び、送り直しません)。応答が届かなかったときは、`GoogleChatNotifier` がその ID で投稿を読んで確かめます
 - 回数の上限で断られたとき (429) は、`GoogleChatNotifier` の中で待って送り直します。Extras は時間の上限を掛けないので、1 人への送信が分の単位で掛かることがあります
 - 宛先の項目が空の人には、届け方が呼ばれません (Extras の動き。ログにも出ません)

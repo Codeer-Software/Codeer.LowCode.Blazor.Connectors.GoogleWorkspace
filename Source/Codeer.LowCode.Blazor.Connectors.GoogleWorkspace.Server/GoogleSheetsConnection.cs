@@ -243,6 +243,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// <summary>
         /// 表の定義をスプレッドシートから作る (メタ情報のファイルを使わないとき)。表ごとに最初の 1 回だけ作って、接続が生きている間持つ。
         /// 読み出しで、見出しの行がこの定義と違うと分かったら捨てて、次に呼ばれたときに作り直す (<see cref="HeaderChanged"/>)。
+        /// 更新の前の確かめで、書ける列の見出しか、書くセルが数式だと分かったときも、捨てる (<see cref="HeaderFormulaInWritableColumn"/>・<see cref="FormulaInWritableCell"/>。作り直すと、その列は列ごと読み取り専用になる)。
         /// </summary>
         internal async Task<SheetsTableDefinition> GetTableDefinitionAsync(string table)
         {
@@ -567,9 +568,9 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 GoogleWorkspaceErrorKind.InvalidRequest);
         }
 
-        //見出しの行 (HeaderRow) が空のとき。見出しの上に行を挿し込まれて、見出しが下へずれたときも、ここに来る
+        //見出しの行 (HeaderRow) が空のとき・タブの行が HeaderRow より少ないとき。見出しの上に行を挿し込まれて、見出しが下へずれたときも、ここに来る
         GoogleWorkspaceException HeaderMissing(string table)
-            => new($"{Owner}: the tab of table '{table}' has no header row (row {Settings.HeaderRow.ToString(CultureInfo.InvariantCulture)} is empty). Write the column names in that row. " +
+            => new($"{Owner}: the tab of table '{table}' has no header row (row {Settings.HeaderRow.ToString(CultureInfo.InvariantCulture)} is empty or is not in the tab). Write the column names in that row. " +
                 "If rows were inserted above the header row, remove them, or change HeaderRow of the connection string to the row of the column names.", GoogleWorkspaceErrorKind.InvalidRequest);
 
         // ---------------------------------------------------------------- 読み出し

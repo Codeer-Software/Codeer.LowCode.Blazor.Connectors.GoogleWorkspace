@@ -154,10 +154,14 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                     var kind = status == 429 || 500 <= status ? GoogleWorkspaceErrorKind.ServiceUnavailable : GoogleWorkspaceErrorKind.Authentication;
                     throw new GoogleWorkspaceException($"{_service}: could not sign in to Google with the service account, so nothing was sent to Google" +
                         $"{(string.IsNullOrEmpty(detail) ? string.Empty : ": " + detail)} (HTTP {status.ToString(CultureInfo.InvariantCulture)}{(string.IsNullOrEmpty(error) ? string.Empty : ", " + error)}). " +
-                        //429・5xx は、鍵の誤りではない (待てば直る)。鍵を確かめる案内は、断られたときだけ
-                        (kind == GoogleWorkspaceErrorKind.Authentication
-                            ? "Check the service account e-mail address and private key, and that the key is not disabled."
-                            : "Google is throttling the sign-in or is temporarily unavailable. Try again later."), kind, response.StatusCode, error);
+                        //429・5xx は、鍵の誤りではない (待てば直る)。鍵を確かめる案内は、Google が断ったとき (応答に error がある) だけ。
+                        //error の無い応答 (TokenUrl の誤りの 404・途中のプロキシの 403 や 302・200 で access_token の無い応答) は、Google のトークンの口の答えではない
+                        (kind != GoogleWorkspaceErrorKind.Authentication
+                            ? "Google is throttling the sign-in or is temporarily unavailable. Try again later."
+                            : !string.IsNullOrEmpty(error)
+                                ? "Check the service account e-mail address and private key, and that the key is not disabled."
+                                : "The response is not the one the token endpoint of Google returns. Check TokenUrl of the settings (if it is set) and any proxy between the application and Google."),
+                        kind, response.StatusCode, error);
                 }
             }
         }

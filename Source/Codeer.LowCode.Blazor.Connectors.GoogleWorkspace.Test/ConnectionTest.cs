@@ -664,6 +664,19 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         //API の要求と同じ: 言われた時間より早く送り直さない
+        //Google のトークンの口の断りには、error がある。無い応答 (TokenUrl の誤りの 404・途中のプロキシのページ) に、鍵を確かめる案内を付けない
+        [Test]
+        public void トークンの口の応答がGoogleのものでなければ鍵でなくTokenUrlを案内する()
+        {
+            var fake = new FakeHandler((_, _) => new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("<html>Not Found</html>", Encoding.UTF8, "text/html") });
+
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(fake).GetSheetsAsync())!;
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.Authentication));
+            Assert.That(e.Message, Does.Contain("could not sign in").And.Contain("HTTP 404").And.Contain("TokenUrl").And.Not.Contain("private key"));
+            Assert.That(fake.Requests, Has.Count.EqualTo(1));
+            AssertNoSecret(e);
+        }
+
         [Test]
         public void トークンの口のRetryAfterが長すぎれば待たずにエラー()
         {

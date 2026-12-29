@@ -752,10 +752,29 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
 
             //定義を作り直す次の読み出しは、見出しの行が空
             var missing = FindException(Assert.CatchAsync(() => _h.ListAsync("Project", null)))!;
-            Assert.That(missing.Message, Does.Contain("has no header row (row 1 is empty)").And.Contain("rows were inserted above the header row").And.Contain("HeaderRow of the connection string"));
+            Assert.That(missing.Message, Does.Contain("has no header row (row 1 is empty").And.Contain("rows were inserted above the header row").And.Contain("HeaderRow of the connection string"));
         }
 
-        //絵文字を途中で切る数式 (LEFT・MID) の結果は、片割れのサロゲート。エスケープで届くと、.NET は文字に直せない (GetString が InvalidOperationException)
+        //キーのある表で、見出しの上に題の行を挿し込まれると、定義を作り直す 2 回目からは、題の行を見出しとして読むので、「キーの列が見出しに無い」になる。そこでも、上の行と HeaderRow を言う
+        [Test]
+        public async Task 見出しの上に題の行を挿し込まれたときもキーの列の文言で上の行とHeaderRowを案内する()
+        {
+            Assert.That(await _h.ListAsync("Project", null), Has.Count.EqualTo(3));
+            _h.EditSheet(MockHarness.ProjectsSheet, s =>
+            {
+                s.Rows.Insert(0, new());
+                s.SetCell(1, 0, MockHarness.Cell("案件の一覧"));
+            });
+
+            var changed = FindException(Assert.CatchAsync(() => _h.ListAsync("Project", null)))!;
+            Assert.That(changed.Message, Does.Contain("header row (row 1)").And.Contain("rows were inserted above the header row"));
+
+            var key = FindException(Assert.CatchAsync(() => _h.ListAsync("Project", null)))!;
+            Assert.That(key.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.NotFound));
+            Assert.That(key.Message, Does.Contain("key column 'ProjectId'").And.Contain("rows were inserted above the header row").And.Contain("HeaderRow of the connection string"));
+        }
+
+        //絵文字を途中で切る数式 (LEFT・MID) の結果は、片割れのサロゲートになる見込み (実物では見ていない)。エスケープで届くと、.NET は文字に直せない (GetString が InvalidOperationException)
         [TestCase(SheetsColumnType.String)]
         [TestCase(SheetsColumnType.Number)]
         public void 文字に直せないセルは行と列を示して断る(SheetsColumnType type)

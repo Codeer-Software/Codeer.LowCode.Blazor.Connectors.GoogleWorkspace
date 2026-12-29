@@ -274,6 +274,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Designer
                 //書き終えたファイルの分は、表の定義を読み直して、知らせを出す
                 var results = new List<GoogleSheetsMetadataUpdateResult>();
                 Exception? failure = null;
+                var failed = new List<string>();
                 var count = 0;
                 //一覧は、始めたときの写しを回す (更新を待っている間に、設定の画面で一覧を変えられても、止まらない)
                 foreach (var dataSource in environment.GetDesignerSettings().DataSources.ToList())
@@ -290,6 +291,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Designer
                     {
                         count++;
                         failure ??= e;
+                        failed.Add(dataSource.Name);
                     }
                 }
                 if (count == 0)
@@ -306,12 +308,18 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Designer
                     MessageWindow.Show(message, IsJapanese ? "メタ情報の更新" : "Metadata update");
                 if (failure != null)
                 {
+                    //更新できなかったデータソースの名前を出す (失敗の文言に、名前が無いことがある)。エラーの文言は、最初の 1 件。
                     //書き終えたデータソースがあれば、それも伝える (知らせる列が無いと、エラーの窓だけになり、ファイルを書き換えたことが分からない)
-                    var updated = results.Count == 0 ? string.Empty
-                        : (IsJapanese
-                            ? $"次のデータソースのメタ情報は更新しました: {string.Join(", ", results.Select(e => e.DataSourceName))}\r\n\r\n更新できなかったデータソースがあります:\r\n"
-                            : $"The metadata of these data sources has been updated: {string.Join(", ", results.Select(e => e.DataSourceName))}\r\n\r\nA data source could not be updated:\r\n");
-                    MessageWindow.Show(updated + failure.Message, IsJapanese ? "エラー" : "Error");
+                    var updatedNames = string.Join(", ", results.Select(e => e.DataSourceName));
+                    var failedNames = string.Join(", ", failed);
+                    var text = IsJapanese
+                        ? (results.Count == 0 ? string.Empty : $"次のデータソースのメタ情報は更新しました: {updatedNames}\r\n\r\n") +
+                            $"次のデータソースは更新できませんでした: {failedNames}\r\n\r\n{failure.Message}" +
+                            (failed.Count < 2 ? string.Empty : "\r\n\r\n(エラーは、最初の 1 件だけを出しています。)")
+                        : (results.Count == 0 ? string.Empty : $"The metadata of these data sources has been updated: {updatedNames}\r\n\r\n") +
+                            $"These data sources could not be updated: {failedNames}\r\n\r\n{failure.Message}" +
+                            (failed.Count < 2 ? string.Empty : "\r\n\r\n(Only the first error is shown.)");
+                    MessageWindow.Show(text, IsJapanese ? "エラー" : "Error");
                 }
             }
             catch (Exception e)

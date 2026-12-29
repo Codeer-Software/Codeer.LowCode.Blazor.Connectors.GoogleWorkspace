@@ -200,7 +200,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             var (connector, _) = _h.CreateIO(MockHarness.ConnectionString(sheets: "Projects:101:Code"));
 
             var e = FindException(Assert.CatchAsync(() => connector.GetTableDefinitionAsync("Projects")))!;
-            Assert.That(e.Message, Does.Contain("'Code'"));
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.NotFound));
+            Assert.That(e.Message, Does.Contain("'Code'").And.Contain("Check Sheets of the connection string"));
         }
 
         [Test]
@@ -288,7 +289,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
 
             var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => connector.GetTableDefinitionAsync("Projects"))!;
 
-            Assert.That(e.Message, Does.Contain("could not be read").And.Contain("App.zip").And.Not.Contain(_project));
+            Assert.That(e.Message, Does.Contain("could not be read from App.zip").And.Contain("deploy the design again").And.Not.Contain(_project));
             Assert.That(e.InnerException, Is.InstanceOf<InvalidDataException>());
         }
 

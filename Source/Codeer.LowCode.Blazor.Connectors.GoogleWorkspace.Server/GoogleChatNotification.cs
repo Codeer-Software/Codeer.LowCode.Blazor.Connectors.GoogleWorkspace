@@ -81,7 +81,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// <summary>Google Chat・通信の障害で送れなかった (送っていない)。</summary>
         public const string ServiceUnavailable = "ServiceUnavailable";
         /// <summary>
-        /// 送ったが、投稿があるかを確かめられなかった (応答を受け取れなかった・Google の側の障害・成功の応答に投稿の名前が無かった、の後に、投稿を読んでも分からなかった)。
+        /// 送ったが、投稿があるかを確かめられなかった (応答を受け取れなかった・Google の側の障害・成功の応答に投稿の名前が無かった・400 か 409 で断られた、の後に、投稿を読んでも分からなかった。
+        /// 409 の後は、投稿が無いと分かったときも、これ)。
         /// </summary>
         public const string NotConfirmed = "NotConfirmed";
         /// <summary>呼び出し側が取り消した。</summary>

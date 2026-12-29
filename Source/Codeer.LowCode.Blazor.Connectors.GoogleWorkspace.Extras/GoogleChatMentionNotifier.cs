@@ -109,7 +109,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Extras
             GoogleChatReasonCodes.InvalidDestination => $"{reasonCode} (the recipient address must be the resource name of the Google Chat user, users/<number>. An email address cannot be used.)",
             GoogleChatReasonCodes.DirectMessageNotFound => $"{reasonCode} (the recipient has no direct message with the Chat app. The recipient must open the Chat app in Google Chat first. If the recipient has done so, check that the address is the users/<number> of the recipient.)",
             GoogleChatReasonCodes.LinkNotAllowed => $"{reasonCode} (the link must be https and its origin must be in AllowedLinkOrigins of the Google Chat settings.)",
-            GoogleChatReasonCodes.InvalidTopic => $"{reasonCode} (the topic text is empty, or contains '<', '>' or a control character other than a line break.)",
+            GoogleChatReasonCodes.InvalidTopic => $"{reasonCode} (the topic text is empty, or contains '<', '>' or a control character other than a line feed (\\n).)",
             null or "" => "failed.",
             _ => reasonCode,
         };
