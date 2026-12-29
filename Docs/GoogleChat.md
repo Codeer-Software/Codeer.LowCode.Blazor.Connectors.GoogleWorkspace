@@ -93,7 +93,8 @@ var result = await notifier.SendAsync(new GoogleChatNotification(
 - 送りすぎで断られたとき (HTTP 429) は、待ってから送り直します (4 回まで。Google が待つ時間を指定すれば、それを待ちます。60 秒を超える指定は、待たずに `Failed`・`Throttled`)。
   指定が無いときは、合わせて 7 秒ほど、1 分ごとの割り当てで断られたときは、合わせて 30 秒ほど待ちます (その間、`SendAsync` は戻りません)。
   DM を探す要求と、投稿があるかを確かめる要求は、読むだけなので、Google の側の障害と通信の失敗でもやり直します
-- 投稿の応答が届かない・Google がサーバーのエラーを返したときは、送り直さずに、`MessageId` で投稿を読んで確かめます。あれば `Sent`、無い・確かめられなければ `Unknown` (`NotConfirmed`)
+- 投稿の応答が届かない・Google がサーバーのエラーを返したときは、送り直さずに、`MessageId` で投稿を読んで確かめます。あれば `Sent`、無い・確かめられなければ `Unknown` (`NotConfirmed`)。
+  成功の応答でも、投稿の名前が入っていないとき (途中のプロキシやフィルターが、別のページを返したとき) は、同じように確かめます (送れたことにしません)
 - 同じ `MessageId` の投稿が既にあるとき (`RequestId` だけが違う送り直し) も、読んで確かめて `Sent` を返します。断られて、投稿も無ければ `Failed` (`Rejected`)。
   `RequestId` も同じ送り直しは、Google が初めの投稿をそのまま返します (本文を変えても、初めの投稿のまま)
 - 無いスペースへ送ると `Failed` (`Forbidden`)。Chat アプリのいないスペースと、理由のコードでは見分けられません (Google が、どちらにも「権限が無い」と答えるためです。`SpaceNotFound` は、Google が「無い」と答えたときの理由です)。
@@ -213,7 +214,7 @@ public static class MentionNotifierTable
 |---|---|
 | `Sent` | Google Chat が投稿を受け付けた (通知が出たか・読まれたかではありません。上の「制限」) |
 | `Failed` | 送れなかった。宛先が `users/数字` でない (`InvalidDestination`)・その人が Chat アプリとの DM を開いていない (`DirectMessageNotFound`)・リンクが許可したオリジンでない (`LinkNotAllowed`)・メンション以外の種類の通知、など |
-| `Unknown` | 送ったが応答を受け取れず、投稿があるかも確かめられなかった (`NotConfirmed`) |
+| `Unknown` | 送ったが応答を受け取れず、投稿があるかも確かめられなかった (`NotConfirmed`)。投稿の要求の途中で取り消された (`Canceled`) |
 
 - ログの行は `Mention notification by 'GoogleChat' to user '<ユーザーの Id>' failed: Failed: Google Chat: DirectMessageNotFound (…)` の形です。理由は、理由のコード (上の「結果」の表) と短い説明だけで、**宛先の値・鍵・トークン・Google の文言は入りません**
 - 投稿の ID は、呼ばれるたびに新しく作ります (Extras は 1 人につき 1 回だけ呼び、送り直しません)。応答が届かなかったときは、`GoogleChatNotifier` がその ID で投稿を読んで確かめます
@@ -239,7 +240,7 @@ public static class MentionNotifierTable
 
 確かめていないこと:
 
-- Google が、送りすぎ (429) とサーバーのエラー (5xx) を返したときの動き (テスト用のモックで確かめただけです)。待つ間が 4 秒・8 秒・16 秒になる形の応答を、Google Chat が返すか
+- Google が、送りすぎ (429) とサーバーのエラー (5xx) を返したときの動き (テスト用のモックで確かめただけです)。長く待つ形 (合わせて 30 秒ほど) になる、1 分ごとの割り当ての応答を、Google Chat が返すか
 - Google が、無いスペースに「無い」と答える形 (理由のコード `SpaceNotFound`)
 - 題の `~文字~` と `` `文字` `` が書式になること (Google の資料によります)
 - スマートフォンで、投稿のリンクを開いたときの動き

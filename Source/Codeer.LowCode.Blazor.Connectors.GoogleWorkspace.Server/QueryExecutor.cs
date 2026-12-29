@@ -406,7 +406,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             }
             catch (ArgumentOutOfRangeException)
             {
-                //日時の範囲の端の値 (0001 年の日付を、年度の始まりの月だけ戻す・週の始まりへ戻す、9999 年の末の日時に時差を足す)
+                //日時の範囲の端の値 (0001 年の日付を、年度の始まりの月だけ戻す・9999 年の末の日時に時差を足す)。
+                //四半期では、期間の始まりが範囲の中でも、月を戻す途中で範囲を出れば、ここに来る (0001 年の 1〜3 月を、4 月始まりの年度で丸めるとき)
                 throw new GoogleWorkspaceException($"The date '{c.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}' cannot be grouped by a period of a date (the start of the period is out of the range of dates).",
                     GoogleWorkspaceErrorKind.InvalidRequest);
             }

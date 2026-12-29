@@ -435,5 +435,67 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(broken.Message, Does.Not.Contain(TestKeys.KeyFragment[..10]));
             Assert.That(broken.InnerException, Is.Null);
         }
+
+        // ---------------------------------------------------------------- 偽物の HTTP (モックが返さない形)
+
+        //手前のプロキシやフィルターが、200 で別の本文 (遮断のページ) を返す形。届いていない通知を「送れた」にしない
+        static GoogleChatNotifier Fake(Func<FakeRequest, HttpResponseMessage> api, out FakeHandler handler)
+        {
+            handler = new FakeHandler((request, _) => request.Uri.Host == "token.example.test" ? FakeHandler.Token() : api(request));
+            var settings = new GoogleChatSettings
+            {
+                ServiceAccountEmail = TestKeys.Email,
+                PrivateKey = TestKeys.PrivateKeyPem,
+                AllowedSpaces = ["spaces/mock-team-0001"],
+                AllowedLinkOrigins = ["https://app.example.com"],
+                ApiUrl = "https://chat.example.test/",
+                TokenUrl = "https://token.example.test/token",
+            };
+            return new GoogleChatNotifier(settings, handler) { Delay = (_, _) => Task.CompletedTask };
+        }
+
+        static HttpResponseMessage Html() => new(System.Net.HttpStatusCode.OK) { Content = new StringContent("<html><body>Blocked</body></html>", System.Text.Encoding.UTF8, "text/html") };
+
+        [Test]
+        public async Task 投稿の二百の応答に投稿の名前が無ければ送れたことにしない()
+        {
+            var notifier = Fake(_ => Html(), out var handler);
+
+            var result = await notifier.SendAsync(Notification(new ChatSpace("spaces/mock-team-0001")));
+
+            Assert.That(result.Status, Is.EqualTo(GoogleChatNotificationStatus.Unknown));
+            Assert.That(result.ReasonCode, Is.EqualTo(GoogleChatReasonCodes.NotConfirmed));
+            Assert.That(result.MessageName, Is.Null);
+            //投稿は 1 回だけ送り、その後に、投稿を読んで確かめている
+            var chat = handler.Requests.Where(e => e.Uri.Host == "chat.example.test").ToList();
+            Assert.That(chat.Select(e => e.Method.Method), Is.EqualTo(new[] { "POST", "GET" }));
+            Assert.That(chat[1].Uri.AbsolutePath, Is.EqualTo("/v1/spaces/mock-team-0001/messages/client-mention-0001"));
+        }
+
+        [Test]
+        public async Task 投稿の応答に名前が無くても読んで投稿があればSent()
+        {
+            var notifier = Fake(request => request.Method == HttpMethod.Post
+                ? FakeHandler.Json(System.Net.HttpStatusCode.OK, "{}")
+                : FakeHandler.Json(System.Net.HttpStatusCode.OK, "{\"name\":\"spaces/mock-team-0001/messages/client-mention-0001\"}"), out _);
+
+            var result = await notifier.SendAsync(Notification(new ChatSpace("spaces/mock-team-0001")));
+
+            Assert.That(result.Status, Is.EqualTo(GoogleChatNotificationStatus.Sent));
+            Assert.That(result.MessageName, Is.EqualTo("spaces/mock-team-0001/messages/client-mention-0001"));
+        }
+
+        [Test]
+        public async Task DMを引く二百の応答に名前が無ければDMが無いことにしない()
+        {
+            var notifier = Fake(_ => Html(), out var handler);
+
+            var result = await notifier.SendAsync(Notification(new ChatDirect(User1)));
+
+            Assert.That(result.Status, Is.EqualTo(GoogleChatNotificationStatus.Failed));
+            Assert.That(result.ReasonCode, Is.EqualTo(GoogleChatReasonCodes.ServiceUnavailable));
+            //投稿は送っていない
+            Assert.That(handler.Requests.Count(e => e.Method == HttpMethod.Post && e.Uri.Host == "chat.example.test"), Is.EqualTo(0));
+        }
     }
 }

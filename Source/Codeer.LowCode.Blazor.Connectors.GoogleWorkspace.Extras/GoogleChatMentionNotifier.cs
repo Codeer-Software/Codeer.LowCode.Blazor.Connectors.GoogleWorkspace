@@ -61,6 +61,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Extras
         /// 通知を 1 つ送る。失敗しても例外を投げずに結果で返す (取り消したときも、結果で返す: 送る前なら失敗、投稿の要求の途中なら、届いたか分からない)。
         /// 絞られたとき (429) は <see cref="GoogleChatNotifier"/> が待って送り直すので、返るまでに分の単位で掛かることがある。
         /// 失敗の理由 (<see cref="PersonalNotifyResult.Message"/>) は、理由のコード (<see cref="GoogleChatReasonCodes"/>) と説明だけ (宛先・鍵・トークンは入らない)。
+        /// ホストが渡した、題とリンクを作る口が例外を投げたときだけは、その例外の文言が入る (ホストのコードの文言)。
         /// </summary>
         public async Task<PersonalNotifyResult> SendAsync(PersonalNotification notification, CancellationToken cancellationToken)
         {

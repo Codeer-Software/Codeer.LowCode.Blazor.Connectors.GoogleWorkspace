@@ -175,6 +175,31 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(e3.InnerException, Is.Not.Null);
         }
 
+        //鍵の中身らしい値の見分けが、正しいパスを断らない。項目の名前 (private_key) は、ファイルの名前にも使われる (/run/secrets/private_key)
+        [Test]
+        public void 名前にprivate_keyのある鍵のファイルを読める()
+        {
+            var directory = Path.Combine(Path.GetTempPath(), "clb-gs-key-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            try
+            {
+                foreach (var fileName in new[] { "private_key", "google_Private_Key.json", "{key}.json" })
+                {
+                    var path = Path.Combine(directory, fileName);
+                    File.WriteAllText(path, KeyFileJson(TestKeys.PrivateKeyPem));
+
+                    var settings = Read(Base(("ServiceAccountEmail", null), ("PrivateKey", null), ("ServiceAccountKeyFile", path)))!;
+                    settings.Validate();
+                    Assert.That(settings.CreateServiceAccount().Email, Is.EqualTo(TestKeys.Email));
+                    Assert.That(GoogleSheetsConnection.FromDataSources([KeyFileDataSource("GS-" + Guid.NewGuid().ToString("N"), path)]), Has.Count.EqualTo(1));
+                }
+            }
+            finally
+            {
+                Directory.Delete(directory, true);
+            }
+        }
+
         [Test]
         public void JSONの鍵のファイルから読む()
         {
@@ -337,6 +362,27 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
                 var second = Connect();
                 Assert.That(second, Is.Not.SameAs(first));
                 Assert.That(Connect(), Is.SameAs(second));
+
+                //リンクを、日時と大きさが同じ別のファイル (別の鍵) へ付け替える
+                var target2 = Path.Combine(directory, "target2.json");
+                using (var other = System.Security.Cryptography.RSA.Create(2048))
+                {
+                    var content = KeyFileJson(other.ExportPkcs8PrivateKeyPem());
+                    var length = Math.Max(content.Length, File.ReadAllText(target).Length);
+                    File.WriteAllText(target, File.ReadAllText(target).PadRight(length));
+                    File.WriteAllText(target2, content.PadRight(length));
+                }
+                File.SetLastWriteTimeUtc(target, time.AddMinutes(2));
+                File.SetLastWriteTimeUtc(target2, time.AddMinutes(2));
+                var third = Connect();
+                Assert.That(new FileInfo(target2).Length, Is.EqualTo(new FileInfo(target).Length));
+                File.Delete(link);
+                File.CreateSymbolicLink(link, target2);
+                var fourth = Connect();
+                Assert.That(fourth, Is.Not.SameAs(third));
+                Assert.That(Connect(), Is.SameAs(fourth));
+                File.Delete(link);
+                File.CreateSymbolicLink(link, target);
 
                 //先が無くなったら、前の接続を返さずに例外
                 File.Delete(target);

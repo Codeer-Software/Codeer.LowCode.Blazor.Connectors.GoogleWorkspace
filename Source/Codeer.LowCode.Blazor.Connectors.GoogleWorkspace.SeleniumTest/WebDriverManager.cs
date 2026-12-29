@@ -156,6 +156,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest
             SaveFailure(driver, server);
         }
 
+        static int _screenshotNumber;
+
         /// <summary>
         /// スクリーンショット (driver) とサーバーの出力 (server) を残す。テストの本体の catch から呼ぶ
         /// (本体の中では、時間切れなどの例外が、まだテストの結果に記録されていないので、結果を見て決める <see cref="FailedCleanup()"/> は何も残さない)。
@@ -169,7 +171,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest
                     var dir = Path.Combine(AppContext.BaseDirectory, "TestResults");
                     Directory.CreateDirectory(dir);
                     var name = string.Join("_", TestContext.CurrentContext.Test.FullName.Split(Path.GetInvalidFileNameChars()));
-                    var path = Path.Combine(dir, $"{name}_{DateTime.Now:yyyyMMdd_HHmmss}.png");
+                    //同じテストが、本体の catch (そのテストのブラウザ) と TearDown (共有のブラウザ) の 2 回残すことがあるので、名前に通し番号を付ける (同じ秒でも上書きしない)
+                    var path = Path.Combine(dir, $"{name}_{DateTime.Now:yyyyMMdd_HHmmss}_{Interlocked.Increment(ref _screenshotNumber)}.png");
                     shot.GetScreenshot().SaveAsFile(path);
                     TestContext.AddTestAttachment(path);
                 }

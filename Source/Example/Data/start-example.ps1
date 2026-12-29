@@ -8,7 +8,7 @@
     -Mock のときは、モック (Source/GoogleWorkspace.Mock。先に起動しておく) につなぐ接続文字列を作る (サービス アカウントの鍵はその場で作る使い捨て)。
     -Mock でなければ、デザイナの設定 (Design/designer.settings.Development.json) の ConnectionStrings:GoogleSheets を使い、
     無ければ (ファイルが無い・ファイルにその項目が無い)、既にある環境変数を使う。
-    接続文字列は表示しない。
+    どちらを使ったかを 1 行表示する (接続文字列は表示しない)。
 
     メンションの通知を Google Chat に送るとき (Docs/Example.md の「メンションの通知を Google Chat に送る」) は、Chat アプリのサービス アカウントの鍵を、
     環境変数 GoogleChat__ServiceAccountKeyFile (か GoogleChat__ServiceAccountEmail と GoogleChat__PrivateKey) で渡す。鍵が無ければ、通知は送らない (ほかは動く)。
@@ -18,6 +18,7 @@
 
     リポジトリを取り直した後の最初の起動では、差分なしでビルドし直す (前のビルドの中間ファイルが残ったまま差分ビルドをすると、
     ブラウザが読む .wasm が 404 になることがあるため)。ビルドしたコミットを LowCodeApp.Server/obj に覚えておき、変わっていたらビルドし直す。
+    git が無い・リポジトリでない (ZIP で取った) ときは、コミットを見比べない (ビルドし直すのは -Rebuild のときだけ)。
 
 .PARAMETER Port
     アプリのポート (既定 5085)。
@@ -51,6 +52,8 @@ param(
 
 Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
+#外のコマンド (git・dotnet) の終了コードは、自分で見る (利用者の設定で、0 でない終了コードが例外になる PowerShell でも、同じに動く)
+$PSNativeCommandUseErrorActionPreference = $false
 
 $exampleDirectory = Split-Path -Parent $PSScriptRoot
 $settingsPath = Join-Path $exampleDirectory 'Design/designer.settings.Development.json'
@@ -93,8 +96,15 @@ else {
         $connectionStrings = if ($settings -is [System.Collections.IDictionary]) { $settings['ConnectionStrings'] } else { $null }
         if ($connectionStrings -is [System.Collections.IDictionary]) { $connectionString = [string]$connectionStrings['GoogleSheets'] }
     }
-    if ($connectionString) { $env:ConnectionStrings__GoogleSheets = $connectionString }
-    elseif (-not $env:ConnectionStrings__GoogleSheets) {
+    if ($connectionString) {
+        $env:ConnectionStrings__GoogleSheets = $connectionString
+        Write-Host '接続文字列: デザイナの設定 (ConnectionStrings:GoogleSheets) を使います。'
+    }
+    elseif ($env:ConnectionStrings__GoogleSheets) {
+        #同じ PowerShell の中で前に入れた値も、ここで使われる
+        Write-Host '接続文字列: デザイナの設定に無いので、既にある環境変数 ConnectionStrings__GoogleSheets を使います。'
+    }
+    else {
         throw "デザイナの設定に ConnectionStrings:GoogleSheets が無く、環境変数 ConnectionStrings__GoogleSheets もありません (モックで試すときは -Mock): $settingsPath"
     }
 }
@@ -120,13 +130,14 @@ $chatNotice = if ($Mock) { "送る (モックへ。投稿は $($MockUrl.TrimEnd(
 Write-Host "メンションの通知 (Google Chat): $chatNotice"
 $serverProject = Join-Path $exampleDirectory 'LowCodeApp.Server'
 $stampPath = Join-Path $serverProject 'obj/demo-build-commit.txt'
-#git が無い (ZIP で取った) ・リポジトリでないときは、コミットを見比べない (ビルドし直すのは -Rebuild のときだけ)
+#git が無い・リポジトリでない (ZIP で取った) ときは、コミットを見比べない (ビルドし直すのは -Rebuild のときだけ)
 $commit = ''
 if (Get-Command git -ErrorAction Ignore) {
     $commit = [string](& git -C $exampleDirectory rev-parse HEAD 2>$null)
     if ($LASTEXITCODE -ne 0) { $commit = '' }
 }
-$builtCommit = if (Test-Path $stampPath) { (Get-Content -Raw $stampPath).Trim() } else { '' }
+#空のファイル (書いている途中で止まった) は、Get-Content が何も返さない (メソッドを呼ぶとエラーになるので、文字に埋めてから整える)
+$builtCommit = if (Test-Path $stampPath) { "$(Get-Content -Raw $stampPath)".Trim() } else { '' }
 if ($Rebuild -or ($commit -and $commit -ne $builtCommit)) {
     Write-Host 'ビルドし直します (リポジトリを取り直した後の最初の起動・数分かかります)。'
     #ノードを 1 つにする (差分なしのビルドを並列で行うと、MSBuild のノードが落ちるマシンがある)

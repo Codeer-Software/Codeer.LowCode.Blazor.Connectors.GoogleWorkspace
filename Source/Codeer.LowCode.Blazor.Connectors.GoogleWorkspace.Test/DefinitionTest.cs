@@ -236,6 +236,60 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(e.Message, Does.Contain("formula"));
         }
 
+        //ファイルの読み書きの失敗は、.NET の例外のままでなく、コネクターの例外にする (デザイナのデザインチェックと道具は、この型だけを受ける)
+        [Test]
+        public async Task ほかのプログラムが開いているメタ情報のファイルは読めないと伝える()
+        {
+            await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project);
+            var (connector, _) = _h.CreateIO(MockHarness.ConnectionString(), GoogleSheetsMetadataFile.FromProject(_project));
+
+            using (new FileStream(MetadataPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+            {
+                var e = Assert.Throws<GoogleWorkspaceException>(() => GoogleSheetsMetadataFile.FromProject(_project).FindFieldProblems("GS", []))!;
+                Assert.That(e.Message, Does.Contain("googlesheets.GS.metadata.json").And.Contain("could not be read").And.Not.Contain(_project));
+                Assert.That(e.InnerException, Is.InstanceOf<IOException>());
+
+                Assert.That(Assert.ThrowsAsync<GoogleWorkspaceException>(() => connector.GetTableDefinitionAsync("Projects"))!.Message, Does.Contain("could not be read"));
+                Assert.That(Assert.ThrowsAsync<GoogleWorkspaceException>(() => GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project))!.Message, Does.Contain("could not be read"));
+            }
+
+            //閉じた後は、読み直す
+            Assert.That((await connector.GetTableDefinitionAsync("Projects"))!.Columns, Has.Count.EqualTo(6));
+        }
+
+        [Test]
+        public async Task 読み取り専用のメタ情報のファイルは書けないと伝える()
+        {
+            await GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project);
+            var before = File.ReadAllBytes(MetadataPath);
+            File.SetAttributes(MetadataPath, FileAttributes.ReadOnly);
+            try
+            {
+                var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => GoogleSheetsMetadataFile.UpdateAsync(_h.Connection, _project))!;
+
+                Assert.That(e.Message, Does.Contain("googlesheets.GS.metadata.json").And.Contain("could not be written").And.Not.Contain(_project));
+                Assert.That(e.InnerException, Is.Not.Null);
+                Assert.That(File.ReadAllBytes(MetadataPath), Is.EqualTo(before));
+            }
+            finally
+            {
+                File.SetAttributes(MetadataPath, FileAttributes.Normal);
+            }
+        }
+
+        //App.zip をコピーで差し替えている途中の要求は、書きかけの zip を読む
+        [Test]
+        public void 書きかけのAppZipは読めないと伝える()
+        {
+            File.WriteAllBytes(Path.Combine(_project, "App.zip"), [0x50, 0x4B, 0x03, 0x04, 0, 0, 0, 0]);
+            var (connector, _) = _h.CreateIO(MockHarness.ConnectionString(), GoogleSheetsMetadataFile.FromDeployedDesign(_project));
+
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => connector.GetTableDefinitionAsync("Projects"))!;
+
+            Assert.That(e.Message, Does.Contain("could not be read").And.Contain("App.zip").And.Not.Contain(_project));
+            Assert.That(e.InnerException, Is.InstanceOf<InvalidDataException>());
+        }
+
         [Test]
         public async Task メタ情報のファイルを書き出して読む()
         {

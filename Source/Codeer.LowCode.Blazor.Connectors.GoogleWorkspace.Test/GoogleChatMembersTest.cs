@@ -165,5 +165,16 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(e.Message, Does.Contain("did not end within 1000 pages"));
             Assert.That(handler.Requests.Count(r => r.Uri.Host == "chat.example.test"), Is.EqualTo(1000));
         }
+
+        //手前のプロキシやフィルターが、200 で別の本文 (遮断のページ) を返す形。「0 人」にしない
+        [Test]
+        public void 一覧の二百の応答がJSONでなければ例外()
+        {
+            var members = Fake(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("<html><body>Blocked</body></html>", System.Text.Encoding.UTF8, "text/html") }, out _);
+
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => members.ListAsync())!;
+
+            Assert.That(e.Message, Does.Contain("was not the expected JSON").And.Not.Contain("Blocked"));
+        }
     }
 }

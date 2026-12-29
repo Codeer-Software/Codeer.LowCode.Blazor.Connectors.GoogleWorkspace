@@ -15,8 +15,9 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// </summary>
         Forbidden,
         /// <summary>
-        /// 対象が無い (404・接続文字列の Sheets に無い表・Chat の DM が無い)。共有していないスプレッドシート・無いスペース・無い投稿は、
-        /// Google が 404 でなく 403 で答えるので、<see cref="Forbidden"/> になる。
+        /// 対象が無い (404・接続文字列の Sheets に無い表・スプレッドシートに無いタブ・メタ情報のファイルに無い表・見出しに無いキーの列)。
+        /// 共有していないスプレッドシート・無いスペース・無い投稿は、Google が 404 でなく 403 で答えるので、<see cref="Forbidden"/> になる。
+        /// Chat の通知は、例外でなく結果で返す (DM が無いときは、理由コード <see cref="GoogleChatReasonCodes.DirectMessageNotFound"/>)。
         /// </summary>
         NotFound,
         /// <summary>要求の誤り・データの誤り (400・見出しの不一致・キーの重複・型に合わない値など)。行の目印が溜まって付けられないときも、これ。</summary>

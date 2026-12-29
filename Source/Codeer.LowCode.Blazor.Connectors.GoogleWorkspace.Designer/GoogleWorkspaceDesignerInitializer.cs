@@ -275,7 +275,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Designer
                 var results = new List<GoogleSheetsMetadataUpdateResult>();
                 Exception? failure = null;
                 var count = 0;
-                foreach (var dataSource in environment.GetDesignerSettings().DataSources)
+                //一覧は、始めたときの写しを回す (更新を待っている間に、設定の画面で一覧を変えられても、止まらない)
+                foreach (var dataSource in environment.GetDesignerSettings().DataSources.ToList())
                 {
                     try
                     {

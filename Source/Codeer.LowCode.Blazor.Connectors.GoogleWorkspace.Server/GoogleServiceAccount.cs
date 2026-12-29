@@ -75,10 +75,10 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         const int MaxKeyFilePathLength = 1000;
 
         //ServiceAccountKeyFile に、ファイルのパスでなく、鍵の中身 (JSON の鍵・PEM) を書いた取り違えか。
-        //そのままファイルの API に渡すと、.NET の例外の文言 (内側の例外) に、「パス」として鍵が丸ごと入る
+        //そのままファイルの API に渡すと、.NET の例外の文言 (内側の例外) に、「パス」として鍵が丸ごと入る。
+        //JSON の鍵は、先頭の { か長さに、PEM は長さか見出しに当たる。項目の名前 (private_key) では見ない: ファイルの名前に使われる (/run/secrets/private_key)
         static bool IsKeyContent(string value)
-            => MaxKeyFilePathLength < value.Length || value.StartsWith('{') || value.Any(char.IsControl) ||
-               value.Contains("-----BEGIN", StringComparison.Ordinal) || value.Contains("private_key", StringComparison.OrdinalIgnoreCase);
+            => MaxKeyFilePathLength < value.Length || value.StartsWith('{') || value.Any(char.IsControl) || value.Contains("-----BEGIN", StringComparison.Ordinal);
 
         static (string Email, string PrivateKey) ReadKeyFile(string owner, string path)
         {

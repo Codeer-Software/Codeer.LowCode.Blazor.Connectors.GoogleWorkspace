@@ -28,10 +28,10 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
     /// </summary>
     public sealed class GoogleSheetsConnection
     {
+        //同じ設定 → 同じ接続。減らさない: 鍵のファイルの差し替え・接続文字列の書き直しのたびに 1 つ増える (人が設定を変えた回数まで。古い接続は、途中の要求が使っていることがある)
         static readonly ConcurrentDictionary<string, Lazy<GoogleSheetsConnection>> _shared = new();
         //データソースの名前と接続文字列 → 前に検証して返した接続と、そのときの鍵のファイルの日時と大きさ (FromDataSources)
         static readonly ConcurrentDictionary<(string Name, string ConnectionString), SeenDataSource> _seen = new();
-        //_shared は減らさない: 鍵のファイルの差し替え・接続文字列の書き直しのたびに 1 つ増える (人が設定を変えた回数まで。古い接続は、途中の要求が使っていることがある)。
         //_seen の上限。デザイナで接続文字列を何度も書き直すと、書き直すたびに増えるので、超えたら全部捨てる (捨てても、次に検証からやり直すだけ)
         const int MaxSeen = 256;
         //API の URL とスプレッドシートの ID → 書き込みの錠 (WriteLock)
@@ -145,8 +145,11 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
 
         sealed record SeenDataSource(KeyFileStamp KeyFile, GoogleSheetsConnection Connection);
 
-        /// <summary>鍵のファイルの更新日時と大きさ (中身を読まずに、差し替えを知る。メタ情報のファイルが App.zip の差し替えを知るのと同じ考え方)。ファイルを使わない設定では Path が空。</summary>
-        readonly record struct KeyFileStamp(string Path, bool Exists, DateTime LastWriteTimeUtc, long Length)
+        /// <summary>
+        /// 鍵のファイルの更新日時と大きさ (中身を読まずに、差し替えを知る。メタ情報のファイルが App.zip の差し替えを知るのと同じ考え方)。ファイルを使わない設定では Path が空。
+        /// シンボリック リンクなら、Target がリンクの先のパス (リンクを、日時と大きさの同じ別のファイルへ付け替えたことを知る)。
+        /// </summary>
+        readonly record struct KeyFileStamp(string Path, bool Exists, DateTime LastWriteTimeUtc, long Length, string Target = "")
         {
             internal static KeyFileStamp Of(string? path)
             {
@@ -155,9 +158,14 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 try
                 {
                     var file = new FileInfo(path);
+                    var targetPath = string.Empty;
                     //シンボリック リンク (Kubernetes の Secret のボリュームなど) は、リンクの先の日時と大きさで見る (リンク自身のものは、先を差し替えても変わらない)
-                    if (file.Exists && file.LinkTarget != null && file.ResolveLinkTarget(true) is FileInfo target) file = target;
-                    return file.Exists ? new(path, true, file.LastWriteTimeUtc, file.Length) : new(path, false, default, 0);
+                    if (file.Exists && file.LinkTarget != null && file.ResolveLinkTarget(true) is FileInfo target)
+                    {
+                        file = target;
+                        targetPath = target.FullName;
+                    }
+                    return file.Exists ? new(path, true, file.LastWriteTimeUtc, file.Length, targetPath) : new(path, false, default, 0);
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException)
                 {
@@ -370,7 +378,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                         if (type == SheetsColumnType.Date && value.GetProperty("numberValue") is { ValueKind: JsonValueKind.Number } number && number.TryGetDecimal(out var serial) && serial != decimal.Truncate(serial)) type = SheetsColumnType.DateTime;
                     }
                     else if (value.TryGetProperty("boolValue", out _)) type = SheetsColumnType.Bool;
-                    else if (value.TryGetProperty("stringValue", out var s) && s.ValueKind == JsonValueKind.String && s.GetString() is { Length: > 0 }) type = SheetsColumnType.String;
+                    else if (value.TryGetProperty("stringValue", out var s) && SheetsValues.IsNotEmptyText(s)) type = SheetsColumnType.String;
                     if (type == null) continue;
                     hasValue = true;
                     (isUnused ? unusedTypes : types).Add(c, type.Value, Settings.HeaderRow + r);

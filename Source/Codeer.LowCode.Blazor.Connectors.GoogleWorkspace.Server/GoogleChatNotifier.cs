@@ -167,8 +167,9 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             try
             {
                 using var json = await _client.SendAsync(HttpMethod.Post, url, new JsonObject { ["text"] = text, ["markupSyntax"] = MarkupSyntax }, false, cancellationToken);
-                var name = json != null && json.RootElement.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() : null;
-                return new GoogleChatNotificationResult(GoogleChatNotificationStatus.Sent, name, null, false);
+                if (NameOf(json) is { } name) return new GoogleChatNotificationResult(GoogleChatNotificationStatus.Sent, name, null, false);
+                //2xx でも、投稿の名前が無い応答 (手前のプロキシが 200 で返す別の本文など) は、送れたことにしない。投稿を読んで確かめる
+                return await ConfirmAsync(space, notification.MessageId, null, cancellationToken);
             }
             catch (OperationCanceledException)
             {
@@ -212,8 +213,13 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         async Task<string> FindDirectMessageAsync(string user, CancellationToken cancellationToken)
         {
             using var json = await _client.SendAsync(HttpMethod.Get, "v1/spaces:findDirectMessage?name=" + Uri.EscapeDataString(user), null, true, cancellationToken);
-            return json != null && json.RootElement.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String ? name.GetString() ?? string.Empty : string.Empty;
+            //2xx でも、スペースの名前が無い応答 (手前のプロキシが 200 で返す別の本文など) は、「DM が無い」にしない (無い DM は、Google が 404 で答える)
+            return NameOf(json) ?? throw new GoogleWorkspaceException("Google Chat: the response of Google was not the expected JSON (no name of the space).", GoogleWorkspaceErrorKind.ServiceUnavailable);
         }
+
+        //応答の name (スペース・投稿のリソース名)。JSON のオブジェクトでない応答・name の無い応答は null
+        static string? NameOf(JsonDocument? json)
+            => json != null && json.RootElement.TryGetProperty("name", out var name) && name.ValueKind == JsonValueKind.String && name.GetString() is { Length: > 0 } text ? text : null;
 
         //messageId で投稿を読む。あれば Sent、読めなければ Unknown。投稿が無いと分かったときは absent (null なら Unknown)。
         //実物は、無い投稿を読むと 404 でなく 403 を返す (実測。権限が無いときと同じ応答)。
@@ -223,8 +229,10 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             try
             {
                 using var json = await _client.SendAsync(HttpMethod.Get, "v1/" + space + "/messages/" + messageId, null, true, cancellationToken);
-                var name = json != null && json.RootElement.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String ? n.GetString() : null;
-                return new GoogleChatNotificationResult(GoogleChatNotificationStatus.Sent, name, null, false);
+                //投稿の名前が無い応答は、投稿を読めたことにしない (あるかどうか分からない)
+                return NameOf(json) is { } name
+                    ? new GoogleChatNotificationResult(GoogleChatNotificationStatus.Sent, name, null, false)
+                    : new GoogleChatNotificationResult(GoogleChatNotificationStatus.Unknown, null, GoogleChatReasonCodes.NotConfirmed, true);
             }
             catch (GoogleWorkspaceException e) when (absent != null &&
                 (e.Kind is GoogleWorkspaceErrorKind.NotFound or GoogleWorkspaceErrorKind.Forbidden || (e.Kind == GoogleWorkspaceErrorKind.InvalidRequest && (int?)e.StatusCode == 400)))

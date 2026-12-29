@@ -241,8 +241,27 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         internal static bool HasValue(JsonElement cell)
         {
             if (cell.ValueKind != JsonValueKind.Object || !cell.TryGetProperty("effectiveValue", out var value) || value.ValueKind != JsonValueKind.Object) return false;
-            if (value.TryGetProperty("stringValue", out var s)) return s.ValueKind == JsonValueKind.String && s.GetString()!.Length != 0;
+            if (value.TryGetProperty("stringValue", out var s)) return IsNotEmptyText(s);
             return value.TryGetProperty("numberValue", out _) || value.TryGetProperty("boolValue", out _) || value.TryGetProperty("errorValue", out _);
+        }
+
+        /// <summary>JSON の値が、空でない文字か (文字に直さずに見る。"" の元の文字は 2 文字)。</summary>
+        internal static bool IsNotEmptyText(JsonElement element) => element.ValueKind == JsonValueKind.String && 2 < element.GetRawText().Length;
+
+        /// <summary>
+        /// JSON の文字。.NET が文字に直せない値 (片割れのサロゲートのエスケープ "\ud83d"。GetString が InvalidOperationException を投げる) は null。
+        /// スプレッドシートの文字の関数は UTF-16 の単位で数えるので、絵文字を途中で切る数式 (LEFT・MID) の結果は、片割れになる。
+        /// </summary>
+        internal static string? TryGetText(JsonElement element)
+        {
+            try
+            {
+                return element.GetString();
+            }
+            catch (InvalidOperationException)
+            {
+                return null;
+            }
         }
 
         /// <summary>グリッドのセルが FALSE (オフのチェックボックス) か。</summary>
@@ -258,8 +277,14 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         internal static object? FromValue(string table, SheetsColumnDefinition column, int rowNumber, JsonElement element)
         {
             if (element.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined) return null;
-            var text = element.ValueKind == JsonValueKind.String ? element.GetString()! : null;
-            if (text != null && text.Length == 0) return null;
+            string? text = null;
+            if (element.ValueKind == JsonValueKind.String)
+            {
+                //文字に直せない値は、行と列を示して断る (.NET の例外のまま出すと、どのセルかが分からない)
+                text = TryGetText(element) ?? throw new GoogleWorkspaceException($"Google Sheets: the cell of row {Row(rowNumber)}, column '{column.Name}' of table '{table}' has text that cannot be read " +
+                    "(half of a surrogate pair, such as an emoji cut in the middle by LEFT or MID). Fix the cell in the spreadsheet.", GoogleWorkspaceErrorKind.InvalidRequest);
+                if (text.Length == 0) return null;
+            }
             switch (column.Type)
             {
                 case SheetsColumnType.String:

@@ -103,7 +103,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             await updateLock.WaitAsync();
             try
             {
-                var bytes = DesignDataFileManager.ReadProjectServerFile(projectDirectory, fileName);
+                var bytes = Access(fileName, false, () => DesignDataFileManager.ReadProjectServerFile(projectDirectory, fileName));
                 //読めない前のファイルを、黙って捨てない (直した型の KeepType が消える)。Parse の文言が、直すか消すかを案内する
                 var previous = bytes == null ? new() : Parse(bytes, fileName);
                 var notes = new List<GoogleSheetsTypeNote>();
@@ -117,7 +117,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 var written = Parse(content, fileName);
                 if (written.Count != tables.Count || written.Values.Sum(e => e.Count) != tables.Sum(e => e.SheetColumns.Count()))
                     throw new GoogleWorkspaceException($"The Google Sheets metadata file '{fileName}' could not be written correctly.");
-                DesignDataFileManager.WriteProjectServerFile(projectDirectory, fileName, content);
+                Access(fileName, true, () => { DesignDataFileManager.WriteProjectServerFile(projectDirectory, fileName, content); return true; });
                 //列は見出しの順のまま、表を名前の順にする (安定な並べ替え)
                 return new GoogleSheetsMetadataUpdateResult(connection.Settings.Name, GoogleSheetsColumnChange.Find(previous, tables), notes.OrderBy(e => e.Table, StringComparer.Ordinal).ToList());
             }
@@ -153,17 +153,21 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 if (_isDeployedDesign)
                 {
                     //App.zip の更新日時と大きさで差し替えを知る (読む前に取る)
-                    var stamp = ZipStamp();
+                    var stamp = Access(fileName, false, ZipStamp);
                     if (entry.Loaded is { } loaded && loaded.Stamp.Equals(stamp)) return loaded.Tables;
-                    using var stream = DesignDataFileManager.GetServerFile(_directory, fileName);
-                    var tables = stream == null ? new Dictionary<string, List<SheetsColumnDefinition>>() : Parse(stream.ToArray(), fileName);
+                    var bytes = Access(fileName, false, () =>
+                    {
+                        using var stream = DesignDataFileManager.GetServerFile(_directory, fileName);
+                        return stream?.ToArray();
+                    });
+                    var tables = bytes == null ? new Dictionary<string, List<SheetsColumnDefinition>>() : Parse(bytes, fileName);
                     entry.Loaded = (stamp, tables);
                     return tables;
                 }
                 else
                 {
                     //プロジェクトのファイルは中身で比べる (小さいファイルなので読むのは毎回。解釈は変わったときだけ)
-                    var bytes = DesignDataFileManager.ReadProjectServerFile(_directory, fileName);
+                    var bytes = Access(fileName, false, () => DesignDataFileManager.ReadProjectServerFile(_directory, fileName));
                     var content = bytes == null ? string.Empty : Convert.ToBase64String(bytes);
                     if (entry.Loaded is { } loaded && loaded.Stamp.Equals(content)) return loaded.Tables;
                     var tables = bytes == null ? new Dictionary<string, List<SheetsColumnDefinition>>() : Parse(bytes, fileName);
@@ -185,6 +189,24 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             => GoogleSheetsFieldProblem.Find(Load(dataSourceName), dataSourceName, modules);
 
         //App.zip の名前は本体の配置の決まり (DesignDataFileManager が読む <フォルダ>/App.zip)
+        //ファイルの読み書きの失敗 (ほかのプロセスが開いている・権限が無い・読み取り専用・コピーの途中の App.zip) を、コネクターの例外にする
+        //(呼ぶ側は GoogleWorkspaceException だけを受ける。デザイナのデザインチェックは、ほかの例外を受ける所が無い)。
+        //文言にパスは入れない (内側の例外には、.NET の文言のまま残る)。失敗しても、前に読んだ内容は覚えたままで、次の呼び出しで読み直す
+        static T Access<T>(string fileName, bool isWrite, Func<T> access)
+        {
+            try
+            {
+                return access();
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException or System.Security.SecurityException)
+            {
+                throw new GoogleWorkspaceException(isWrite
+                    ? $"The Google Sheets metadata file '{fileName}' could not be written (the file is read-only or in use by another program, or the folder cannot be accessed)."
+                    : $"The Google Sheets metadata file '{fileName}' could not be read (the file, or App.zip of the deployed design, is in use by another program, is being copied, or cannot be accessed). Try again.",
+                    GoogleWorkspaceErrorKind.NotSupported, e);
+            }
+        }
+
         (bool Exists, DateTime LastWriteTimeUtc, long Length) ZipStamp()
         {
             var zip = new FileInfo(Path.Combine(_directory, "App.zip"));

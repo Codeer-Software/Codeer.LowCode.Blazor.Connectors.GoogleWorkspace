@@ -95,7 +95,6 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest.Harness
         public List<List<object?>> Rows(int sheetId)
             => Mock.GetSheet(SpreadsheetId, sheetId).Rows.Select(r => r.Select(c => c?.Error ?? c?.Value).ToList()).ToList();
 
-        /// <summary>タブの、1 列目 (キー) が key の行 (無ければ null)。</summary>
         /// <summary>キーの列 (A 列) の文字が合う行を消す (見出しの行は見ない)。テストが足した行の後始末。</summary>
         public void RemoveRows(int sheetId, Func<string, bool> isTarget)
             => Mock.EditSheet(SpreadsheetId, sheetId, s =>
@@ -106,6 +105,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest.Harness
                 }
             });
 
+        /// <summary>タブの、1 列目 (キー) が key の行 (無ければ null)。</summary>
         public List<object?>? FindRow(int sheetId, string key)
             => Rows(sheetId).Skip(1).FirstOrDefault(e => e.Count != 0 && Equals(e[0], key));
 

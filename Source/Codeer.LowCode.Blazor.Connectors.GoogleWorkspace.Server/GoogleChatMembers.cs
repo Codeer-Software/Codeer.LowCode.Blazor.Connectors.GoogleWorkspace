@@ -106,7 +106,9 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             {
                 var url = path + "?pageSize=" + PageSize.ToString(CultureInfo.InvariantCulture) + (pageToken == null ? string.Empty : "&pageToken=" + Uri.EscapeDataString(pageToken));
                 using var json = await _client.SendAsync(HttpMethod.Get, url, null, true, cancellationToken);
-                if (json == null || json.RootElement.ValueKind != JsonValueKind.Object) return items;
+                //2xx でも JSON のオブジェクトでない応答 (手前のプロキシが 200 で返す別の本文など) を、「0 件」にしない
+                if (json == null || json.RootElement.ValueKind != JsonValueKind.Object)
+                    throw new GoogleWorkspaceException($"Google Chat: the response of the list '{path}' was not the expected JSON.", GoogleWorkspaceErrorKind.Unknown);
                 if (json.RootElement.TryGetProperty(property, out var array) && array.ValueKind == JsonValueKind.Array)
                 {
                     foreach (var item in array.EnumerateArray())

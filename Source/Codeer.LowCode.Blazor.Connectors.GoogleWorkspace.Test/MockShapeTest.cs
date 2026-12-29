@@ -812,6 +812,25 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         [Test]
+        public void batchUpdateは途中の要求が断られたら外した目印とタブの名前も戻す()
+        {
+            //この形は、実測していない。上の実測 (断られたら、要求の全体が行われない) を、モックが batchUpdate で変えるほかのもの (目印の一覧・タブの名前) にも当てはめていることの確かめ
+            var id = Mark(7, 2).Id;
+            var title = _mock.GetSheet(Book, 7).Title;
+            Send("POST", Root + ":batchUpdate", JsonNode.Parse("{\"requests\":[" +
+                "{\"deleteDeveloperMetadata\":{\"dataFilter\":{\"developerMetadataLookup\":{\"metadataId\":" + id + "}}}}," +
+                "{\"updateSheetProperties\":{\"properties\":{\"sheetId\":7,\"title\":\"Renamed\"},\"fields\":\"title\"}}," +
+                "{\"createDeveloperMetadata\":{\"developerMetadata\":{\"metadataKey\":\"codeer.lowcode.row\",\"metadataValue\":\"v1\"," +
+                "\"location\":{\"dimensionRange\":{\"sheetId\":7,\"dimension\":\"ROWS\",\"startIndex\":1,\"endIndex\":3}},\"visibility\":\"PROJECT\"}}}]}"));
+
+            Assert.That(_status, Is.EqualTo(400));
+            Assert.That(_mock.GetSheet(Book, 7).Title, Is.EqualTo(title));
+            Assert.That(_mock.DeveloperMetadataCount(Book), Is.EqualTo(1));
+            ReadMarked(id);
+            Assert.That(_status, Is.EqualTo(200));
+        }
+
+        [Test]
         public void 保護した列のあるタブは書き込みと行の追加と削除が400で目印は付け外しできる()
         {
             //REQ-01 の 38 (D38c と、列を保護したタブ。2026-12-21・22 に実測)。403 でなく 400 で、要求の形によって文言に前置きが付く

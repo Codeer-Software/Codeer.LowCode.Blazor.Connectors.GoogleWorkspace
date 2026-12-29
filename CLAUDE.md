@@ -84,16 +84,16 @@ dotnet build-server shutdown
     どちらもできないときは、`subst` の仮のドライブをルートにつないで、そのドライブのパスでビルドして流す (作業ツリーの写しをつないだ形で、DesignerTest が通った。終わったら `subst <ドライブ>: /D` で外す)
 - dotnet CLI は `MSBUILDDISABLENODEREUSE=1` と `-m:1`。終わったら `dotnet build-server shutdown`
 - ソース (`.cs`・`.csproj`・`.md`・`.json`) は CRLF・UTF-8
-- `.Test` は 388 件・3 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
-  - `SettingsTest`: 接続文字列の読み取りと誤り・鍵が文言に出ないこと (鍵のファイルの項目に鍵の中身を書いた取り違えで、内側の例外にも入らないこと)・同じ設定で呼び直しても鍵のファイルを読み直さないこと・鍵のファイルを差し替えると別の接続になること (ファイルがシンボリック リンクのときも)
+- `.Test` は 399 件・3 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore。`SettingsTest` のシンボリック リンクの 1 件は、リンクを作れない PC = 開発者モードでも管理者でもない Windows では Ignore)
+  - `SettingsTest`: 接続文字列の読み取りと誤り・鍵が文言に出ないこと (鍵のファイルの項目に鍵の中身を書いた取り違えで、内側の例外にも入らないこと。名前に `private_key` のある鍵のファイルは読めること)・同じ設定で呼び直しても鍵のファイルを読み直さないこと・鍵のファイルを差し替えると別の接続になること (ファイルがシンボリック リンクのときも。リンクを、日時と大きさの同じ別のファイルへ付け替えたときも)
   - `ConnectionTest`: 偽物の HTTP (`FakeHandler`) で、JWT の形と署名・トークンの持ち回り・401 / 429 (1 分ごとの割り当ての形は、長めの間隔と案内の文言) / 5xx・書き込みを送り直さないこと・位置で書く要求は 429 で待つだけで同じ要求を送り直さないこと (持っているトークンが切れていたとき・401 のときも、取り直して送ることをしない)・リダイレクト。既定の送信が応答を gzip で求めて展開すること・展開できない gzip の応答を通信の失敗として扱うこと (ループバックのサーバー)。.NET の知らない charset の応答でも、HTTP の状態で分類すること
   - `DefinitionTest`: 型の推定・見出しの誤り (見出しのセルがエラーのときは、そのセルを示す。見出しの最後のセルがエラーのときも)・打ったエラーの文字のセル (数式の無いエラーの値。流し込み先と取り違えない)・
-    メタ情報のファイル (書き出し・接続の情報を書かないこと・KeepType・読めないファイル・知らない項目・更新の結果の、型と読み取り専用が変わった列と、型を決められずに文字にした列)
+    メタ情報のファイル (書き出し・接続の情報を書かないこと・KeepType・読めないファイル・知らない項目・ファイルの読み書きの失敗 (ほかのプログラムが開いている・読み取り専用・書きかけの App.zip) がコネクターの例外になること・更新の結果の、型と読み取り専用が変わった列と、型を決められずに文字にした列)
   - `FieldProblemTest`: 列の定義とフィールドの食い違い (`GoogleSheetsMetadataFile.FindFieldProblems`。手で書いたメタ情報のファイルと、手で作ったモジュール。型の合わない組み合わせの保存が失敗することだけ、モックで)
   - `ReadTest` / `WriteTest`: モック + 本物のコネクター + 本体の `ModuleDataIO` (`MockHarness`)。データはモックの `mock-data.json` (テストごとに作り直す)
-  - `MockShapeTest`: モックの応答の形が、実物で見た形 (`Docs/Details/TestResults.md`) と同じこと。コネクターを通さずにモックへ要求を渡して JSON を見る。実測した範囲だけ (エラーとトークンの口は、モックが実物と同じ所だけ)
-  - `GoogleChatNotifierTest`: モックの Chat API
-  - `GoogleChatMembersTest`: 利用者の一覧 (`GoogleChatMembers`)。モックの Chat API と、モックが返さない形 (アプリのメンバー・形の合わない名前・終わらない続き) を返す偽物の HTTP
+  - `MockShapeTest`: モックの応答の形が、実物で見た形 (`Docs/Details/TestResults.md`) と同じこと。コネクターを通さずにモックへ要求を渡して JSON を見る。実測した範囲だけ (エラーとトークンの口は、モックが実物と同じ所だけ。`batchUpdate` が断られたときに戻すもののうち、目印の一覧とタブの名前の 1 件だけは、実測した決まり = 全体が行われない、を当てはめたもの)
+  - `GoogleChatNotifierTest`: モックの Chat API と、モックが返さない形 (200 で、JSON でない・名前の無い応答) を返す偽物の HTTP
+  - `GoogleChatMembersTest`: 利用者の一覧 (`GoogleChatMembers`)。モックの Chat API と、モックが返さない形 (アプリのメンバー・形の合わない名前・終わらない続き・200 で JSON でない応答) を返す偽物の HTTP
   - `GoogleChatMentionNotifierTest`: メンションの届け方 (`.Extras`)。モックの Chat API と、結果の写し方だけを見る偽物の `IGoogleChatNotifier`
   - `Live/`: 実物の Google (環境変数 `ConnectionStrings__GoogleSheetsLive`、書き込みは `GoogleWorkspaceTest__AllowWrite=1`、Chat は `GoogleWorkspaceTest__ChatKeyFile`・`ChatSpace`・`AllowSend=1`、配列数式の列がある表は `ConnectionStrings__GoogleSheetsLiveArray`)。足す行のキーは `clb-live-` で始め、最後に消す。
     続けて流すときは 1 分ほど空ける (1 回で、読み出しの割り当ての近くまで使う)。テストを足すときは、読み出しの回数を増やしすぎない
@@ -117,12 +117,12 @@ dotnet build-server shutdown
 - `Provider=GoogleSheets;SpreadsheetId=...;Sheets=表名:タブの ID[:キーの列の見出し],...;ServiceAccountKeyFile=...` (または `ServiceAccountEmail` + `PrivateKey`)
   `;AllowWrite=false;HeaderRow=1;MaxRows=5000;TimeoutSeconds=100;ApiUrl=...;TokenUrl=...`
 - 知らないキー・値の誤りは例外 (黙って既定値にしない)。`Sheets` の誤りは「何番目か」だけを言う (値を出さない)。表が 1 つも無い `Sheets` (書いていない・`,,`) も例外 (通すと、メタ情報の更新が、前の定義を空の一覧で置き換える。`GoogleSheetsMetadataFile.UpdateAsync` も、表が 0 件の定義は書かない)。鍵の誤りの文言に鍵を出さない (内側の例外も付けない)。公開鍵の PEM は、鍵の誤り (読んだ鍵で署名できることを、検証で確かめる)。
-  `ServiceAccountKeyFile` に、パスでなく鍵の中身 (JSON の鍵・PEM) を書いた取り違えは、ファイルを読みに行かずに断る (`GoogleServiceAccount.IsKeyContent`: `{` で始まる・`-----BEGIN` か `private_key` を含む・制御文字がある・1,000 文字を超える。
+  `ServiceAccountKeyFile` に、パスでなく鍵の中身 (JSON の鍵・PEM) を書いた取り違えは、ファイルを読みに行かずに断る (`GoogleServiceAccount.IsKeyContent`: `{` で始まる・`-----BEGIN` を含む・制御文字がある・1,000 文字を超える。項目の名前 `private_key` では見ない: ファイルの名前に使われる。
   ファイルの API に渡すと、.NET の例外の文言 = 内側の例外に、「パス」として鍵が丸ごと入る)
 - URL の差し替えは https だけ (http はループバックだけ)。利用者名・クエリ・フラグメントは不可
 - `FromDataSources` は同じ設定 (メール・鍵の SHA-256・URL など) に同じ接続を返す (トークンを持ち回る)。
   ホストはリクエストごとに呼ぶので、前に検証して通ったデータソース (名前と接続文字列が同じで、鍵のファイルの更新日時と大きさも同じ) には、検証も鍵の読み込みもせずに、前の接続を返す (`_seen`。誤った設定は入らない)。
-  鍵のファイルを差し替えたら読み直し、鍵が違えば別の接続 (ファイルがシンボリック リンクなら、リンクの先の日時と大きさで見る。Kubernetes の Secret のボリュームの置き方)。見分けるためだけに読んだ鍵 (`GoogleServiceAccount` の `RSA`) は破棄する (接続が持つものだけを残す)
+  鍵のファイルを差し替えたら読み直し、鍵が違えば別の接続 (ファイルがシンボリック リンクなら、リンクの先のパスと、その日時と大きさで見る。Kubernetes の Secret のボリュームの置き方)。見分けるためだけに読んだ鍵 (`GoogleServiceAccount` の `RSA`) は破棄する (接続が持つものだけを残す)
 
 ### 表と列
 
@@ -157,6 +157,8 @@ dotnet build-server shutdown
 - 数値は JSON の数値を、有効桁 15 桁に丸めた decimal に読む (`SheetsValues.TryGetNumber`。指数表記も読める。実物は計算の結果を 17 桁まで返すので、丸めないと `=0.1+0.2` が `0.30000000000000004` になり、画面の `0.3` と合わない。書き込みが 15 桁を超える数を断るのと同じ丸め。decimal に入らない大きさの値は、「大きすぎて読めない」という文言の例外 (`InvalidRequest`)。ごく小さい値 (`1e-30`) は 0 になる。日付・日時のシリアル値は丸めない)
 - セルのエラー (`effectiveValue.errorValue`。`SheetsValues.FromCell`) と型に合わない値は、行と列を示して例外。文字として入っているエラーの文字 (`RAW` で書いた・アポストロフィつき・値として貼り付けた `#N/A`) は `stringValue` なので文字のまま
   (`USER_ENTERED` で書式なしのセルに入れたエラーの文字と、書式が自動のセルに画面で打ったエラーの文字は、エラーの値になる)。非表示・フィルターで隠れた行も読む
+- 応答の文字が、.NET で文字に直せない値 (片割れのサロゲートのエスケープ `"\ud83d"`。`JsonElement.GetString` が `InvalidOperationException` を投げる) のセルも、行と列を示して例外 (`SheetsValues.TryGetText`)。
+  値があるかの見分け (まだ使っていない行・型の推定) は、文字に直さずに見る (`IsNotEmptyText`)。実物の API が、絵文字を途中で切る数式の結果をどう返すかは、見ていない (`Docs/TODO.md` の 1)。セルの値のほか (タブの名前・見出し・エラーの文言) は、そのまま
 - 条件・並び・ページ・件数・結合・exists・集計は全部メモリ (`QueryExecutor`)。文字の列の合計・平均は、数の形の文字 (条件の値の変換と同じ形) だけを数として読み、ほかは例外 (桁区切りつきの `1,5` を 15 と読まない)。読んだ行にいつも条件の全体を当てる。並びの最後にキーを足す。
   集計の軸の値の組は、長さを前に付けた文字で突き合わせる (`TupleKey`。値の中に区切りの文字があっても、別の組と 1 つにしない)。期間の丸めで、始まりが日付の範囲を出るとき (0001 年の日付を年度で丸める) は例外 (`InvalidRequest`)
 - 同じ要求の中では同じタブを 1 回だけ読む (`ReadSession`)。要求をまたいでは持たない
@@ -271,12 +273,16 @@ dotnet build-server shutdown
     一覧のレイアウト・スクリプトでの切り替え・権限は見ない。追加も更新もしないモジュール (`CanCreate`・`CanUpdate` が両方 false) と、どの詳細のレイアウトにも置いていないフィールドは見ない
   - 見ないもの: ほかのデータソースのモジュール・ファイルに無い表と列 (無いことは、本体のデザインチェックが知らせる)・リンク越しのフィールド (名前に `.` がある。列は、相手のモジュールの表のもの)。ファイルが無ければ空。ファイルが読めなければ例外
 - 型・名前・重なり (列の名前・表の名前) の誤りは飛ばさずに例外 (`Name` の無い表も)。知らない項目 (名前の打ち間違い・大文字小文字の違い。`"keepType"` など) も例外 (黙って無視すると、直した型が次の更新で推定に戻る)。前のファイルが読めないときは、更新も同じ例外で止まる (直した型を黙って捨てない。文言は、ファイルを直すか、消して更新し直すよう案内する)。SheetId・Title・Key は手がかりで、実行には接続文字列の `Sheets` を使う
+- ファイル (Web アプリでは App.zip) の読み書きの失敗 (ほかのプログラムが開いている・権限が無い・読み取り専用・コピーの途中の zip。`IOException`・`UnauthorizedAccessException`・`InvalidDataException`) は、
+  `GoogleWorkspaceException` (`NotSupported`) にする (`GoogleSheetsMetadataFile.Access`。呼ぶ側 = デザイナのデザインチェックと `Tools/UpdateMetadata` は、この型だけを受ける)。文言はファイルの名前までで、パスは内側の例外に残る
 
 ## 設計: Google Chat の通知 (`GoogleChatNotifier`)
 
 - 宛先は `ChatDirect` (`users/数字` だけ → `GET v1/spaces:findDirectMessage?name=users/...` で DM を引く。無ければ `Failed`・`DirectMessageNotFound`。共有スペースへ回さない) と `ChatSpace` (`AllowedSpaces` にあるものだけ。メンションは `<users/...>`)
 - 投稿は `POST v1/{space}/messages?requestId=<UUID>&messageId=client-...` に `{text, markupSyntax: MARKUP_SYNTAX_CHAT}`。2 つの ID は、呼ぶ側が通知ごとに作る (同じ ID の 2 通目は、送り直しとして扱われ、投稿されない。文書の見本は、通知ごとに Guid を作る形)。本文は Topic + 改行 + リンク (`AllowedLinkOrigins` の https だけ)。Topic に制御文字 (改行以外) と `< >` は不可。32,000 バイトを超えたら送らない
 - `SendAsync` は例外を投げず `Sent` / `Failed` / `Unknown` で返す (作るときの設定の誤りだけ例外)。投稿をやり直すのは 429 だけ (DM を引く要求と、確かめの GET は読み出しなので、5xx・通信の失敗もやり直す)。応答なし・5xx・409 は `GET v1/{space}/messages/client-...` で確かめ、あれば `Sent`、無い / 確かめられなければ `Unknown` (`NotConfirmed`)
+  - 2xx でも、応答に `name` が無ければ (JSON でない応答も。手前のプロキシが 200 で返す遮断のページなど)、送れたことにしない: 投稿は、同じ GET で確かめる (確かめの応答にも `name` が無ければ `Unknown`)。
+    DM を引く要求は、`Failed` (`ServiceUnavailable`。「DM が無い」にしない)
   - 400 で断られたときも投稿を読む (実物は、別の `requestId` で同じ `messageId` を送ると 409 でなく 400 を返す)。あれば `Sent`、無ければ `Failed` (`Rejected`)、確かめられなければ `Unknown`。無い投稿の GET は、実物では 404 でなく 403
   - 読む要求も 400 で断られたら (スペースの ID の形が合わない)、投稿は無いので `Failed` (`Rejected`)。無いスペースは、実物では 404 でなく 403 なので `Failed` (`Forbidden`。`SpaceNotFound` は 404 のときだけで、実物では見ていない)
 - 書式は投稿ごとに Chat 構文を指定する (Chat アプリの構成の「マークアップ構文」の既定は、新しいアプリでは Markdown。指定しないと、改行 1 つが空白になり、題の `[文字](URL)` が宛先の見えないリンクになる)。
@@ -299,7 +305,7 @@ dotnet build-server shutdown
 - 返すのは、スペース 1 つにつき 1 件の `GoogleChatMember` (`users/数字`・表示名・スペース・DM か・スペースの表示名)。人 (`type: HUMAN`) で `users/数字` の形のものだけ。メールアドレスは Google が返さない
 - 続きのページは、`nextPageToken` が無くなるまでたどる (実物は、空で `nextPageToken` だけのページを返す。件数で止めない)。1,000 ページで終わらなければ例外
 - 設定は `GoogleChatSettings` の鍵・`TimeoutSeconds`・`ApiUrl`・`TokenUrl` だけを使う (`AllowedSpaces`・`AllowedLinkOrigins` は見ない。`GoogleChatNotifier` は、リンクのオリジンが無いと作れないので、口を分けた)
-- 失敗は `GoogleWorkspaceException` (読むだけなので、結果に包まない)。429・5xx・通信の失敗は、ほかの読み出しと同じにやり直す
+- 失敗は `GoogleWorkspaceException` (読むだけなので、結果に包まない)。429・5xx・通信の失敗は、ほかの読み出しと同じにやり直す。2xx で JSON のオブジェクトでない応答も例外 (「0 人」にしない)
 - 道具は Example の `Tools/ListChatUsers` (鍵のファイルを引数か環境変数 `GoogleChat__ServiceAccountKeyFile` で渡す。出力はタブ区切りで、利用者ごとに 1 行にまとめる)。パッケージには入らない
 
 ## Designer

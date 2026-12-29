@@ -739,6 +739,25 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(e.Message, Does.Contain("is not a number ('abc')"));
         }
 
+        //絵文字を途中で切る数式 (LEFT・MID) の結果は、片割れのサロゲート。エスケープで届くと、.NET は文字に直せない (GetString が InvalidOperationException)
+        [TestCase(SheetsColumnType.String)]
+        [TestCase(SheetsColumnType.Number)]
+        public void 文字に直せないセルは行と列を示して断る(SheetsColumnType type)
+        {
+            using var document = JsonDocument.Parse("{\"effectiveValue\":{\"stringValue\":\"ab\\ud83d\"}}");
+            var column = new SheetsColumnDefinition { Name = "Name", Type = type };
+            Assert.Throws<InvalidOperationException>(() => document.RootElement.GetProperty("effectiveValue").GetProperty("stringValue").GetString());
+
+            var e = Assert.Throws<GoogleWorkspaceException>(() => SheetsValues.FromCell("Projects", column, 5, document.RootElement))!;
+
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.InvalidRequest));
+            Assert.That(e.Message, Does.Contain("row 5").And.Contain("column 'Name'").And.Contain("cannot be read"));
+            //値があるかの見分け (まだ使っていない行・型の推定) は、文字に直さずに見る
+            Assert.That(SheetsValues.HasValue(document.RootElement), Is.True);
+            using var empty = JsonDocument.Parse("{\"effectiveValue\":{\"stringValue\":\"\"}}");
+            Assert.That(SheetsValues.HasValue(empty.RootElement), Is.False);
+        }
+
         [Test]
         public void 接続文字列に無い表はエラー()
         {
