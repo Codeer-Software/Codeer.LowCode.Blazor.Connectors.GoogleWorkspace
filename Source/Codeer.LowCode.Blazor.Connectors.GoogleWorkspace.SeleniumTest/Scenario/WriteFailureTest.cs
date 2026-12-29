@@ -21,8 +21,13 @@ public class WriteFailureTest
     {
         WebDriverManager.Mock.Mock.ClearFaults();
         WebDriverManager.Mock.Mock.BeforeHandle = null;
+        //テストが挿し込んだ行を戻す (途中で失敗しても、後のテストに残さない)
+        WebDriverManager.Mock.RemoveRows(MockServer.ProjectsSheet, key => key == InterruptingKey);
         WebDriverManager.FailedCleanup();
     }
+
+    //保存の途中に、ほかの人が挿し込んだ行のキー
+    const string InterruptingKey = "000030";
 
     [Test]
     public void 書き込みの5xxは書けたか分からないことを伝える()
@@ -88,7 +93,7 @@ public class WriteFailureTest
         {
             if (done || !request.Body.Contains("deleteDimension", StringComparison.Ordinal)) return;
             done = true;
-            m.EditSheet(MockServer.SpreadsheetId, MockServer.ProjectsSheet, s => s.Rows.Insert(1, new() { new MockCell { Value = "000030" }, new MockCell { Value = "割り込み" } }));
+            m.EditSheet(MockServer.SpreadsheetId, MockServer.ProjectsSheet, s => s.Rows.Insert(1, new() { new MockCell { Value = InterruptingKey }, new MockCell { Value = "割り込み" } }));
         };
 
         var message = _driver.WaitErrorMessage(() =>
@@ -101,10 +106,6 @@ public class WriteFailureTest
         _driver.CloseErrorToasts();
         (mock.FindRow(MockServer.ProjectsSheet, "000032") != null).IsTrue();
         mock.Mock.DeveloperMetadataCount(MockServer.SpreadsheetId).Is(0);
-
-        //挿し込んだ行を消して元に戻す
-        mock.Mock.BeforeHandle = null;
-        mock.Mock.EditSheet(MockServer.SpreadsheetId, MockServer.ProjectsSheet, s => s.Rows.RemoveAt(1));
     }
 
     [Test]
@@ -140,7 +141,7 @@ public class WriteFailureTest
         {
             if (done || !request.Body.Contains("createDeveloperMetadata", StringComparison.Ordinal)) return;
             done = true;
-            m.EditSheet(MockServer.SpreadsheetId, MockServer.ProjectsSheet, s => s.Rows.Insert(1, new() { new MockCell { Value = "000030" }, new MockCell { Value = "割り込み" } }));
+            m.EditSheet(MockServer.SpreadsheetId, MockServer.ProjectsSheet, s => s.Rows.Insert(1, new() { new MockCell { Value = InterruptingKey }, new MockCell { Value = "割り込み" } }));
         };
 
         detail.Amount.Input.Edit("9999");
@@ -149,9 +150,6 @@ public class WriteFailureTest
         _driver.CloseErrorToasts();
         mock.FindRow(MockServer.ProjectsSheet, "000033")![4].Is(8000m);
         mock.Mock.DeveloperMetadataCount(MockServer.SpreadsheetId).Is(0);
-
-        //挿し込んだ行を消して元に戻す
-        mock.Mock.EditSheet(MockServer.SpreadsheetId, MockServer.ProjectsSheet, s => s.Rows.RemoveAt(1));
     }
 
     [Test]
@@ -201,9 +199,14 @@ public class WriteFailureTest
             message.Contains("read-only").IsTrue();
             mock.Rows(MockServer.ProjectsSheet).Select(e => string.Join("|", e)).Is(before);
         }
+        catch
+        {
+            //このテストが立てたサーバーとブラウザは、この後に片付ける。その前に、失敗の記録を残す
+            WebDriverManager.SaveFailure(driver, server);
+            throw;
+        }
         finally
         {
-            WebDriverManager.FailedCleanup(driver, server);
             driver.Quit();
             driver.Dispose();
         }

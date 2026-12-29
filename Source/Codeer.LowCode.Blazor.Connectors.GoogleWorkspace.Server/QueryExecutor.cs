@@ -1,5 +1,6 @@
 using Codeer.LowCode.Blazor.DataIO.Connectors;
 using Codeer.LowCode.Blazor.Repository.Match;
+using System.Globalization;
 
 namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
 {
@@ -359,9 +360,14 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             return list.Values.Count;
         }
 
-        //値の組の突き合わせの文字 (空の値は空の値と一致する)
+        //値の組の突き合わせの文字 (空の値は空の値と一致する)。値の前に長さを付ける (値の中に区切りの文字があっても、別の組と同じ文字にならない)
         static string TupleKey(IEnumerable<object?> values)
-            => string.Join("\u0001", values.Select(e => e is { } value ? "v" + SheetsValues.KeyText(SheetsValues.ToComparable(value)!) : "\u0000"));
+            => string.Join("\u0001", values.Select(e =>
+            {
+                if (e is not { } value) return "\u0000";
+                var text = SheetsValues.KeyText(SheetsValues.ToComparable(value)!);
+                return "v" + text.Length.ToString(CultureInfo.InvariantCulture) + ":" + text;
+            }));
 
         static object? ValueOf(Member member, AggregateColumn column)
         {
@@ -384,17 +390,26 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 case DateOnly date: c = date.ToDateTime(TimeOnly.MinValue); break;
                 default: throw new GoogleWorkspaceException($"A value of '{value.GetType().Name}' cannot be grouped by a period of a date.", GoogleWorkspaceErrorKind.NotSupported);
             }
-            c = c.AddMinutes(bucket.ShiftMinutes);
-            switch (bucket.Unit)
+            try
             {
-                case DateBucket.Hour: return new DateTime(c.Year, c.Month, c.Day, c.Hour, 0, 0);
-                case DateBucket.Day: return c.Date;
-                case DateBucket.Week: return c.Date.AddDays(-(((int)c.DayOfWeek + 6) % 7));
-                case DateBucket.Month: return new DateTime(c.Year, c.Month, 1);
+                c = c.AddMinutes(bucket.ShiftMinutes);
+                switch (bucket.Unit)
+                {
+                    case DateBucket.Hour: return new DateTime(c.Year, c.Month, c.Day, c.Hour, 0, 0);
+                    case DateBucket.Day: return c.Date;
+                    case DateBucket.Week: return c.Date.AddDays(-(((int)c.DayOfWeek + 6) % 7));
+                    case DateBucket.Month: return new DateTime(c.Year, c.Month, 1);
+                }
+                var s = c.AddMonths(-bucket.FiscalMonths);
+                var start = bucket.Unit == DateBucket.Quarter ? new DateTime(s.Year, (s.Month - 1) / 3 * 3 + 1, 1) : new DateTime(s.Year, 1, 1);
+                return start.AddMonths(bucket.FiscalMonths);
             }
-            var s = c.AddMonths(-bucket.FiscalMonths);
-            var start = bucket.Unit == DateBucket.Quarter ? new DateTime(s.Year, (s.Month - 1) / 3 * 3 + 1, 1) : new DateTime(s.Year, 1, 1);
-            return start.AddMonths(bucket.FiscalMonths);
+            catch (ArgumentOutOfRangeException)
+            {
+                //日時の範囲の端の値 (0001 年の日付を、年度の始まりの月だけ戻す・週の始まりへ戻す、9999 年の末の日時に時差を足す)
+                throw new GoogleWorkspaceException($"The date '{c.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}' cannot be grouped by a period of a date (the start of the period is out of the range of dates).",
+                    GoogleWorkspaceErrorKind.InvalidRequest);
+            }
         }
 
         //件数は行数、それ以外は空の値を除いて集計し、値が 1 つも無ければ null

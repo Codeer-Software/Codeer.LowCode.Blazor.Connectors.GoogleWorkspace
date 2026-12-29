@@ -797,6 +797,21 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
         }
 
         [Test]
+        public void batchUpdateは途中の要求が断られたら前の要求も行わない()
+        {
+            //2026-12-22 に実測: 行の削除と、断られる要求 (2 行を指す目印) を、この順で送ると 400 で、行は消えていない
+            var before = Keys(7);
+            Send("POST", Root + ":batchUpdate", JsonNode.Parse("{\"requests\":[" +
+                "{\"deleteDimension\":{\"range\":{\"sheetId\":7,\"dimension\":\"ROWS\",\"startIndex\":1,\"endIndex\":2}}}," +
+                "{\"createDeveloperMetadata\":{\"developerMetadata\":{\"metadataKey\":\"codeer.lowcode.row\",\"metadataValue\":\"v1\"," +
+                "\"location\":{\"dimensionRange\":{\"sheetId\":7,\"dimension\":\"ROWS\",\"startIndex\":1,\"endIndex\":3}},\"visibility\":\"PROJECT\"}}}]}"));
+
+            Assert.That(_status, Is.EqualTo(400));
+            Assert.That(Keys(7), Is.EqualTo(before));
+            Assert.That(_mock.DeveloperMetadataCount(Book), Is.EqualTo(0));
+        }
+
+        [Test]
         public void 保護した列のあるタブは書き込みと行の追加と削除が400で目印は付け外しできる()
         {
             //REQ-01 の 38 (D38c と、列を保護したタブ。2026-12-21・22 に実測)。403 でなく 400 で、要求の形によって文言に前置きが付く

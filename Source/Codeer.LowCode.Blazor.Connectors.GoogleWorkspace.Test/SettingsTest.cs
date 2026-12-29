@@ -147,6 +147,34 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(e.InnerException, Is.Null);
         }
 
+        //パスを書く項目に、鍵の中身を書いた取り違え (JSON の鍵を環境変数で渡す所で起きる)。
+        //ファイルの API に渡すと、.NET の例外の文言に「パス」として鍵が丸ごと入るので、読みに行かずに断る
+        [Test]
+        public void 鍵のファイルの項目に鍵の中身を書いても例外に鍵が入らない()
+        {
+            var json = "{\"type\":\"service_account\",\"client_email\":\"" + TestKeys.Email + "\",\"private_key\":\"" + TestKeys.PrivateKeyEscaped + "\"}";
+            //PEM の見出しを除いた本体だけ (1 行の base64)
+            var body = string.Concat(TestKeys.PrivateKeyPem.Split('\n').Select(e => e.Trim()).Where(e => e.Length != 0 && !e.StartsWith('-')));
+            foreach (var value in new[] { TestKeys.PrivateKeyPem, TestKeys.PrivateKeyEscaped, json, body })
+            {
+                var e = Invalid(Base(("ServiceAccountEmail", null), ("PrivateKey", null), ("ServiceAccountKeyFile", value)));
+                Assert.That(e.Message, Does.Contain("must be the path of the JSON key file"));
+                Assert.That(e.InnerException, Is.Null);
+                Assert.That(e.ToString(), Does.Not.Contain(TestKeys.KeyFragment[..16]));
+
+                //データソースから接続を作る口 (ホストとデザイナが呼ぶ) でも同じ
+                var dataSource = new DataSource { Name = "GS", ConnectionString = TestKeys.ConnectionString(Base(("ServiceAccountEmail", null), ("PrivateKey", null), ("ServiceAccountKeyFile", value))) };
+                var e2 = Assert.Throws<GoogleWorkspaceException>(() => GoogleSheetsConnection.FromDataSources([dataSource]))!;
+                Assert.That(e2.ToString(), Does.Not.Contain(TestKeys.KeyFragment[..16]));
+            }
+
+            //ふつうのパスの失敗は、原因を調べる手がかりに、内側の例外を残す
+            var missing = Path.Combine(Path.GetTempPath(), "clb-google-test-" + Guid.NewGuid().ToString("N") + ".json");
+            var e3 = Invalid(Base(("ServiceAccountEmail", null), ("PrivateKey", null), ("ServiceAccountKeyFile", missing)));
+            Assert.That(e3.Message, Does.Contain("could not be read").And.Not.Contain(missing));
+            Assert.That(e3.InnerException, Is.Not.Null);
+        }
+
         [Test]
         public void JSONの鍵のファイルから読む()
         {
@@ -275,6 +303,49 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             }
             //ファイルを消したら、前の接続を返さずに例外
             Assert.That(Assert.Throws<GoogleWorkspaceException>(() => Connect())!.Message, Does.Contain("could not be read"));
+        }
+
+        //Kubernetes の Secret のボリュームは、鍵のファイルがシンボリック リンク。リンク自身の日時と大きさは、先を差し替えても変わらない
+        [Test]
+        public void 鍵のファイルがリンクでも先の差し替えに気づく()
+        {
+            var directory = Path.Combine(Path.GetTempPath(), "clb-gs-key-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(directory);
+            var target = Path.Combine(directory, "target.json");
+            var link = Path.Combine(directory, "key.json");
+            var name = "GS-" + Guid.NewGuid().ToString("N");
+            var time = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
+            GoogleSheetsConnection Connect() => GoogleSheetsConnection.FromDataSources([KeyFileDataSource(name, link)]).Single();
+            try
+            {
+                File.WriteAllText(target, KeyFileJson(TestKeys.PrivateKeyPem));
+                File.SetLastWriteTimeUtc(target, time);
+                try
+                {
+                    File.CreateSymbolicLink(link, target);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    Assert.Ignore("この環境では、シンボリック リンクを作れません。");
+                }
+                var first = Connect();
+                Assert.That(Connect(), Is.SameAs(first));
+
+                //リンクは変えずに、先だけを別の鍵に差し替える
+                using (var other = System.Security.Cryptography.RSA.Create(2048)) File.WriteAllText(target, KeyFileJson(other.ExportPkcs8PrivateKeyPem()));
+                File.SetLastWriteTimeUtc(target, time.AddMinutes(1));
+                var second = Connect();
+                Assert.That(second, Is.Not.SameAs(first));
+                Assert.That(Connect(), Is.SameAs(second));
+
+                //先が無くなったら、前の接続を返さずに例外
+                File.Delete(target);
+                Assert.That(Assert.Throws<GoogleWorkspaceException>(() => Connect())!.Message, Does.Contain("could not be read"));
+            }
+            finally
+            {
+                Directory.Delete(directory, true);
+            }
         }
 
         //RSA.ImportFromPem は公開鍵の PEM も読む。通すと、最初のトークンの取得で、署名が .NET の例外になる

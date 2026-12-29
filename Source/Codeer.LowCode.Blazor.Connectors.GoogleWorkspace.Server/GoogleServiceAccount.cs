@@ -71,8 +71,21 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         //接続文字列には改行を書けないので、\n (2 文字) の改行も受け付ける
         static string NormalizePem(string text) => text.Trim().Replace("\\r", "").Replace("\\n", "\n");
 
+        //パスとして扱う長さの上限 (これより長い値は、鍵の中身と見る。PEM の本体だけでも 1,600 文字ほどある)
+        const int MaxKeyFilePathLength = 1000;
+
+        //ServiceAccountKeyFile に、ファイルのパスでなく、鍵の中身 (JSON の鍵・PEM) を書いた取り違えか。
+        //そのままファイルの API に渡すと、.NET の例外の文言 (内側の例外) に、「パス」として鍵が丸ごと入る
+        static bool IsKeyContent(string value)
+            => MaxKeyFilePathLength < value.Length || value.StartsWith('{') || value.Any(char.IsControl) ||
+               value.Contains("-----BEGIN", StringComparison.Ordinal) || value.Contains("private_key", StringComparison.OrdinalIgnoreCase);
+
         static (string Email, string PrivateKey) ReadKeyFile(string owner, string path)
         {
+            //鍵の中身は、文言にも内側の例外にも入れない (ファイルを読みに行かない)
+            if (IsKeyContent(path))
+                throw new GoogleWorkspaceException($"{owner}: ServiceAccountKeyFile must be the path of the JSON key file, not the content of the key " +
+                    "(to write the key itself, use ServiceAccountEmail and PrivateKey).");
             byte[] bytes;
             try
             {
@@ -80,6 +93,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
             {
+                //内側の例外は、原因を調べる手がかりに残す (文言にファイルのパスが入る。鍵の中身らしい値は、上で断ってある)
                 throw new GoogleWorkspaceException($"{owner}: the file of ServiceAccountKeyFile could not be read.", GoogleWorkspaceErrorKind.NotSupported, e);
             }
             try

@@ -6,7 +6,8 @@
 .DESCRIPTION
     Google スプレッドシートの接続文字列は環境変数 ConnectionStrings__GoogleSheets でアプリに渡す (appsettings には書かない)。
     -Mock のときは、モック (Source/GoogleWorkspace.Mock。先に起動しておく) につなぐ接続文字列を作る (サービス アカウントの鍵はその場で作る使い捨て)。
-    -Mock でなければ、デザイナの設定 (Design/designer.settings.Development.json) の ConnectionStrings:GoogleSheets を使い、無ければ既にある環境変数を使う。
+    -Mock でなければ、デザイナの設定 (Design/designer.settings.Development.json) の ConnectionStrings:GoogleSheets を使い、
+    無ければ (ファイルが無い・ファイルにその項目が無い)、既にある環境変数を使う。
     接続文字列は表示しない。
 
     メンションの通知を Google Chat に送るとき (Docs/Example.md の「メンションの通知を Google Chat に送る」) は、Chat アプリのサービス アカウントの鍵を、
@@ -83,14 +84,19 @@ if ($Mock) {
     $env:GoogleWorkspaceExample__ChatMock = '1'
     Write-Host "モック ($base) につなぎます。先にモックを起動しておいてください: dotnet run --project Source/GoogleWorkspace.Mock"
 }
-elseif (Test-Path $settingsPath) {
-    $connectionStrings = (Get-Content -Raw $settingsPath | ConvertFrom-Json -AsHashtable).ConnectionStrings
-    $connectionString = if ($connectionStrings) { [string]$connectionStrings.GoogleSheets } else { '' }
-    if (-not $connectionString) { throw "デザイナの設定に ConnectionStrings:GoogleSheets がありません: $settingsPath" }
-    $env:ConnectionStrings__GoogleSheets = $connectionString
-}
-elseif (-not $env:ConnectionStrings__GoogleSheets) {
-    throw "デザイナの設定が無く、環境変数 ConnectionStrings__GoogleSheets もありません (モックで試すときは -Mock): $settingsPath"
+else {
+    #デザイナの設定に接続文字列があれば、それを使う。無ければ (ファイルが無い・その項目が無い)、既にある環境変数を使う
+    $connectionString = ''
+    if (Test-Path $settingsPath) {
+        #項目は添字で引く (無い項目を .名前 で引くと、Set-StrictMode ではエラーになる)
+        $settings = Get-Content -Raw $settingsPath | ConvertFrom-Json -AsHashtable
+        $connectionStrings = if ($settings -is [System.Collections.IDictionary]) { $settings['ConnectionStrings'] } else { $null }
+        if ($connectionStrings -is [System.Collections.IDictionary]) { $connectionString = [string]$connectionStrings['GoogleSheets'] }
+    }
+    if ($connectionString) { $env:ConnectionStrings__GoogleSheets = $connectionString }
+    elseif (-not $env:ConnectionStrings__GoogleSheets) {
+        throw "デザイナの設定に ConnectionStrings:GoogleSheets が無く、環境変数 ConnectionStrings__GoogleSheets もありません (モックで試すときは -Mock): $settingsPath"
+    }
 }
 
 $env:ASPNETCORE_ENVIRONMENT = 'Development'
@@ -114,8 +120,12 @@ $chatNotice = if ($Mock) { "送る (モックへ。投稿は $($MockUrl.TrimEnd(
 Write-Host "メンションの通知 (Google Chat): $chatNotice"
 $serverProject = Join-Path $exampleDirectory 'LowCodeApp.Server'
 $stampPath = Join-Path $serverProject 'obj/demo-build-commit.txt'
-$commit = (& git -C $exampleDirectory rev-parse HEAD 2>$null)
-if ($LASTEXITCODE -ne 0) { $commit = '' }
+#git が無い (ZIP で取った) ・リポジトリでないときは、コミットを見比べない (ビルドし直すのは -Rebuild のときだけ)
+$commit = ''
+if (Get-Command git -ErrorAction Ignore) {
+    $commit = [string](& git -C $exampleDirectory rev-parse HEAD 2>$null)
+    if ($LASTEXITCODE -ne 0) { $commit = '' }
+}
 $builtCommit = if (Test-Path $stampPath) { (Get-Content -Raw $stampPath).Trim() } else { '' }
 if ($Rebuild -or ($commit -and $commit -ne $builtCommit)) {
     Write-Host 'ビルドし直します (リポジトリを取り直した後の最初の起動・数分かかります)。'

@@ -563,6 +563,42 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             await app.StopAsync();
         }
 
+        //手前のプロキシのエラーのページなど (Google の応答は UTF-8)。.NET は、知らない charset の本文を文字にするときに InvalidOperationException を投げる
+        [TestCase("Shift_JIS")]
+        [TestCase("no-such-charset")]
+        public void 知らないcharsetの応答でもHTTPの状態で分類する(string charset)
+        {
+            HttpResponseMessage Html(HttpStatusCode status)
+            {
+                var content = new ByteArrayContent(Encoding.ASCII.GetBytes("<html>proxy error</html>"));
+                content.Headers.TryAddWithoutValidation("Content-Type", "text/html; charset=" + charset);
+                return new HttpResponseMessage(status) { Content = content };
+            }
+
+            //書き込みの 5xx は、送り直さずに結果不明
+            var write = Fake((_, _) => Html(HttpStatusCode.BadGateway));
+            var e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(write, true).DeleteRowAnchorAsync(1, false))!;
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.WriteResultUnknown));
+            Assert.That(write.Requests.Count(r => !IsToken(r)), Is.EqualTo(1));
+
+            //読み出しの 5xx は、やり直した後に失敗
+            var read = Fake((_, _) => Html(HttpStatusCode.BadGateway));
+            e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(read).GetSheetsAsync())!;
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.ServiceUnavailable));
+            Assert.That(read.Requests.Count(r => !IsToken(r)), Is.EqualTo(4));
+
+            //403 は、権限が無い
+            var forbidden = Fake((_, _) => Html(HttpStatusCode.Forbidden));
+            e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(forbidden).GetSheetsAsync())!;
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.Forbidden));
+
+            //トークンの口
+            var token = new FakeHandler((_, _) => Html(HttpStatusCode.BadGateway));
+            e = Assert.ThrowsAsync<GoogleWorkspaceException>(() => Create(token).GetSheetsAsync())!;
+            Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.ServiceUnavailable));
+            Assert.That(e.Message, Does.Contain("could not sign in"));
+        }
+
         [Test]
         public void リダイレクトには従わない()
         {

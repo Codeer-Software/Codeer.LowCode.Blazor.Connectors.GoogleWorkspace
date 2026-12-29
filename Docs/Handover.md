@@ -20,8 +20,8 @@ Elaphos (Codeer.LowCode.Blazor) を Google Workspace につなぐコネクター
 | Designer (メニュー・デザインチェック・AI 用の仕様) | 実装済み (メタ情報の更新は、文字にした列と、型・読み取り専用の変わった列を知らせる。デザインチェックは、列の定義とフィールドの食い違いも見る) |
 | モック (`GoogleWorkspace.Mock`) | 実装済み。単独でも動く |
 | Example (`Source/Example`) | Web アプリ + デザイナ + サンプルのデザイン + 道具 2 つ |
-| テスト (`.Test`) | 379 件、全部通る (3 秒ほど)。ほかに、実物を相手にする `Live/` が 6 件 (環境変数が無ければ Ignore) |
-| SeleniumTest・DesignerTest | 20 件 (1 分半ほど)・10 件 (1 分ほど)。全部通る |
+| テスト (`.Test`) | 388 件、全部通る (3 秒ほど)。ほかに、実物を相手にする `Live/` が 6 件 (環境変数が無ければ Ignore) |
+| SeleniumTest・DesignerTest | 20 件 (1 分半ほど)・11 件 (1 分ほど)。全部通る |
 | 実物の Google | 読み書き・Chat の投稿・メンションの通知・Example の画面を、会社の Google Workspace の組織で確かめた ([VerifiedBehavior.md](VerifiedBehavior.md))。残りは [TODO.md](TODO.md) の 1 |
 | 検証の環境 | 使える状態で残してある。片付けるのも、検証のためにもらった特権管理者の権限を返すのも、リリースの後 ([TODO.md](TODO.md) の 1 の終わり) |
 | NuGet の公開 | していない (0.1.0)。手順は [TODO.md](TODO.md) の 2 |
@@ -61,6 +61,7 @@ Elaphos (Codeer.LowCode.Blazor) を Google Workspace につなぐコネクター
 | [Details/EnvironmentLog.md](Details/EnvironmentLog.md) | 検証の環境を作った・片付けた記録 |
 | `01`〜`03` ([01-GoogleWorkspace-API.md](01-GoogleWorkspace-API.md) など) | 作り始める前の、外部の調査者の資料。提案であって決定ではありません (食い違う所は CLAUDE.md が正) |
 | [04-GoogleWorkspace-ResearchRequest.md](04-GoogleWorkspace-ResearchRequest.md)・[05-GoogleWorkspace-REQ-01.md](05-GoogleWorkspace-REQ-01.md)・[GoogleWorkspace-REQ-01.http](GoogleWorkspace-REQ-01.http) | Google の挙動の調査の依頼 (REQ-01。73 項目)・公開資料だけの回答・実測で送る要求の検証キット。依頼書とキットは書き換えません。食い違う所は実測が正です |
+| [REQ-01-PreparationRequest.md](REQ-01-PreparationRequest.md)・[REQ-01-PreparationReply.md](REQ-01-PreparationReply.md) | REQ-01 の公開資料による回答と検証キットを作る依頼と、その回答 (実測の前の準備。コードに照らした所見と、違っていたときに変わる所は、回答の 4 章) |
 | `REQ-01-*.md` | 検証キットを作ってもらったときの依頼とやり取り |
 
 ## 準備

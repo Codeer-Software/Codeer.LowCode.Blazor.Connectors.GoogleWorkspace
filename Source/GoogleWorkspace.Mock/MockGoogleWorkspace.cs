@@ -801,8 +801,32 @@ namespace GoogleWorkspace.Mock
         }
 
         //spreadsheets.batchUpdate (deleteDimension と appendDimension の行・updateSheetProperties の title・createDeveloperMetadata・deleteDeveloperMetadata だけ)
-        //実物は、どれかの要求が断られると全部を行わない。モックは順に行い、断られた所で止まる (前の要求は戻さない)。コネクターの送る組み合わせでは、結果が同じになる
+        //実物は、どれかの要求が断られると全部を行わない (実測)。モックは順に行い、断られたら、要求の前の状態に戻す
         MockResponse BatchUpdate(MockSpreadsheet spreadsheet, string body)
+        {
+            //この口が変えるもの: タブの行の並び (行そのものは変えない)・行数・タイトルと、目印の一覧。行は同じ物を戻す (目印は、行そのものに結び付いている)
+            var sheets = spreadsheet.Sheets.Select(e => (Sheet: e, Rows: e.Rows.ToList(), e.RowCount, e.Title)).ToList();
+            var metadata = spreadsheet.DeveloperMetadata.ToList();
+            try
+            {
+                return BatchUpdateInOrder(spreadsheet, body);
+            }
+            catch
+            {
+                foreach (var (sheet, rows, rowCount, title) in sheets)
+                {
+                    sheet.Rows.Clear();
+                    sheet.Rows.AddRange(rows);
+                    sheet.RowCount = rowCount;
+                    sheet.Title = title;
+                }
+                spreadsheet.DeveloperMetadata.Clear();
+                spreadsheet.DeveloperMetadata.AddRange(metadata);
+                throw;
+            }
+        }
+
+        MockResponse BatchUpdateInOrder(MockSpreadsheet spreadsheet, string body)
         {
             var request = JsonNode.Parse(body) as JsonObject ?? throw new MockError(400, "Invalid body.");
             var replies = new JsonArray();

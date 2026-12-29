@@ -122,9 +122,14 @@ public class MentionTest
             //読み出しの失敗は、要求の Id (本番の設定で画面に出る Id) と例外の文言を結ぶ行がサーバーのログに出る
             driver.WaitUntil(() => System.Text.RegularExpressions.Regex.IsMatch(server.Log, @"Request failed\. TraceIdentifier=\S+ \S+: .*table 'Notes' is not in Sheets"));
         }
+        catch
+        {
+            //このテストが立てたサーバーとブラウザは、この後に片付ける。その前に、失敗の記録を残す
+            WebDriverManager.SaveFailure(driver, server);
+            throw;
+        }
         finally
         {
-            WebDriverManager.FailedCleanup(driver, server);
             driver.Quit();
             driver.Dispose();
         }

@@ -259,6 +259,44 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(rows.Select(e => e.Number(0)), Is.EqualTo(new decimal?[] { 15000m, 8000m }));
         }
 
+        //軸の値の組は、文字にして突き合わせる。値の中に区切りの文字 (U+0001) があっても、別の組と 1 つにしない
+        [Test]
+        public async Task 集計の軸の値に区切りの文字があっても別の組をまとめない()
+        {
+            _h.EditSheet(MockHarness.ProjectsSheet, s =>
+            {
+                s.SetCell(2, 2, MockHarness.Cell("a\u0001vb"));
+                s.SetCell(2, 3, MockHarness.Cell("c"));
+                s.SetCell(3, 2, MockHarness.Cell("a"));
+                s.SetCell(3, 3, MockHarness.Cell("b\u0001vc"));
+            });
+            var condition = new AggregateCondition("Project");
+            condition.Groups.Add(new ValueGroup { Variable = "Owner.Value" });
+            condition.Groups.Add(new ValueGroup { Variable = "Status.Value" });
+            condition.Measures.Add(new AggregateMeasure { Function = AggregateFunction.Count });
+            var result = await _h.IO.AggregateAsync(condition);
+
+            Assert.That(result.Rows.Count, Is.EqualTo(3));
+            Assert.That(result.Rows.Select(e => e.Number(0)), Is.All.EqualTo(1m));
+        }
+
+        //日時の範囲の端の値を丸めると、期間の始まりが範囲を出る。.NET の例外のまま外へ出さない
+        [Test]
+        public void 期間の始まりが日付の範囲を出る丸めはエラー()
+        {
+            //0001 年の日付を、4 月始まりの年度で丸める (始まりは 0000 年の 4 月)
+            foreach (var unit in new[] { DateBucket.Year, DateBucket.Quarter })
+            {
+                var e = Assert.Throws<GoogleWorkspaceException>(() => QueryExecutor.Truncate(new DateOnly(1, 1, 1), new DateBucketSpec(unit, 0, 3)))!;
+                Assert.That(e.Kind, Is.EqualTo(GoogleWorkspaceErrorKind.InvalidRequest));
+                Assert.That(e.Message, Does.Contain("0001-01-01").And.Contain("out of the range"));
+            }
+            //9999 年の末の日時に、正の時差を足す
+            Assert.Throws<GoogleWorkspaceException>(() => QueryExecutor.Truncate(new DateTime(9999, 12, 31, 23, 0, 0), new DateBucketSpec(DateBucket.Day, 540, 0)));
+            //範囲の中なら丸められる (0001 年の 4 月は、4 月始まりの年度の始まり)
+            Assert.That(QueryExecutor.Truncate(new DateOnly(1, 5, 10), new DateBucketSpec(DateBucket.Year, 0, 3)), Is.EqualTo(new DateTime(1, 4, 1)));
+        }
+
         // ---------------------------------------------------------------- タブの形
 
         [Test]
@@ -529,6 +567,30 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             _h.EditSheet(MockHarness.ProjectsSheet, s => s.SetCell(1, 6, MockHarness.Cell(new JsonObject { ["error"] = "#REF!", ["formula"] = "=IMPORTRANGE(\"x\",\"A1\")" })));
 
             Assert.DoesNotThrowAsync(() => _h.ListAsync("Project", null));
+        }
+
+        //同じ定義を持って同時に走った 2 つの要求。先の要求が定義を捨てた後でも、後の要求に、使っていないメタ情報のファイルの更新を案内しない
+        [Test]
+        public async Task スプレッドシートから作った定義を別の要求が先に捨てていても読み直しを案内する()
+        {
+            var connection = _h.Connector.Connection;
+            var definition = await connection.GetTableDefinitionAsync("Projects");
+            _h.EditSheet(MockHarness.ProjectsSheet, s =>
+            {
+                foreach (var row in s.Rows) row.Insert(1, null);
+                s.SetCell(1, 1, MockHarness.Cell("Memo"));
+            });
+
+            var first = Assert.ThrowsAsync<GoogleWorkspaceException>(() => connection.ReadTableAsync(definition))!;
+            Assert.That(first.Message, Does.Contain("reads the columns again on the next read"));
+            var second = Assert.ThrowsAsync<GoogleWorkspaceException>(() => connection.ReadTableAsync(definition))!;
+            Assert.That(second.Message, Does.Contain("reads the columns again on the next read").And.Not.Contain("Update the Google Sheets metadata"));
+
+            //作り直した定義は、古い定義を持った要求が遅れて来ても捨てない (作り直しを繰り返さない)
+            var renewed = await connection.GetTableDefinitionAsync("Projects");
+            Assert.That(renewed, Is.Not.SameAs(definition));
+            Assert.ThrowsAsync<GoogleWorkspaceException>(() => connection.ReadTableAsync(definition));
+            Assert.That(await connection.GetTableDefinitionAsync("Projects"), Is.SameAs(renewed));
         }
 
         [Test]

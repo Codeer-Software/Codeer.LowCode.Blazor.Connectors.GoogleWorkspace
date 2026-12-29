@@ -153,6 +153,15 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.SeleniumTest
         public static void FailedCleanup(IWebDriver? driver, AppServer? server)
         {
             if (TestContext.CurrentContext.Result.Outcome.Status != TestStatus.Failed) return;
+            SaveFailure(driver, server);
+        }
+
+        /// <summary>
+        /// スクリーンショット (driver) とサーバーの出力 (server) を残す。テストの本体の catch から呼ぶ
+        /// (本体の中では、時間切れなどの例外が、まだテストの結果に記録されていないので、結果を見て決める <see cref="FailedCleanup()"/> は何も残さない)。
+        /// </summary>
+        public static void SaveFailure(IWebDriver? driver, AppServer? server)
+        {
             try
             {
                 if (driver is ITakesScreenshot shot)

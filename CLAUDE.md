@@ -84,9 +84,9 @@ dotnet build-server shutdown
     どちらもできないときは、`subst` の仮のドライブをルートにつないで、そのドライブのパスでビルドして流す (作業ツリーの写しをつないだ形で、DesignerTest が通った。終わったら `subst <ドライブ>: /D` で外す)
 - dotnet CLI は `MSBUILDDISABLENODEREUSE=1` と `-m:1`。終わったら `dotnet build-server shutdown`
 - ソース (`.cs`・`.csproj`・`.md`・`.json`) は CRLF・UTF-8
-- `.Test` は 379 件・3 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
-  - `SettingsTest`: 接続文字列の読み取りと誤り・鍵が文言に出ないこと・同じ設定で呼び直しても鍵のファイルを読み直さないこと・鍵のファイルを差し替えると別の接続になること
-  - `ConnectionTest`: 偽物の HTTP (`FakeHandler`) で、JWT の形と署名・トークンの持ち回り・401 / 429 (1 分ごとの割り当ての形は、長めの間隔と案内の文言) / 5xx・書き込みを送り直さないこと・位置で書く要求は 429 で待つだけで同じ要求を送り直さないこと (持っているトークンが切れていたとき・401 のときも、取り直して送ることをしない)・リダイレクト。既定の送信が応答を gzip で求めて展開すること・展開できない gzip の応答を通信の失敗として扱うこと (ループバックのサーバー)
+- `.Test` は 388 件・3 秒ほど (ほかに Live の 6 件は環境変数が無ければ Ignore)
+  - `SettingsTest`: 接続文字列の読み取りと誤り・鍵が文言に出ないこと (鍵のファイルの項目に鍵の中身を書いた取り違えで、内側の例外にも入らないこと)・同じ設定で呼び直しても鍵のファイルを読み直さないこと・鍵のファイルを差し替えると別の接続になること (ファイルがシンボリック リンクのときも)
+  - `ConnectionTest`: 偽物の HTTP (`FakeHandler`) で、JWT の形と署名・トークンの持ち回り・401 / 429 (1 分ごとの割り当ての形は、長めの間隔と案内の文言) / 5xx・書き込みを送り直さないこと・位置で書く要求は 429 で待つだけで同じ要求を送り直さないこと (持っているトークンが切れていたとき・401 のときも、取り直して送ることをしない)・リダイレクト。既定の送信が応答を gzip で求めて展開すること・展開できない gzip の応答を通信の失敗として扱うこと (ループバックのサーバー)。.NET の知らない charset の応答でも、HTTP の状態で分類すること
   - `DefinitionTest`: 型の推定・見出しの誤り (見出しのセルがエラーのときは、そのセルを示す。見出しの最後のセルがエラーのときも)・打ったエラーの文字のセル (数式の無いエラーの値。流し込み先と取り違えない)・
     メタ情報のファイル (書き出し・接続の情報を書かないこと・KeepType・読めないファイル・知らない項目・更新の結果の、型と読み取り専用が変わった列と、型を決められずに文字にした列)
   - `FieldProblemTest`: 列の定義とフィールドの食い違い (`GoogleSheetsMetadataFile.FindFieldProblems`。手で書いたメタ情報のファイルと、手で作ったモジュール。型の合わない組み合わせの保存が失敗することだけ、モックで)
@@ -103,9 +103,9 @@ dotnet build-server shutdown
   - 「The client (Blazor WebAssembly) did not start within 10 seconds after login.」で全体が失敗したら、上の食い違い (`_framework` のファイルが 404)。`dotnet build Example/LowCodeApp.Server -m:1 --no-incremental` で作り直してから流す (`WebDriverManager.WaitClientStarted`)
   - 見ているもの: 一覧・検索・並び・詳細・追加 / 更新 / 削除・書き込みの失敗の文言 (コネクターが種類を言い換えた失敗 = 行が動いて断られた削除・目印を付けられなかった保存も)・メンションの通知の通し (`MentionTest`)・Example のメタ情報のファイルがモックと合っていること (`ExampleMetadataTest`)
   - 環境変数 `GoogleWorkspaceTest__ExampleDirectory` があれば、SeleniumTest と DesignerTest は、そのフォルダのホスト (Example の写しを NuGet パッケージの参照に替えてビルドしたもの) を起動する。公開の前の確かめ用 (`Docs/TODO.md` の 2)。ふだんは入れない
-- DesignerTest (10 件・1 分ほど): VS の MSBuild で `Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.DesignerTest` をビルド (Example のデザイナも一緒にビルドされる) → `dotnet test ... --no-build`。デザイナが画面に出る。
+- DesignerTest (11 件・1 分ほど): VS の MSBuild で `Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.DesignerTest` をビルド (Example のデザイナも一緒にビルドされる) → `dotnet test ... --no-build`。デザイナが画面に出る。
   1 回の起動に上限 (120 秒) があり、超えたら起動したプロセスだけを止める
-  - 見ているもの: メタ情報が無い・接続文字列の誤りの案内・メニューのメタ情報の更新・更新の後の知らせの窓 (型と読み取り専用が変わった列・文字にした列)・列の定義とフィールドの食い違いの指摘 (行のダブルクリックでモジュールが開く・抑止の設定で消える)
+  - 見ているもの: メタ情報が無い・接続文字列の誤りの案内・メニューのメタ情報の更新 (接続文字列の誤ったデータソースがあっても、正しいデータソースは更新すること)・更新の後の知らせの窓 (型と読み取り専用が変わった列・文字にした列)・列の定義とフィールドの食い違いの指摘 (行のダブルクリックでモジュールが開く・抑止の設定で消える)
 - モックは TestServer で立てる (ポートを開かない)。`ConnectionTest` の gzip のテストだけは、既定の送信 (SocketsHttpHandler) を確かめるために、ループバック (`127.0.0.1` の空いたポート) にサーバーを立てる。接続が切れたときの例外は `AbortAsHttpRequestExceptionHandler` で実物と同じ `HttpRequestException` にしている
 - モックの応答の形は、実測した所は実物に合わせてあり、残りは Google の公開資料の読み (`Docs/GoogleWorkspaceMock.md` の「実物との違い」)。モックで通ることは、実物で確かめたことにはならない
 - 製品のアセンブリへの InternalsVisibleTo は出さない (`.Server` の internal を見せるのはテストだけ)
@@ -116,11 +116,13 @@ dotnet build-server shutdown
 
 - `Provider=GoogleSheets;SpreadsheetId=...;Sheets=表名:タブの ID[:キーの列の見出し],...;ServiceAccountKeyFile=...` (または `ServiceAccountEmail` + `PrivateKey`)
   `;AllowWrite=false;HeaderRow=1;MaxRows=5000;TimeoutSeconds=100;ApiUrl=...;TokenUrl=...`
-- 知らないキー・値の誤りは例外 (黙って既定値にしない)。`Sheets` の誤りは「何番目か」だけを言う (値を出さない)。表が 1 つも無い `Sheets` (書いていない・`,,`) も例外 (通すと、メタ情報の更新が、前の定義を空の一覧で置き換える。`GoogleSheetsMetadataFile.UpdateAsync` も、表が 0 件の定義は書かない)。鍵の誤りの文言に鍵を出さない (内側の例外も付けない)。公開鍵の PEM は、鍵の誤り (読んだ鍵で署名できることを、検証で確かめる)
+- 知らないキー・値の誤りは例外 (黙って既定値にしない)。`Sheets` の誤りは「何番目か」だけを言う (値を出さない)。表が 1 つも無い `Sheets` (書いていない・`,,`) も例外 (通すと、メタ情報の更新が、前の定義を空の一覧で置き換える。`GoogleSheetsMetadataFile.UpdateAsync` も、表が 0 件の定義は書かない)。鍵の誤りの文言に鍵を出さない (内側の例外も付けない)。公開鍵の PEM は、鍵の誤り (読んだ鍵で署名できることを、検証で確かめる)。
+  `ServiceAccountKeyFile` に、パスでなく鍵の中身 (JSON の鍵・PEM) を書いた取り違えは、ファイルを読みに行かずに断る (`GoogleServiceAccount.IsKeyContent`: `{` で始まる・`-----BEGIN` か `private_key` を含む・制御文字がある・1,000 文字を超える。
+  ファイルの API に渡すと、.NET の例外の文言 = 内側の例外に、「パス」として鍵が丸ごと入る)
 - URL の差し替えは https だけ (http はループバックだけ)。利用者名・クエリ・フラグメントは不可
 - `FromDataSources` は同じ設定 (メール・鍵の SHA-256・URL など) に同じ接続を返す (トークンを持ち回る)。
   ホストはリクエストごとに呼ぶので、前に検証して通ったデータソース (名前と接続文字列が同じで、鍵のファイルの更新日時と大きさも同じ) には、検証も鍵の読み込みもせずに、前の接続を返す (`_seen`。誤った設定は入らない)。
-  鍵のファイルを差し替えたら読み直し、鍵が違えば別の接続。見分けるためだけに読んだ鍵 (`GoogleServiceAccount` の `RSA`) は破棄する (接続が持つものだけを残す)
+  鍵のファイルを差し替えたら読み直し、鍵が違えば別の接続 (ファイルがシンボリック リンクなら、リンクの先の日時と大きさで見る。Kubernetes の Secret のボリュームの置き方)。見分けるためだけに読んだ鍵 (`GoogleServiceAccount` の `RSA`) は破棄する (接続が持つものだけを残す)
 
 ### 表と列
 
@@ -143,7 +145,8 @@ dotnet build-server shutdown
   定義より右に足された列は通す (読まない・書かない。メタ情報を更新するまで、アプリからは見えない。列は位置で読み、追加と更新は定義の列の数だけを A 列から書くので、どの処理にも影響しない)。
   メタ情報のファイルを使わない構成 (`GoogleSheetsConnector` の `metadataFile` が null) では、スプレッドシートから作った定義 (`GoogleSheetsConnection._definitions`) を捨てて、次の読み出しで作り直す
   (その読み出しは例外で終える: 同じ要求の中で、読んだ後に定義を替えない。文言は、読み直しの案内。右に列を足されただけのときは、定義と違うことにならないので、作り直さない。
-  足された列は、アプリを起動し直すか、見出しの変更で定義を作り直すまで、表の定義に出ない)
+  足された列は、アプリを起動し直すか、見出しの変更で定義を作り直すまで、表の定義に出ない。
+  スプレッドシートから作った定義かは、接続が覚えている (`_inferred`)。同じ定義を持って同時に走った別の要求が先に捨てた後でも、読み直しの案内になる)
 - 末尾の省略された空のセルは補う。全部空の行は飛ばす (打ち切らない)。空と `""` は null
 - キーのある表では、まだ使っていない行 (`IsUnusedRow`: キーが空で、ほかの列の値が、無い・`FALSE`・`IsReadOnly` の列の数式の結果か配列数式の流し込み (エラーも) だけ) も飛ばす (下の方まで先にチェックボックスや数式を入れてある台帳を読むため)。
   `IsReadOnly` の列でも、手で入れた値 (数式の混ざる列に、数式の代わりに打った値) は、書ける列の値と同じに見る (`IsEntered`)。見分けるために、キーのある表に `IsReadOnly` の列があれば、
@@ -154,7 +157,8 @@ dotnet build-server shutdown
 - 数値は JSON の数値を、有効桁 15 桁に丸めた decimal に読む (`SheetsValues.TryGetNumber`。指数表記も読める。実物は計算の結果を 17 桁まで返すので、丸めないと `=0.1+0.2` が `0.30000000000000004` になり、画面の `0.3` と合わない。書き込みが 15 桁を超える数を断るのと同じ丸め。decimal に入らない大きさの値は、「大きすぎて読めない」という文言の例外 (`InvalidRequest`)。ごく小さい値 (`1e-30`) は 0 になる。日付・日時のシリアル値は丸めない)
 - セルのエラー (`effectiveValue.errorValue`。`SheetsValues.FromCell`) と型に合わない値は、行と列を示して例外。文字として入っているエラーの文字 (`RAW` で書いた・アポストロフィつき・値として貼り付けた `#N/A`) は `stringValue` なので文字のまま
   (`USER_ENTERED` で書式なしのセルに入れたエラーの文字と、書式が自動のセルに画面で打ったエラーの文字は、エラーの値になる)。非表示・フィルターで隠れた行も読む
-- 条件・並び・ページ・件数・結合・exists・集計は全部メモリ (`QueryExecutor`)。文字の列の合計・平均は、数の形の文字 (条件の値の変換と同じ形) だけを数として読み、ほかは例外 (桁区切りつきの `1,5` を 15 と読まない)。読んだ行にいつも条件の全体を当てる。並びの最後にキーを足す
+- 条件・並び・ページ・件数・結合・exists・集計は全部メモリ (`QueryExecutor`)。文字の列の合計・平均は、数の形の文字 (条件の値の変換と同じ形) だけを数として読み、ほかは例外 (桁区切りつきの `1,5` を 15 と読まない)。読んだ行にいつも条件の全体を当てる。並びの最後にキーを足す。
+  集計の軸の値の組は、長さを前に付けた文字で突き合わせる (`TupleKey`。値の中に区切りの文字があっても、別の組と 1 つにしない)。期間の丸めで、始まりが日付の範囲を出るとき (0001 年の日付を年度で丸める) は例外 (`InvalidRequest`)
 - 同じ要求の中では同じタブを 1 回だけ読む (`ReadSession`)。要求をまたいでは持たない
 
 ### 書き込み (`GoogleSheetsConnector`)
@@ -246,6 +250,7 @@ dotnet build-server shutdown
 - 書き込みの 5xx・3xx と、つながった後の通信の失敗は `WriteResultUnknown` (送り直さない)。つながる前の失敗 (名前解決・接続・TLS) は `ServiceUnavailable`
 - 応答は gzip で受け取る (既定の送信 `GoogleClient.CreateDefaultHandler` の `AutomaticDecompression`。タブを丸ごと読むグリッドの応答が大きいため)。
   展開できない応答 (`InvalidDataException`) は、通信の失敗と同じに扱う (読み出しはやり直し、書き込みは `WriteResultUnknown`)
+- 応答の `Content-Type` の charset を .NET が知らないとき (手前のプロキシのエラーのページの `Shift_JIS` など) は、本文を UTF-8 として読む (`GoogleClient.ReadTextAsync`。`ReadAsStringAsync` の `InvalidOperationException` を外へ出さない。文字が化けても、HTTP の状態で分類できる)
 - リダイレクトに従わない。Cookie を使わない。本文の無い POST を作らない (`{}` を付ける)
 - エラーの文言は Google の `error.message` (500 字まで)・HTTP の状態・`error.status`。秘密・ホスト名を入れない (Google の文言は削らないので、Sheets API が無効のときは、Google の案内の URL とプロジェクトの番号がそのまま出る)
 
@@ -305,7 +310,7 @@ dotnet build-server shutdown
 | `Setup(DesignerEnvironment)` | `base.OnStartup(e)` の後 | メニュー Tools > Google スプレッドシートのメタ情報を更新 (型か読み取り専用が変わった列・型を決められずに文字にした列があれば、窓で知らせる)・デザインチェックの案内 (メタ情報が無い・接続文字列の誤り・列の定義とフィールドの食い違い) |
 | `CreateConnectors(dataSources)` | `IDbAccessorFactory` の実装 | 接続ごとの `new GoogleSheetsConnector(connection, GoogleSheetsMetadataFile.FromProject(プロジェクトのフォルダ))` |
 
-- メタ情報の更新は、データソースごとに行う。途中のデータソースが失敗しても、先に書き終えた分は、表の定義を読み直して知らせを出し、その後に、最初の失敗の文言を窓で出す (成功のトーストは出さない)
+- メタ情報の更新は、データソースごとに、接続を作って行う。途中のデータソースが失敗しても (接続文字列の誤りも)、残りを続け、書き終えた分は、表の定義を読み直して知らせを出し、その後に、最初の失敗の文言を窓で出す (成功のトーストは出さない)
 - デザインチェックは、メタ情報のファイルが読めないとき、「メタ情報が無い」の案内より先に、読めない理由を出す (読めないと、表の定義が 1 つも取れない)
 - メタ情報の更新は、終わりのトーストの後に、前のメタ情報から型か読み取り専用が変わった列と、型を決められずに文字にした列を、閉じるまで残る窓 (`MessageWindow`) で知らせる (それぞれ 20 列まで並べ、残りは数だけ。知らせる列が無ければ、トーストだけ)
 - デザインチェックの、列の定義とフィールドの食い違い (`GoogleSheetsMetadataFile.FindFieldProblems`) は、`FieldDesignCheckInfo` (位置は、モジュール・フィールド・`DbColumn`) で出す。
@@ -363,7 +368,8 @@ dotnet build-server shutdown
 - 更新で値を消すときは `""` を送る (消す専用の要求に分けない。更新 1 回が書き込み 2 つに分かれ、片方だけ成功する形ができる)
 - ごく小さい数値は 0 と読む (断らない。15 桁に丸めるのと同じ扱い)
 - 1 分ごとの割り当ての長いやり直しの間隔は、Chat にも同じに掛ける (1 分ごとの割り当てなら、どの API でも明けるのに同じくらい掛かる)
-- 例外の内側 (`InnerException`) の .NET の例外は外さない (通信の失敗の `HttpRequestException` にはホスト名とポートが、鍵のファイルを読めないときの例外にはファイルのパスが入ることがある。コネクターの文言には入れていない。原因を調べる手がかりで、既定の接続先は Google の公開の名前)
+- 例外の内側 (`InnerException`) の .NET の例外は外さない (通信の失敗の `HttpRequestException` にはホスト名とポートが、鍵のファイルを読めないときの例外にはファイルのパスが入ることがある。コネクターの文言には入れていない。原因を調べる手がかりで、既定の接続先は Google の公開の名前。
+  鍵のファイルの項目に鍵の中身を書いた取り違えだけは、ファイルを読む前に断って、内側の例外を作らない)
 
 ## 守ること
 

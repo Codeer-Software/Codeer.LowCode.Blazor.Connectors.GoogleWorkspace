@@ -362,6 +362,19 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
             {
                 return null;
             }
+            catch (InvalidOperationException)
+            {
+                //Content-Type の charset を .NET が知らない (手前のプロキシのエラーのページの Shift_JIS など。Google の応答は UTF-8)。
+                //本文は受け取り終えているので、UTF-8 として読む (文字が化けても、JSON として読めないだけで、HTTP の状態で分類できる)
+                try
+                {
+                    return Encoding.UTF8.GetString(await response.Content.ReadAsByteArrayAsync(cancellationToken));
+                }
+                catch (Exception e) when (IsTransport(e, cancellationToken))
+                {
+                    return null;
+                }
+            }
         }
 
         static JsonDocument? TryParseObject(string text)

@@ -270,25 +270,31 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Designer
                 var directory = GetProjectDirectory();
                 if (string.IsNullOrEmpty(directory)) return;
 
-                var connections = GoogleSheetsConnection.FromDataSources(environment.GetDesignerSettings().DataSources);
-                if (connections.Count == 0)
-                {
-                    environment.ShowToast(IsJapanese ? "Google スプレッドシートのデータソースがありません。" : "There is no Google Sheets data source.", false);
-                    return;
-                }
-                //データソースごとに更新する。途中のデータソースが失敗しても、先に書き終えたファイルの分は、表の定義を読み直して、知らせを出す
+                //データソースごとに、接続を作って更新する。途中のデータソースが失敗しても (接続文字列の誤りも)、残りを続け、
+                //書き終えたファイルの分は、表の定義を読み直して、知らせを出す
                 var results = new List<GoogleSheetsMetadataUpdateResult>();
                 Exception? failure = null;
-                foreach (var connection in connections)
+                var count = 0;
+                foreach (var dataSource in environment.GetDesignerSettings().DataSources)
                 {
                     try
                     {
-                        results.Add(await GoogleSheetsMetadataFile.UpdateAsync(connection, directory));
+                        foreach (var connection in GoogleSheetsConnection.FromDataSources([dataSource]))
+                        {
+                            count++;
+                            results.Add(await GoogleSheetsMetadataFile.UpdateAsync(connection, directory));
+                        }
                     }
                     catch (Exception e)
                     {
+                        count++;
                         failure ??= e;
                     }
+                }
+                if (count == 0)
+                {
+                    environment.ShowToast(IsJapanese ? "Google スプレッドシートのデータソースがありません。" : "There is no Google Sheets data source.", false);
+                    return;
                 }
 
                 if (results.Count != 0) environment.RefreshDatabase();
@@ -297,11 +303,11 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Designer
                 //型か読み取り専用が変わった列と、型を決められずに文字にした列は、トーストでなく、閉じるまで残る窓で知らせる (知らないうちに、列の扱いが変わるため)
                 if (CreateUpdateMessage(results) is { } message)
                     MessageWindow.Show(message, IsJapanese ? "メタ情報の更新" : "Metadata update");
-                if (failure != null) MessageWindow.Show(failure.Message, "Error");
+                if (failure != null) MessageWindow.Show(failure.Message, IsJapanese ? "エラー" : "Error");
             }
             catch (Exception e)
             {
-                MessageWindow.Show(e.Message, "Error");
+                MessageWindow.Show(e.Message, IsJapanese ? "エラー" : "Error");
             }
         }
     }

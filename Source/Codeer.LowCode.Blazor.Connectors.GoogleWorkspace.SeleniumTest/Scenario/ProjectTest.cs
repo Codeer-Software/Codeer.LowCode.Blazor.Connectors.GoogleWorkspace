@@ -21,7 +21,15 @@ public class ProjectTest
     }
 
     [TearDown]
-    public void TearDown() => WebDriverManager.FailedCleanup();
+    public void TearDown()
+    {
+        //テストが足した行を戻す (途中で失敗しても、後のテストに残さない)
+        WebDriverManager.Mock.RemoveRows(MockServer.ProjectsSheet, key => key.StartsWith(CreatedKeyPrefix, StringComparison.Ordinal));
+        WebDriverManager.FailedCleanup();
+    }
+
+    //このテストが足す案件の番号の頭
+    const string CreatedKeyPrefix = "SEL-";
 
     [Test]
     public void 一覧にタブの行が先頭ゼロと0円と日本語のまま出る()
@@ -79,7 +87,7 @@ public class ProjectTest
     public void 作成_更新_削除がタブに反映される()
     {
         var mock = WebDriverManager.Mock;
-        var id = "SEL-" + Guid.NewGuid().ToString("N")[..6];
+        var id = CreatedKeyPrefix + Guid.NewGuid().ToString("N")[..6];
 
         //作成 (案件番号は利用者が入れる。先頭ゼロの番号もそのまま書く)
         _driver.AttachProjectListPage().Create.Click();

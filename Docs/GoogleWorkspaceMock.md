@@ -93,6 +93,7 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
 | 目印を ID と位置で指す (2026-12-22) | `developerMetadataLookup` に `metadataId` と `metadataLocation` (行の `dimensionRange`)・`locationMatchingStrategy: EXACT_LOCATION` を書くと、ID が合っても、その行に無い目印は合わない |
 | いまある目印と同じ `metadataId` の `createDeveloperMetadata` (2026-12-22) | 400 `INVALID_ARGUMENT` (`Invalid requests[1].createDeveloperMetadata: Cannot add developer metadata with ID [N] because developer metadata with that ID already exists.`)。行と一緒に消えた目印の ID は、また使える |
 | 行の削除の形 (2026-12-22。1 つの `batchUpdate` に、その行にある目印を外す・同じ ID で付け直す・その行を消す) | 目印がその行にあれば 200 (`replies` は、外した目印・付け直した目印・`{}`)。別の行にあれば、付け直しが上の 400 で、何も消えない。目印がもう無ければ 200 で、`replies[0]` は `{"deleteDeveloperMetadata": {}}` (その番号の行が消える) |
+| `batchUpdate` の途中の要求が断られたとき (2026-12-22) | 前の要求も行われない (行の削除の後ろに、断られる要求 = 2 行を指す目印を置くと、400 で、行は消えていない)。モックは、断られたら、要求の前の状態に戻す |
 | `GET developerMetadata/{id}` (無いとき) | 404 `NOT_FOUND` (`No developer metadata with ID N.`) |
 | `values:batchGetByDataFilter` | `range` は A 列からタブの幅の最後の列まで (26 列のタブなら `Lab!A5:Z5`)。`values` は行の末尾の空の列を省く。数式は `=` で始まる文字 (`FORMULA`)。文字として入っている `=1+1` も、同じ文字で返る (数式と見分けられない)。合う目印が無ければ `valueRanges` が無い |
 | 読むだけのスコープ (`spreadsheets.readonly`) | グリッドの読み出しは通る。`values:batchGetByDataFilter` と `GET developerMetadata/{id}` は 403 `PERMISSION_DENIED` (`Request had insufficient authentication scopes.`)。書き込みも 403 (2026-12-21 の実測) |
@@ -119,7 +120,6 @@ Chat: `users/100000000000000000001` → DM `spaces/mock-dm-0001`、`...0002` →
 
 実物で見たが、モックでは作っていない所と、実物で見ていない所です。
 
-- `batchUpdate` の途中の要求が断られたとき、実物は前の要求も行いません (行の削除の後ろに、断られる要求を置いて確かめました。2026-12-22)。モックは順に行い、断られた所で止まります (前の要求は戻しません)。コネクターの送る組み合わせでは、結果は同じです。違うのは 1 つ: 外しそこねた目印を外す要求を、目印を付ける要求の前に並べた形で、付ける要求が断られたとき (モックは、先に外してしまいます。実物なら、目印は残ります)
 - トークンは、期限で切れません (`expires_in` を返すだけ。使えなくするのは `RevokeTokens`)。トークンの口は、JWT のスコープを見ません (どのスコープでも出します。`aud` は、末尾が `/token` であることだけ)。スコープの合わない要求は、API の口が、トークンのスコープを見て 403 にします
 - `POST .../developerMetadata:search` は受け付けません (コネクターは使いません。実物は、合う目印が無ければ `{}` を返します)
 - グリッドの `fields` は、セルの 3 つの項目 (`effectiveValue`・`effectiveFormat`・`userEnteredValue`) を求めたかどうかしか見ません。ほかの項目 (`formattedValue`・`numberFormat.pattern` など) は返しません。タブの一覧は `fields` に関わらず同じ項目を返します

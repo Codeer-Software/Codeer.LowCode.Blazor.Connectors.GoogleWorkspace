@@ -14,7 +14,10 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         /// 保護された範囲への書き込み (Google は 400 で断る) も、これにする (保護の「編集できるユーザー」にサービス アカウントを足す)。
         /// </summary>
         Forbidden,
-        /// <summary>対象が無い (404。その主体から見えないときも 404 になる)。</summary>
+        /// <summary>
+        /// 対象が無い (404・接続文字列の Sheets に無い表・Chat の DM が無い)。共有していないスプレッドシート・無いスペース・無い投稿は、
+        /// Google が 404 でなく 403 で答えるので、<see cref="Forbidden"/> になる。
+        /// </summary>
         NotFound,
         /// <summary>要求の誤り・データの誤り (400・見出しの不一致・キーの重複・型に合わない値など)。行の目印が溜まって付けられないときも、これ。</summary>
         InvalidRequest,

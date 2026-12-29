@@ -92,6 +92,28 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.DesignerTest.Harness
                 },
             });
 
+        /// <summary>
+        /// Google スプレッドシートのデータソースをもう 1 つ、先頭に足す (接続文字列は connectionString。元のデータソースは、正しい接続文字列のまま、後ろに残る)。
+        /// </summary>
+        public void AddDataSourceFirst(string name, string connectionString)
+        {
+            WriteJson("designer.settings.json", new JsonObject
+            {
+                ["DataSources"] = new JsonArray(
+                    new JsonObject { ["Name"] = name, ["DataSourceType"] = "Connector" },
+                    new JsonObject { ["Name"] = DataSourceName, ["DataSourceType"] = "Connector" }),
+                ["FileStorageNames"] = new JsonArray(),
+            });
+            WriteJson("designer.settings.Development.json", new JsonObject
+            {
+                ["ConnectionStrings"] = new JsonObject
+                {
+                    [name] = connectionString,
+                    [DataSourceName] = ConnectionString,
+                },
+            });
+        }
+
         /// <summary>Projects を使うモジュール (Id のフィールドと案件名だけ)。</summary>
         void WriteModule(string moduleName)
             => WriteJson(Path.Combine("Modules", moduleName + ".mod.json"), new JsonObject

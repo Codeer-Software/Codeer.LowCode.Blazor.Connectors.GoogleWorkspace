@@ -569,6 +569,25 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Test
             Assert.That(_h.MarkerCount, Is.EqualTo(0));
         }
 
+        //空の行を足す要求と、行を消す要求は、1 つの batchUpdate。消す要求が断られたら、足す要求も行われない
+        [Test]
+        public async Task 最後の1件の削除が保護で断られたら空の行も足されない()
+        {
+            _h.EditSheet(MockHarness.ProjectsSheet, s =>
+            {
+                s.Rows.RemoveRange(2, 2);
+                s.RowCount = 2;
+                s.FrozenRowCount = 1;
+                s.ProtectedColumns.Add(4);
+            });
+
+            AssertProtected(await _h.DeleteAsync("Project", "000031"));
+
+            Assert.That(_h.Mock.GetSheet(MockHarness.SpreadsheetId, MockHarness.ProjectsSheet).RowCount, Is.EqualTo(2));
+            Assert.That((await _h.ListAsync("Project", null)).Select(Id), Is.EqualTo(new[] { "000031" }));
+            Assert.That(_h.MarkerCount, Is.EqualTo(0));
+        }
+
         [TestCase(1, 2, true)]
         [TestCase(2, 3, true)]
         [TestCase(1, 3, false)]

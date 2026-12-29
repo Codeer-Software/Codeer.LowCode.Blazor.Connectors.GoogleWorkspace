@@ -31,6 +31,7 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         static readonly ConcurrentDictionary<string, Lazy<GoogleSheetsConnection>> _shared = new();
         //データソースの名前と接続文字列 → 前に検証して返した接続と、そのときの鍵のファイルの日時と大きさ (FromDataSources)
         static readonly ConcurrentDictionary<(string Name, string ConnectionString), SeenDataSource> _seen = new();
+        //_shared は減らさない: 鍵のファイルの差し替え・接続文字列の書き直しのたびに 1 つ増える (人が設定を変えた回数まで。古い接続は、途中の要求が使っていることがある)。
         //_seen の上限。デザイナで接続文字列を何度も書き直すと、書き直すたびに増えるので、超えたら全部捨てる (捨てても、次に検証からやり直すだけ)
         const int MaxSeen = 256;
         //API の URL とスプレッドシートの ID → 書き込みの錠 (WriteLock)
@@ -39,6 +40,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
         readonly GoogleClient _client;
         readonly SemaphoreSlim _definitionLock = new(1, 1);
         readonly Dictionary<string, SheetsTableDefinition> _definitions = new(StringComparer.Ordinal);
+        //この接続がスプレッドシートから作った定義 (_definitions から捨てた後も、呼ぶ側が持っている間は覚えている)
+        readonly System.Runtime.CompilerServices.ConditionalWeakTable<SheetsTableDefinition, object> _inferred = new();
 
         public GoogleSheetsConnectionSettings Settings { get; }
 
@@ -152,6 +155,8 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                 try
                 {
                     var file = new FileInfo(path);
+                    //シンボリック リンク (Kubernetes の Secret のボリュームなど) は、リンクの先の日時と大きさで見る (リンク自身のものは、先を差し替えても変わらない)
+                    if (file.Exists && file.LinkTarget != null && file.ResolveLinkTarget(true) is FileInfo target) file = target;
                     return file.Exists ? new(path, true, file.LastWriteTimeUtc, file.Length) : new(path, false, default, 0);
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or System.Security.SecurityException)
@@ -246,7 +251,11 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                     if (_definitions.TryGetValue(table, out var cached)) return cached;
                 }
                 var definition = (await InferTableDefinitionsAsync(new[] { table }, null))[0];
-                lock (_definitions) _definitions[table] = definition;
+                lock (_definitions)
+                {
+                    _inferred.Add(definition, definition);
+                    _definitions[table] = definition;
+                }
                 return definition;
             }
             finally
@@ -504,14 +513,15 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server
                     "(a column was added, removed, renamed or moved). Update the Google Sheets metadata in the designer (and deploy the design again).", GoogleWorkspaceErrorKind.InvalidRequest);
         }
 
-        //スプレッドシートから作った定義なら捨てる (次に呼ばれたときに作り直す)。メタ情報のファイルの定義なら false
+        //スプレッドシートから作った定義なら捨てる (次に呼ばれたときに作り直す)。メタ情報のファイルの定義なら false。
+        //同じ定義を持つ別の要求が先に捨てていても (その後に作り直した定義は、捨てない)、スプレッドシートから作った定義として答える
+        //(「いま持っている定義か」で答えると、同時に走った 2 つ目の要求に、使っていないメタ情報のファイルの更新を案内する)
         bool DiscardInferredDefinition(SheetsTableDefinition definition)
         {
             lock (_definitions)
             {
-                var isInferred = _definitions.TryGetValue(definition.Name, out var cached) && ReferenceEquals(cached, definition);
-                if (isInferred) _definitions.Remove(definition.Name);
-                return isInferred;
+                if (_definitions.TryGetValue(definition.Name, out var cached) && ReferenceEquals(cached, definition)) _definitions.Remove(definition.Name);
+                return _inferred.TryGetValue(definition, out _);
             }
         }
 

@@ -246,6 +246,28 @@ namespace Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.DesignerTest
             Assert.That(_mock.Mock.Requests, Is.Empty, "誤った接続文字列では送らない");
         }
 
+        //データソースごとに接続を作って更新する。先に並んだデータソースの接続文字列が誤っていても、後ろの正しいデータソースは更新する
+        [Test]
+        public void 接続文字列の誤ったデータソースがあっても正しいデータソースのメタ情報は更新する()
+        {
+            const string from = "SpreadsheetId=mock-spreadsheet-0001;";
+            Assert.That(_project.ConnectionString, Does.Contain(from));
+            _project.AddDataSourceFirst("Broken", _project.ConnectionString.Replace(from, ""));
+            var designer = Launch();
+            Assert.That(designer.GetTables(DataSource), Is.Empty);
+
+            designer.ClickExtensionMenu(UpdateMenu);
+            //誤ったデータソースの理由が、窓で出る
+            var message = designer.WaitForMessageWindowAndClose(Timeout);
+            TestContext.WriteLine("更新のエラー: " + message);
+            Assert.That(message, Does.Contain("Broken").And.Contain("SpreadsheetId"));
+            Assert.That(designer.GetOtherVisibleWindows(), Is.Empty);
+
+            //正しいデータソースは、更新されている
+            Assert.That(File.Exists(_project.MetadataFile), Is.True);
+            Assert.That(designer.GetTables(DataSource).Single().Name, Is.EqualTo(DesignProject.TableName));
+        }
+
         static List<string> SettingsErrors(List<string> check)
             => check.Where(e => e.StartsWith("AppSettingsDesignCheckInfo : " + SettingsErrorPrefix(DataSource), StringComparison.Ordinal)
                 || e.StartsWith("AppSettingsDesignCheckInfo : " + SettingsErrorPrefixEnglish(DataSource), StringComparison.Ordinal)).ToList();

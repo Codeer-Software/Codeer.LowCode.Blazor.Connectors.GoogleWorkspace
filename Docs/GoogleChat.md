@@ -41,7 +41,7 @@ Google の側の準備 (Chat アプリの構成・鍵・通知を受け取る人
 
 | プロパティ | 内容 |
 |---|---|
-| `ServiceAccountKeyFile` か `ServiceAccountEmail` + `PrivateKey` | サービスアカウントの鍵 (どちらか 1 つ) |
+| `ServiceAccountKeyFile` か `ServiceAccountEmail` + `PrivateKey` | サービスアカウントの鍵 (どちらか 1 つ)。`ServiceAccountKeyFile` は JSON の鍵のファイルのパスで、鍵の中身は書けません (エラーになります) |
 | `AllowedLinkOrigins` | リンクに使ってよいオリジン (`https://app.example.com` の形。https のオリジンだけ。1 つ以上要る) |
 | `AllowedSpaces` | 投稿してよいスペース (`spaces/AAAA...` の形)。DM だけなら空 |
 | `TimeoutSeconds` | 1 回の通信の待ち時間 (秒)。既定 30 |
@@ -91,7 +91,7 @@ var result = await notifier.SendAsync(new GoogleChatNotification(
 | `Unknown` | 投稿されたか分からない (`ReasonCode` は `NotConfirmed` か `Canceled`)。同じ `RequestId`・`MessageId` で送り直せば重なりません |
 
 - 送りすぎで断られたとき (HTTP 429) は、待ってから送り直します (4 回まで。Google が待つ時間を指定すれば、それを待ちます。60 秒を超える指定は、待たずに `Failed`・`Throttled`)。
-  指定が無いときの間は 1 秒・2 秒・4 秒で、1 分ごとの割り当てで断られたときは 4 秒・8 秒・16 秒です (その間、`SendAsync` は戻りません)。
+  指定が無いときは、合わせて 7 秒ほど、1 分ごとの割り当てで断られたときは、合わせて 30 秒ほど待ちます (その間、`SendAsync` は戻りません)。
   DM を探す要求と、投稿があるかを確かめる要求は、読むだけなので、Google の側の障害と通信の失敗でもやり直します
 - 投稿の応答が届かない・Google がサーバーのエラーを返したときは、送り直さずに、`MessageId` で投稿を読んで確かめます。あれば `Sent`、無い・確かめられなければ `Unknown` (`NotConfirmed`)
 - 同じ `MessageId` の投稿が既にあるとき (`RequestId` だけが違う送り直し) も、読んで確かめて `Sent` を返します。断られて、投稿も無ければ `Failed` (`Rejected`)。
@@ -166,12 +166,14 @@ Extras の `MentionApi` の 4 つ目の引数に、届け方の対応表を渡�
 ```csharp
 using Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Extras;
 using Codeer.LowCode.Blazor.Connectors.GoogleWorkspace.Server;
+using Codeer.LowCode.Blazor.Extras.Server.Mention;
 using Codeer.LowCode.Blazor.Extras.Server.Notification;
 
-//ExtrasApiTable の Handlers
+//Extras の API を並べている所 (Example は ExtrasApiTable の Handlers) の 1 行。
 //3 つ目 (通知ごとの DB のスコープ) は、ホストに合わせる (Example は null)
 new MentionApi(SystemConfig.Instance.Mail, MailSenderTable.Create, null, MentionNotifierTable.Create),
 
+//届け方の対応表 (別のファイル。Example は Extras/MentionNotifierTable.cs)
 public static class MentionNotifierTable
 {
     static readonly Lazy<IPersonalNotifier> _googleChat = new(() => new GoogleChatMentionNotifier(
