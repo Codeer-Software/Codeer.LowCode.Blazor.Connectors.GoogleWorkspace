@@ -263,7 +263,8 @@ dotnet build-server shutdown
 
 ### メタ情報のファイル (`GoogleSheetsMetadataFile`)
 
-- `ServerFiles/googlesheets.<データソース名>.metadata.json` (データソース名の、文字・数字・`_`・`-`・`.` のほかの文字は、`_` に替える。`GetFileName`。替えた文字だけが違う 2 つのデータソース名は、同じファイルになる。見分けていない)。`{Tables: [{Name, SheetId, Title, Key, Columns: [{Name, Type, ReadOnly, KeepType}]}]}`。Type は文字 (整数は不可)
+- `ServerFiles/googlesheets.<データソース名>.metadata.json` (データソース名の、文字・数字・`_`・`-`・`.` のほかの文字は、`_` に替える。`GetFileName`。替えた文字だけが違う 2 つのデータソース名は、同じファイルになる。見分けていない: 後から更新した方の定義だけが残り、前の方は、表が無いエラーになるか、表の名前と見出しの並びが同じなら、エラーにならずに、相手の列の型と読み取り専用で動く。
+  読んだ定義の置き場と、更新の錠は、大文字小文字を区別しないので、大文字小文字だけが違う名前も同じ。断るかは `Docs/TODO.md` の 1)。`{Tables: [{Name, SheetId, Title, Key, Columns: [{Name, Type, ReadOnly, KeepType}]}]}`。Type は文字 (整数は不可)
 - `FromProject` (デザイナ)・`FromDeployedDesign` (Web アプリ。App.zip の日時と大きさで差し替えを知る)・`UpdateAsync` (前のファイルの KeepType を残し、書く内容を読み直して確かめてから書く。同じファイルの更新は直列)
 - `UpdateAsync` は、結果 (`GoogleSheetsMetadataUpdateResult`) を返す。呼ぶ側 (デザイナ・`Tools/UpdateMetadata`) が、利用者に見せる (ファイルは、新しい定義で書いてある)。どちらも、表の名前の順・列は見出しの順
   - `ChangedColumns`: 前のファイルにも新しい定義にもある列のうち、型か読み取り専用が変わったもの (`GoogleSheetsColumnChange`)。
