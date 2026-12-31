@@ -101,6 +101,8 @@ NuGet パッケージ:
   割り当てを何回ぶん使うか・応答の大きさは、見ていない (決める前に、実物での確かめが要る)
 - グリッドの読み出しに `prettyPrint=false` を付けるか。付けていないので、応答は整形された JSON で返る。付けると、応答が約 1/3 になる (実測。[VerifiedBehavior.md](VerifiedBehavior.md))。
   モックを相手に測ると、5,000 行 × 20 列の読み出し 1 回のメモリの割り当てが、整形された JSON (14.3 MB) では約 69 MB、詰めた JSON (4.4 MB) では約 39 MB だった (実物では測っていない)
+- メタ情報のファイルの名前の重なりを、断るか。データソース名の、替えた文字だけが違う 2 つ (`Sheets A` と `Sheets_A`) は、同じファイルになり、後から更新した方で置き換わる ([GoogleSheets.md](GoogleSheets.md) の「表の定義」に、名前を分けるよう書いた)。
+  デザイナのメタ情報の更新で断るなら、ファイルの名前の決まり (`GoogleSheetsMetadataFile.GetFileName`。internal) を公開の口にするか、`.Server` に確かめの口を足す (総点検の 12 巡目の 12-1)
 - 楽観ロックの扱い。文書 ([GoogleSheets.md](GoogleSheets.md)・デザイナの `SpecDocs/GoogleSheets.md`・README) は「楽観ロックは無い・OptimisticLockingField は置かない」としているが、コネクターには `ExpectedVersion` の処理があり、
   数値の列に OptimisticLockingField (`IncrementVersion`) を置くと、古い版の更新は断られて、何も書かれない (モックで見た。`.Test` に、この形のテストは無い)。
   「使える」と書いてテストを足すか、使わせないなら `ExpectedVersion` のある更新を断るか。使えるとしても、防げるのはアプリの利用者どうしの上書きだけ (スプレッドシートの画面での編集は、版を進めない)。版のセルが空の行は、更新が通る

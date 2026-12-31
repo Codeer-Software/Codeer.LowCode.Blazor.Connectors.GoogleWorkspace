@@ -263,7 +263,7 @@ dotnet build-server shutdown
 
 ### メタ情報のファイル (`GoogleSheetsMetadataFile`)
 
-- `ServerFiles/googlesheets.<データソース名>.metadata.json` (データソース名の、文字・数字・`_`・`-`・`.` のほかの文字は、`_` に替える。`GetFileName`)。`{Tables: [{Name, SheetId, Title, Key, Columns: [{Name, Type, ReadOnly, KeepType}]}]}`。Type は文字 (整数は不可)
+- `ServerFiles/googlesheets.<データソース名>.metadata.json` (データソース名の、文字・数字・`_`・`-`・`.` のほかの文字は、`_` に替える。`GetFileName`。替えた文字だけが違う 2 つのデータソース名は、同じファイルになる。見分けていない)。`{Tables: [{Name, SheetId, Title, Key, Columns: [{Name, Type, ReadOnly, KeepType}]}]}`。Type は文字 (整数は不可)
 - `FromProject` (デザイナ)・`FromDeployedDesign` (Web アプリ。App.zip の日時と大きさで差し替えを知る)・`UpdateAsync` (前のファイルの KeepType を残し、書く内容を読み直して確かめてから書く。同じファイルの更新は直列)
 - `UpdateAsync` は、結果 (`GoogleSheetsMetadataUpdateResult`) を返す。呼ぶ側 (デザイナ・`Tools/UpdateMetadata`) が、利用者に見せる (ファイルは、新しい定義で書いてある)。どちらも、表の名前の順・列は見出しの順
   - `ChangedColumns`: 前のファイルにも新しい定義にもある列のうち、型か読み取り専用が変わったもの (`GoogleSheetsColumnChange`)。
